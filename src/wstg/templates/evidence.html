@@ -50,6 +50,12 @@
   <a href="{{ url_for('tool_busl', name=target.name) }}">Tools › Validation probe</a>
   submits each crawled form with values that break its client constraints, by agreement (mutating), and adds the result
   here. Inconsistent-total and multi-step business rules stay a manual add.</div>{% endif %}
+{% if ev.id == 'integrity-check-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
+  <a href="{{ url_for('tool_busl3', name=target.name) }}">Tools › Integrity probe</a>
+  tampers with the signed tokens (JWTs, opaque signatures) in each captured request - strips, flips, or sets the
+  signature to alg=none - by agreement (mutating), and adds the result here. Plain values and totals are the
+  <a href="{{ url_for('tool_forge', name=target.name) }}">Parameter forging</a> tool's job; confirming server-side
+  recalculation of a total, and the audit-trail review, stay a manual add.</div>{% endif %}
 {% if ev.id == 'dom-xss-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
   <a href="{{ url_for('tool_domxss', name=target.name) }}">Tools › DOM-XSS probe</a>
   drives a marker payload from the fragment and query parameters into a sink in a headless browser, by agreement, and

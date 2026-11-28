@@ -36,6 +36,64 @@ evidence:
       whether the server detected it or recalculated server-side. Include whether audit
       logs can be tampered.
 
+  - id: integrity-server-logs
+    title: Integrity-check server-side logs
+    target_type: fqdn
+    kind: manual
+    description: |
+      The server-side logs collected right after the integrity probe (Tools > Integrity
+      probe / `wstg-busl3`) resent the tampered requests, used to confirm that the server
+      DETECTED each tamper (not just that it answered with an error) and whether the audit
+      trail itself can be altered. Note the exact window (UTC) you ran the probe in so the
+      lines can be matched. Collect, per server:
+
+      nginx
+        Files: access log and error log (default /var/log/nginx/access.log and
+        error.log; check `access_log` / `error_log` in the active server block).
+        A rejected tamper should appear as a 401/403 in the access log and, when the
+        token is verified at nginx (auth_request, the JWT module, njs, or OpenResty),
+        a matching line in the error log. The default `combined` format does not log the
+        request body, the Authorization header, or the response time; for this test add a
+        format that does (do not ship it to production - it records tokens):
+
+          log_format integrity '$remote_addr $time_iso8601 "$request" '
+                               'status=$status upstream=$upstream_status rt=$request_time '
+                               'auth="$http_authorization"';
+          access_log /var/log/nginx/integrity.log integrity;
+
+        Sample - the server rejected a stripped-signature JWT (good):
+          access.log:
+            198.51.100.7 2026-11-29T10:15:04+00:00 "POST /api/order HTTP/1.1" status=401 upstream=401 rt=0.004 auth="Bearer eyJhbGciOiJIUzI1NiJ9.eyJ1aWQiOjF9."
+          error.log (nginx JWT module):
+            2026/11/29 10:15:04 [error] 812#812: *4471 JWT validation failed: signature is invalid, client: 198.51.100.7, request: "POST /api/order HTTP/1.1", host: "www.example.com"
+        Sample - the server ACCEPTED an alg=none token (fail - no line in error.log, a 200 in access.log):
+          access.log:
+            198.51.100.7 2026-11-29T10:15:06+00:00 "POST /api/order HTTP/1.1" status=200 upstream=200 rt=0.021 auth="Bearer eyJhbGciOiJub25lIn0.eyJ1aWQiOjF9."
+
+      IIS / ASP.NET
+        Files: the W3C site log (%SystemDrive%\inetpub\logs\LogFiles\W3SVC<id>\u_exYYMMDD.log)
+        and the application's log - the Windows Application event log and/or the ASP.NET
+        Core stdout / Serilog log where token validation runs. In IIS Manager > the site >
+        Logging, enable the fields cs-method, cs-uri-stem, cs-uri-query, sc-status,
+        sc-substatus, sc-win32-status, time-taken; a failed token shows as 401 with a
+        sub-status (401.2 / 401.5) that a 200 baseline does not. Enable Failed Request
+        Tracing for the 401 range to capture why.
+
+        Sample - W3C access log (space-separated; rejected tamper = 401.2, accepted = 200):
+          #Fields: date time cs-method cs-uri-stem cs-uri-query sc-status sc-substatus sc-win32-status time-taken
+          2026-11-29 10:15:04 POST /api/order - 401 2 0 6
+          2026-11-29 10:15:06 POST /api/order - 200 0 0 24
+        Sample - Application event log / ASP.NET Core log (the signature check that fired on the rejected one):
+          Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerHandler: Information: Failed to validate the token.
+          Microsoft.IdentityModel.Tokens.SecurityTokenInvalidSignatureException: IDX10511: Signature validation failed. ...
+          Microsoft.IdentityModel.Tokens.SecurityTokenInvalidAlgorithmException: IDX10518: Signature validation failed. The 'alg' header value 'none' is not in the list of valid algorithms ...
+
+      Audit-trail integrity (both)
+        Confirm the tamper attempts reached an append-only or write-protected audit sink
+        (a syslog/SIEM forward, an immutable store), and that an application user cannot
+        edit or delete those lines. Record whether a tampered-but-accepted action left an
+        audit record at all. No audit record of an accepted tamper is itself a finding.
+
   - id: process-timing-tests
     title: Process-timing tests
     target_type: fqdn

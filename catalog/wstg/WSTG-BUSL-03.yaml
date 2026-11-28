@@ -13,23 +13,40 @@ notes:
   - Include whether audit logs can be tampered.
 finding_kinds: [integrity-check-missing]
 steps:
-  - summary: Tamper with integrity-checked data (manual)
+  - summary: Tamper with values, totals, and hidden fields (manual / forging tool)
     evidence: [integrity-check-tests]
     operation: >-
-      Alter data that should be integrity-checked (a signed token, an amount, a quantity,
-      a hidden field, a JWT): strip or change the signature, change the value, and resend.
-      Check whether the server detects it or recalculates server-side. Record in
-      integrity-check-tests.
-  - summary: Check server-side recalculation and audit integrity (manual)
-    evidence: [integrity-check-tests]
+      Alter the data that should be integrity-checked but carries no signature - an amount,
+      a quantity, a price, a hidden field, a total that must match its line items - and
+      resend. For plain parameters the UI owns, Tools > Parameter forging (`wstg-forge`,
+      WSTG-BUSL-02) sends the baseline and the changed value and compares; for rules the
+      HTML does not encode (a total that does not match the lines, a state reached out of
+      order, an amount in range but impossible for this account) send them by hand. Record
+      each tampering and the result in integrity-check-tests.
+    load_note: Mutating - resending altered business values may change state (place an order, change a record). Run only inside an agreed window on data you may change.
+  - summary: Strip or alter signatures and confirm detection in the server logs (Tools button)
+    evidence: [integrity-check-tests, integrity-server-logs]
     operation: >-
-      Confirm whether the server recalculates or re-verifies client-supplied values rather
-      than trusting them, and whether audit logs can be altered. Add the results to
-      integrity-check-tests.
+      Automated by agreement (mutating): Tools > Integrity probe (`wstg-busl3`). It finds
+      every request in the capture that carries a SIGNED token - a JWT or an opaque
+      `body.signature` value - in its Authorization header, a cookie, or a parameter, sends
+      the request as captured (the baseline), then once per tampering: for a JWT it sets
+      alg=none, strips the signature, flips a signature byte, and flips a payload byte under
+      the original signature; for an opaque token it strips, flips, or changes the body
+      under the signature. It reports SUSPECTED-accepted when the server answers a tampered
+      request like the baseline (the signature is not enforced) and rejected when it answers
+      with an error. Right after the run, collect the server-side logs (nginx access/error,
+      IIS W3C log + the ASP.NET token-validation log) into integrity-server-logs and confirm
+      the server DETECTED each tamper - a 401/403 and a signature-validation log line, not
+      just a quiet 200 - and whether the audit trail itself can be altered. STILL MANUAL:
+      confirm the server RECALCULATES a total server-side rather than trusting the client's.
+      Add the results to integrity-check-tests.
+    load_note: Mutating - resending authenticated requests may change state. Run only inside an agreed window, then collect the server-side logs for the same window.
   - summary: Judge integrity checks
-    evidence: [integrity-check-tests]
+    evidence: [integrity-check-tests, integrity-server-logs]
     ai_task: >-
       From steps 1 and 2 decide whether integrity is enforced. Verdict: fail when a value
-      or signature could be tampered without detection or the client could set an
-      authoritative value; pass when the server verifies or recalculates; "-" when
-      integrity-check-tests is missing.
+      or signature could be tampered without detection (a SUSPECTED-accepted tamper with no
+      rejection and no detection in integrity-server-logs) or the client could set an
+      authoritative value; pass when the server verifies or recalculates and the logs show
+      the tampers were detected; "-" when integrity-check-tests is missing.

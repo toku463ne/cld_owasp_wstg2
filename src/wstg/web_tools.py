@@ -55,6 +55,7 @@ from . import errh_run as errhrun
 from . import openredir_run as redirrun
 from . import domxss_run as domrun
 from . import busl_run as buslrun
+from . import busl3_run as busl3run
 from . import users
 from .config import Config
 from .web import admin_required, login_required
@@ -145,6 +146,14 @@ TOOLS = [
                 "(WSTG-BUSL-01 step 2), flagging SUSPECTED-accepted when the server answers the violation like the valid "
                 "baseline (client-only validation). Submitting forms can change state, so it is mutating and runs only "
                 "by agreement."},
+    {"endpoint": "tool_busl3", "title": "Integrity probe",
+     "summary": "Tamper with the signed tokens a request carries (WSTG-BUSL-03 step 2): for each JWT or opaque "
+                "signed value in an Authorization header, a cookie, or a parameter, resend the request with the "
+                "signature stripped, flipped, set to alg=none, or the payload changed under the original signature, "
+                "and flag SUSPECTED-accepted when the server answers it like the untampered baseline (signature not "
+                "enforced). Plain values and totals are the Parameter forging tool's job; this one only touches "
+                "signatures. Reuses the captured session; resends authenticated requests, so run it by agreement, "
+                "then collect the server-side logs (integrity-server-logs)."},
 ]
 
 
@@ -1346,6 +1355,94 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         except evmod.EvidenceError as e:
             flash(f"Not added: {e}")
         return redirect(url_for("evidence_page", name=t.name, eid=buslrun.EVIDENCE))
+
+    def busl3_base(t: tmod.Target):
+        if t.type != "fqdn":
+            return "", "integrity probing needs an FQDN target"
+        try:
+            scope = tmod.get_scope(db, t)
+            base_url = scope.base_url or f"https://{t.name}"
+            probs = tmod.scope_problems(scope)
+            if probs:
+                return base_url, "the scope record does not allow it yet: " + "; ".join(probs)
+            tmod.check_command(t, scope, [base_url + "/"], passive=False)
+            return base_url, ""
+        except (tmod.TargetError, tmod.ScopeError) as e:
+            return "", str(e)
+
+    def busl3_context(t: tmod.Target) -> dict:
+        base_url, problem = busl3_base(t)
+        cands, list_error = [], ""
+        has_src = bool(_ev_latest(t, "har-browse"))
+        if base_url and has_src:
+            try:
+                cands = busl3run.candidates(cfg, t, base_url)
+            except busl3run.Busl3RunError as e:
+                list_error = str(e)
+        return {"tab": "tools", "problem": problem, "base_url": base_url, "cands": cands,
+                "list_error": list_error, "has_src": has_src,
+                "st": busl3run.status(cfg, t), "pause": cfg.pause, "kill_after": busl3run.KILL_AFTER,
+                "confirm_ev": cat.evidence.get(busl3run.EVIDENCE)}
+
+    @app.get("/t/<name>/tools/busl3")
+    @login_required
+    def tool_busl3(name: str):
+        t = load_target(name)
+        return render_template("tool_busl3.html", **busl3_context(t))
+
+    @app.post("/t/<name>/tools/busl3/start")
+    @admin_required
+    def tool_busl3_start(name: str):
+        t = load_target(name)
+        f = request.form
+        ctx = busl3_context(t)
+        try:
+            if ctx["problem"]:
+                raise busl3run.Busl3RunError(ctx["problem"])
+            if not ctx["cands"]:
+                raise busl3run.Busl3RunError("no request with a signed token found; collect har-browse first")
+            if f.get("agree") != "1":
+                raise busl3run.Busl3RunError("tick the box to confirm the owner agreed (resending requests may change state)")
+            busl3run.start(cfg, t, base_url=ctx["base_url"], requests=[], actor=g.user["username"],
+                           discard=f.get("discard") == "1")
+            with db.tx() as conn:
+                db.audit(conn, g.user["username"], "tool.busl3.start", target=t.name, count=len(ctx["cands"]))
+            flash("Integrity probe started; the page refreshes while it runs.")
+        except (busl3run.Busl3RunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
+            flash(f"Not started: {e}")
+        return redirect(url_for("tool_busl3", name=t.name))
+
+    @app.post("/t/<name>/tools/busl3/stop")
+    @admin_required
+    def tool_busl3_stop(name: str):
+        t = load_target(name)
+        try:
+            if request.form.get("how") == "kill":
+                busl3run.kill(cfg, t)
+            else:
+                busl3run.request_stop(cfg, t)
+        except (busl3run.Busl3RunError, OSError) as e:
+            flash(str(e))
+        return redirect(url_for("tool_busl3", name=t.name))
+
+    @app.post("/t/<name>/tools/busl3/add")
+    @login_required
+    def tool_busl3_add(name: str):
+        t = load_target(name)
+        if not users.can_write(g.user):
+            abort(403)
+        st = busl3run.status(cfg, t)
+        if not st or st.get("running") or not st.get("finished"):
+            flash("No finished integrity probe to add.")
+            return redirect(url_for("tool_busl3", name=t.name))
+        try:
+            caption = request.form.get("caption", "").strip() or f"Integrity probe: {st.get('label', '')}"
+            v = store.add_text(t, busl3run.EVIDENCE, busl3run.result_text(cfg, t), caption, g.user["username"])
+            busl3run.mark_added(cfg, t)
+            flash(f"Added to {busl3run.EVIDENCE} (version {v.version}).")
+        except evmod.EvidenceError as e:
+            flash(f"Not added: {e}")
+        return redirect(url_for("evidence_page", name=t.name, eid=busl3run.EVIDENCE))
 
     @app.route("/t/<name>/tools/replay", methods=["GET", "POST"])
     @login_required

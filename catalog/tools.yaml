@@ -65,6 +65,9 @@ tools:
   - name: wstg-busl
     install: none
     note: this project's console script (uv sync installs it); server-side validation / boundary probe for crawled forms (WSTG-BUSL-01)
+  - name: wstg-busl3
+    install: none
+    note: this project's console script (uv sync installs it); integrity-check tampering probe for signed tokens / JWTs (WSTG-BUSL-03)
   - name: wstg-cryp
     install: none
     note: this project's console script (uv sync installs it); CBC padding-oracle probe (WSTG-CRYP-02)

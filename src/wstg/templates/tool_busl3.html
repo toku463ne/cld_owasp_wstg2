@@ -1,0 +1,80 @@
+{% extends "target_base.html" %}
+{% block head_extra %}{% if st and st.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<h3><a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> › Integrity probe</h3>
+<p class="muted">WSTG-BUSL-03 step 2. It finds every request in the logged-in
+  <a href="{{ url_for('evidence_page', name=target.name, eid='har-browse') }}">capture</a> that carries a
+  <b>signed</b> token &mdash; a JWT or an opaque <code>body.signature</code> value &mdash; in its Authorization header,
+  a cookie, or a parameter, sends the request as captured (the baseline), then once per tampering: for a JWT
+  <code>alg=none</code>, the signature stripped, a signature byte flipped, and a payload byte flipped (original
+  signature kept); for an opaque token the signature stripped, flipped, or the body changed under the original
+  signature. It reports <b>SUSPECTED-accepted</b> when the server answers a tampered request just like the baseline
+  &mdash; the signature is not enforced (the WSTG-BUSL-03 failure) &mdash; and <b>rejected</b> when the server answers
+  with an error. Plain values and totals are the
+  <a href="{{ url_for('tool_forge', name=target.name) }}">Parameter forging</a> tool's job (WSTG-BUSL-02); this one
+  only tampers with signatures. After it runs, collect the server-side logs
+  (<a href="{{ url_for('evidence_page', name=target.name, eid='integrity-server-logs') }}">integrity-server-logs</a>)
+  to confirm the server detected and logged each tamper. <b>Resending an authenticated request can change state</b>;
+  this evidence is mutating, so run it only with the owner's agreement; the
+  <a href="{{ url_for('wstg_page', name=target.name, test_id='WSTG-BUSL-03') }}">WSTG-BUSL-03</a> judge (step 3)
+  decides.</p>
+
+{% if problem %}
+<div class="warnbox">Cannot run: {{ problem }}.
+  {% if target.type == 'fqdn' %} <a href="{{ url_for('target_settings', name=target.name) }}">Edit the scope</a>{% endif %}</div>
+{% elif not has_src %}
+<div class="warnbox">Collect <b>har-browse</b> first (Tools › Browser capture) &mdash; the requests come from the
+  logged-in capture.</div>
+
+{% elif st and st.running %}
+<div class="okbox"><b>Integrity probe running</b> · {{ st.label }} · started {{ st.started }} by {{ st.actor }}
+  ({{ st.elapsed // 60 }} min {{ st.elapsed % 60 }} s) · this page refreshes every 5 s
+  {% if st.stop_request %}<br><b>Stop requested</b>: it stops after the current request.{% endif %}</div>
+{% if can_write %}
+<form method="post" class="inline" action="{{ url_for('tool_busl3_stop', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if not st.stop_request %}<button name="how" value="stop" data-confirm="Stop? The requests already probed are kept.">Stop</button>
+  {% elif st.can_kill %}<button name="how" value="kill" data-confirm="Kill the process?">Kill (not ending after {{ kill_after }} s)</button>{% endif %}
+</form>
+{% endif %}
+
+{% elif can_write %}
+<div class="warnbox"><b>Mutating.</b> It resends authenticated requests, which may change state on the server. Only run
+  it inside an agreed test window on data you may change.</div>
+{% if st and st.finished and not st.added %}
+<div class="warnbox"><b>The previous result is not saved yet.</b> Add it to integrity-check-tests below before probing
+  again, or the next run overwrites its log. To start anyway and discard it, tick the box below.</div>
+{% endif %}
+{% if list_error %}<div class="warnbox">Candidate listing problem: {{ list_error }}</div>{% endif %}
+{% if cands %}
+<p class="muted small">Requests with a signed token to probe ({{ cands|length }}):
+  {% for c in cands %}<code>{{ c.path }} · {{ c.tokens }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+<form method="post" class="stack" action="{{ url_for('tool_busl3_start', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if st and st.finished and not st.added %}
+  <label><input type="checkbox" name="discard" value="1"> Discard the previous (unsaved) result and start a new one.</label>
+  {% endif %}
+  <label><input type="checkbox" name="agree" value="1"> The owner agreed to run this (resending requests may change state).</label>
+  <div><button>Probe (all requests with a signed token)</button></div>
+</form>
+{% else %}
+<div class="warnbox">No request with a JWT or signed token found in the capture.</div>
+{% endif %}
+{% endif %}
+
+{% if st %}
+<h4>{{ 'Output' if st.running else 'Last integrity probe' }}{% if not st.running %} <span class="muted small">· {{ st.label }} · started {{ st.started }} by {{ st.actor }}</span>{% endif %}</h4>
+<pre class="replay-out">{{ st.log }}</pre>
+{% if not st.running and st.finished and can_write and confirm_ev %}
+<form method="post" class="stack" action="{{ url_for('tool_busl3_add', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Caption <input name="caption" size="60" placeholder="Integrity probe: {{ st.label }}"></label>
+  <div><button>Add the result to integrity-check-tests</button></div>
+</form>
+<p class="muted small"><code>SUSPECTED-accepted</code> = the server took a tampered token the same way it took the
+  untampered baseline (the signature is not verified); <code>rejected</code> = it answered the tamper with an error
+  (integrity enforced). Then read the server-side logs (integrity-server-logs). The WSTG-BUSL-03 judge (step 3)
+  decides.</p>
+{% endif %}
+{% endif %}
+{% endblock %}
