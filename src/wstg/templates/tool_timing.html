@@ -1,0 +1,80 @@
+{% extends "target_base.html" %}
+{% block head_extra %}{% if st and st.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<h3><a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> › Race probe</h3>
+<p class="muted">WSTG-BUSL-04 step 2 (the timing-window / race half). It takes one state-changing request from the
+  logged-in <a href="{{ url_for('evidence_page', name=target.name, eid='har-browse') }}">capture</a> and fires several
+  identical copies <b>concurrently</b> (a barrier releases them at once), then groups the answers by status, size, and
+  a body hash and reports <b>SUSPECTED-double-apply</b> when more than one concurrent request succeeded &mdash; a
+  one-time guard (redeem a coupon, withdraw, book the last seat) that is not atomic. It reuses the captured session and
+  contacts only this host. <b>A race actually performs the action</b>, several times at once, so this evidence is
+  mutating and runs only with the owner's agreement on data that can be rolled back; the
+  <a href="{{ url_for('wstg_page', name=target.name, test_id='WSTG-BUSL-04') }}">WSTG-BUSL-04</a> judge (step 3)
+  confirms the business effect. Bodies are never printed. The response-timing side-channel (step 1) stays the
+  <code>wstg-timing diff</code> command shown on the WSTG page.</p>
+
+{% if problem %}
+<div class="warnbox">Cannot run: {{ problem }}.
+  {% if target.type == 'fqdn' %} <a href="{{ url_for('target_settings', name=target.name) }}">Edit the scope</a>{% endif %}</div>
+{% elif not has_src %}
+<div class="warnbox">Collect <b>har-browse</b> first (Tools › Browser capture) &mdash; the request to race comes from the
+  logged-in capture.</div>
+
+{% elif st and st.running %}
+<div class="okbox"><b>Race probe running</b> · {{ st.label }} · started {{ st.started }} by {{ st.actor }}
+  ({{ st.elapsed // 60 }} min {{ st.elapsed % 60 }} s) · this page refreshes every 5 s
+  {% if st.stop_request %}<br><b>Stop requested.</b>{% endif %}</div>
+{% if can_write %}
+<form method="post" class="inline" action="{{ url_for('tool_timing_stop', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if not st.stop_request %}<button name="how" value="stop" data-confirm="Stop the race burst?">Stop</button>
+  {% elif st.can_kill %}<button name="how" value="kill" data-confirm="Kill the process?">Kill (not ending after {{ kill_after }} s)</button>{% endif %}
+</form>
+{% endif %}
+
+{% elif can_write %}
+<div class="warnbox"><b>Mutating and bursty.</b> It performs the chosen action several times at once (added load) and
+  may double-apply it. Only run it inside an agreed window on test data you can roll back.</div>
+{% if st and st.finished and not st.added %}
+<div class="warnbox"><b>The previous result is not saved yet.</b> Add it to process-timing-tests below before racing
+  again, or the next run overwrites its log. To start anyway and discard it, tick the box below.</div>
+{% endif %}
+{% if list_error %}<div class="warnbox">Candidate listing problem: {{ list_error }}</div>{% endif %}
+{% if cands %}
+<form method="post" class="stack" action="{{ url_for('tool_timing_start', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p class="muted small">Pick the one-time state-changing request to race:</p>
+  <table class="index">
+    <tr><th></th><th>Request</th><th>Params</th></tr>
+    {% for c in cands %}
+    <tr><td><input type="radio" name="request" value="{{ c.n }}"{% if loop.first %} checked{% endif %}></td>
+      <td class="nowrap"><code>{{ c.path }}</code></td><td class="small">{{ c.params }}</td></tr>
+    {% endfor %}
+  </table>
+  <label>Concurrent copies <input type="number" name="count" value="{{ default_count }}" min="2" max="{{ max_count }}" style="width:5em"></label>
+  {% if st and st.finished and not st.added %}
+  <label><input type="checkbox" name="discard" value="1"> Discard the previous (unsaved) result and start a new one.</label>
+  {% endif %}
+  <label><input type="checkbox" name="agree" value="1"> The owner agreed; this is test data that can be rolled back.</label>
+  <div><button>Race the selected request</button></div>
+</form>
+{% else %}
+<div class="warnbox">No state-changing request found in the capture.</div>
+{% endif %}
+{% endif %}
+
+{% if st %}
+<h4>{{ 'Output' if st.running else 'Last race probe' }}{% if not st.running %} <span class="muted small">· {{ st.label }} · started {{ st.started }} by {{ st.actor }}</span>{% endif %}</h4>
+<pre class="replay-out">{{ st.log }}</pre>
+{% if not st.running and st.finished and can_write and confirm_ev %}
+<form method="post" class="stack" action="{{ url_for('tool_timing_add', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Caption <input name="caption" size="60" placeholder="Race probe: {{ st.label }}"></label>
+  <div><button>Add the result to process-timing-tests</button></div>
+</form>
+<p class="muted small"><code>SUSPECTED-double-apply</code> = more than one concurrent request succeeded (a non-atomic
+  guard); <code>single-success</code> = only one did (the guard looks atomic). Confirm the real effect (balance, stock,
+  coupon count). The WSTG-BUSL-04 judge (step 3) decides.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

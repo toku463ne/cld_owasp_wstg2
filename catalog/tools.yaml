@@ -73,7 +73,7 @@ tools:
     note: this project's console script (uv sync installs it); CBC padding-oracle probe (WSTG-CRYP-02)
   - name: wstg-timing
     install: none
-    note: this project's console script (uv sync installs it); response-timing side-channel measurement (WSTG-BUSL-04)
+    note: this project's console script (uv sync installs it); response-timing side-channel (diff) and concurrent-request race / double-apply (race) probes (WSTG-BUSL-04)
   - name: wstg-ffuf
     install: none
     note: this project's console script (uv sync installs it); judges ffuf JSON, leaving out catch-all answers (WSTG-CONF-04)

@@ -56,6 +56,7 @@ from . import openredir_run as redirrun
 from . import domxss_run as domrun
 from . import busl_run as buslrun
 from . import busl3_run as busl3run
+from . import timing_run as timingrun
 from . import users
 from .config import Config
 from .web import admin_required, login_required
@@ -154,6 +155,13 @@ TOOLS = [
                 "enforced). Plain values and totals are the Parameter forging tool's job; this one only touches "
                 "signatures. Reuses the captured session; resends authenticated requests, so run it by agreement, "
                 "then collect the server-side logs (integrity-server-logs)."},
+    {"endpoint": "tool_timing", "title": "Race probe",
+     "summary": "Fire several identical copies of one captured state-changing request concurrently (WSTG-BUSL-04 "
+                "step 2, the timing-window / race half) and flag SUSPECTED-double-apply when more than one succeeds "
+                "- a one-time guard (coupon, withdrawal, last seat) that is not atomic. Groups answers by "
+                "status/size/body-hash (bodies are never printed). Reuses the captured session; actually performs "
+                "the action several times at once, so run it by agreement on data that can be rolled back. The "
+                "response-timing side-channel (step 1) stays the wstg-timing diff command on the WSTG page."},
 ]
 
 
@@ -1443,6 +1451,101 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         except evmod.EvidenceError as e:
             flash(f"Not added: {e}")
         return redirect(url_for("evidence_page", name=t.name, eid=busl3run.EVIDENCE))
+
+    def timing_base(t: tmod.Target):
+        if t.type != "fqdn":
+            return "", "race probing needs an FQDN target"
+        try:
+            scope = tmod.get_scope(db, t)
+            base_url = scope.base_url or f"https://{t.name}"
+            probs = tmod.scope_problems(scope)
+            if probs:
+                return base_url, "the scope record does not allow it yet: " + "; ".join(probs)
+            tmod.check_command(t, scope, [base_url + "/"], passive=False)
+            return base_url, ""
+        except (tmod.TargetError, tmod.ScopeError) as e:
+            return "", str(e)
+
+    def timing_context(t: tmod.Target) -> dict:
+        base_url, problem = timing_base(t)
+        cands, list_error = [], ""
+        has_src = bool(_ev_latest(t, "har-browse"))
+        if base_url and has_src:
+            try:
+                cands = timingrun.candidates(cfg, t, base_url)
+            except timingrun.TimingRunError as e:
+                list_error = str(e)
+        return {"tab": "tools", "problem": problem, "base_url": base_url, "cands": cands,
+                "list_error": list_error, "has_src": has_src, "st": timingrun.status(cfg, t),
+                "default_count": timingrun.DEFAULT_COUNT, "max_count": timingrun.MAX_COUNT,
+                "kill_after": timingrun.KILL_AFTER, "confirm_ev": cat.evidence.get(timingrun.EVIDENCE)}
+
+    @app.get("/t/<name>/tools/timing")
+    @login_required
+    def tool_timing(name: str):
+        t = load_target(name)
+        return render_template("tool_timing.html", **timing_context(t))
+
+    @app.post("/t/<name>/tools/timing/start")
+    @admin_required
+    def tool_timing_start(name: str):
+        t = load_target(name)
+        f = request.form
+        ctx = timing_context(t)
+        try:
+            if ctx["problem"]:
+                raise timingrun.TimingRunError(ctx["problem"])
+            if not ctx["cands"]:
+                raise timingrun.TimingRunError("no state-changing request found; collect har-browse first")
+            if f.get("agree") != "1":
+                raise timingrun.TimingRunError("tick the box to confirm the owner agreed (a race performs the action)")
+            try:
+                req_n = int(f.get("request") or 0)
+                count = int(f.get("count") or timingrun.DEFAULT_COUNT)
+            except ValueError:
+                raise timingrun.TimingRunError("pick a request and a numeric count")
+            if not any(c["n"] == req_n for c in ctx["cands"]):
+                raise timingrun.TimingRunError("pick one of the listed requests")
+            timingrun.start(cfg, t, base_url=ctx["base_url"], request=req_n, count=count,
+                            actor=g.user["username"], discard=f.get("discard") == "1")
+            with db.tx() as conn:
+                db.audit(conn, g.user["username"], "tool.timing.start", target=t.name, count=count)
+            flash("Race probe started; the page refreshes while it runs.")
+        except (timingrun.TimingRunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
+            flash(f"Not started: {e}")
+        return redirect(url_for("tool_timing", name=t.name))
+
+    @app.post("/t/<name>/tools/timing/stop")
+    @admin_required
+    def tool_timing_stop(name: str):
+        t = load_target(name)
+        try:
+            if request.form.get("how") == "kill":
+                timingrun.kill(cfg, t)
+            else:
+                timingrun.request_stop(cfg, t)
+        except (timingrun.TimingRunError, OSError) as e:
+            flash(str(e))
+        return redirect(url_for("tool_timing", name=t.name))
+
+    @app.post("/t/<name>/tools/timing/add")
+    @login_required
+    def tool_timing_add(name: str):
+        t = load_target(name)
+        if not users.can_write(g.user):
+            abort(403)
+        st = timingrun.status(cfg, t)
+        if not st or st.get("running") or not st.get("finished"):
+            flash("No finished race probe to add.")
+            return redirect(url_for("tool_timing", name=t.name))
+        try:
+            caption = request.form.get("caption", "").strip() or f"Race probe: {st.get('label', '')}"
+            v = store.add_text(t, timingrun.EVIDENCE, timingrun.result_text(cfg, t), caption, g.user["username"])
+            timingrun.mark_added(cfg, t)
+            flash(f"Added to {timingrun.EVIDENCE} (version {v.version}).")
+        except evmod.EvidenceError as e:
+            flash(f"Not added: {e}")
+        return redirect(url_for("evidence_page", name=t.name, eid=timingrun.EVIDENCE))
 
     @app.route("/t/<name>/tools/replay", methods=["GET", "POST"])
     @login_required

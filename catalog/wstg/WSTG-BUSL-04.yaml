@@ -29,15 +29,21 @@ steps:
     load_note: >-
       A bounded set of normal requests (default 30 per class); a login or reset endpoint may
       count attempts, so agree repeated attempts with the owner.
-  - summary: Look for an exploitable timing window or race (manual)
+  - summary: Look for an exploitable timing window or race (Tools button)
     evidence: [process-timing-tests]
     operation: >-
-      In a time-dependent function (booking, stock, coupon, withdrawal), fire several
-      concurrent identical state-changing requests and check whether the operation is
-      double-applied. This actually performs the action, so use test data that can be rolled
-      back and keep the proof minimal. Record whether an advantage was gained in
-      process-timing-tests.
-    load_note: Concurrent requests add load; agree the count and window with the owner (relates to WSTG-BUSL-05).
+      Automated by agreement (mutating): Tools > Race probe (`wstg-timing race`). In a
+      time-dependent function (booking, stock, coupon, withdrawal), it takes one captured
+      state-changing request and fires several identical copies concurrently (a barrier
+      releases them at once), groups the answers by status/size/body-hash, and reports
+      SUSPECTED-double-apply when more than one concurrent request succeeded - a one-time
+      guard that is not atomic - vs single-success when only one did. It reuses the captured
+      session and contacts only the base host; bodies are not printed. STILL MANUAL: confirm
+      the real effect (the balance was deducted once or twice, the stock went negative, the
+      coupon count), since only the application state proves a double-apply. This actually
+      performs the action several times, so agree the count and a roll-back-able test window
+      with the owner first. Results go to process-timing-tests; the judge (step 3) decides.
+    load_note: Mutating and bursty - concurrent requests perform the action several times at once and add load. Agree the count and window with the owner (relates to WSTG-BUSL-05); use test data that can be rolled back.
   - summary: Judge process timing
     evidence: [process-timing-tests]
     ai_task: >-

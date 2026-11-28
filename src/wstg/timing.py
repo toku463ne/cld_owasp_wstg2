@@ -16,25 +16,40 @@ significant and the median gap is above measurement noise.
 
 This is a measurement, not an attack: GET by default (or a POST the tester chooses), only
 the --base host is contacted, logged-in requests reuse the har-browse session, and the two
-compared values are not printed (class A / class B, length only). The timing-window / race
-(double-apply) half of WSTG-BUSL-04 stays manual - it sends concurrent state-changing
-requests and its outcome is business-specific. Exit 4 when no request got an answer.
+compared values are not printed (class A / class B, length only). Exit 4 when no request
+got an answer.
+
+The `race` subcommand is the timing-window / race (double-apply) half of WSTG-BUSL-04 step
+2: it takes a state-changing request from the capture and fires N identical copies
+concurrently (a barrier releases every thread at once), then groups the answers by
+status/size/body-hash and flags SUSPECTED-double-apply when more than one concurrent
+request succeeded - a one-time guard that is not atomic. It actually performs the action,
+so it needs --agree and test data that can be rolled back; the per-WSTG judge confirms the
+business effect. Bodies are never printed (they may hold data).
+
+    wstg-timing race --base URL [--har DIR] (--list | --request N) [--count C] [--agree] [--stop-file F]
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import math
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from statistics import median
 from urllib.parse import urlencode, urljoin, urlsplit
 
 from . import entrypoints as ep
+from . import forge as fmod
 from . import har as harmod
 
 DEFAULT_SAMPLES = 30
 DEFAULT_WARMUP = 3
+DEFAULT_RACE_COUNT = 20
+MAX_RACE_COUNT = 60
 
 
 def _quartiles(xs: list[float]) -> tuple[float, float]:
@@ -198,6 +213,115 @@ def run(args) -> int:
     return 0
 
 
+# ---- race / timing-window (double-apply) half, WSTG-BUSL-04 step 2 -----------------
+
+def _sig(a: ep.Answer) -> str:
+    """A short signature grouping like answers without printing the body (which may hold
+    customer data): status, size, and a hash of the body."""
+    h = hashlib.sha1((a.body or "").encode("utf-8", "replace")).hexdigest()[:8]
+    return f"{a.status} {a.size}B {h}"
+
+
+def _fire_concurrent(req, count: int):
+    """Send `count` identical copies of req as simultaneously as possible (a barrier holds
+    every thread until all are ready, then they fire together). Returns (results, t_start)
+    where results is [(t0, t1, Answer)] in perf_counter seconds."""
+    results: list = []
+    lock = threading.Lock()
+    barrier = threading.Barrier(count)
+
+    def one(_i: int):
+        try:
+            barrier.wait(timeout=15)
+        except threading.BrokenBarrierError:
+            pass
+        t0 = time.perf_counter()
+        a = fmod._send(req, req.query, req.body_params, req.body_text, req.is_json)
+        t1 = time.perf_counter()
+        with lock:
+            results.append((t0, t1, a))
+
+    with ThreadPoolExecutor(max_workers=count) as ex:
+        list(ex.map(one, range(count)))
+    return results
+
+
+def run_race(args) -> int:
+    base = args.base.rstrip("/")
+    har = Path(args.har) if args.har else None
+    reqs = fmod.gather_requests(base, har)
+
+    if args.list:
+        print(f"# {len(reqs)} state-changing request(s) from the capture (no request sent). "
+              "Race with --request N --count C --agree.")
+        for i, r in enumerate(reqs, 1):
+            print(f"{i}\t{r.method} {harmod._template(urlsplit(r.url).path) or '/'}"
+                  f"\tparams={','.join(r.names) or '-'}\trole={r.role or 'anonymous'}")
+        if not reqs:
+            print("\n(no state-changing request in har-browse: collect a logged-in capture first)")
+        return 0
+
+    if not 1 <= (args.request or 0) <= len(reqs):
+        print(f"--request must be 1..{len(reqs)} (run --list)", file=sys.stderr)
+        return 2
+    count = max(2, min(args.count, MAX_RACE_COUNT))
+    if not args.agree:
+        print("a race fires concurrent state-changing requests and actually performs the action; "
+              "pass --agree to confirm the owner agreed and the data can be rolled back", file=sys.stderr)
+        return 2
+    if args.stop_file and Path(args.stop_file).is_file():
+        print("# stop file present before firing; nothing sent.")
+        return 0
+
+    r = reqs[args.request - 1]
+    path = harmod._template(urlsplit(r.url).path) or "/"
+    print(f"# timing-window / race on {urlsplit(base).hostname}: {r.method} {path} "
+          f"(role {r.role or 'anonymous'}), {count} identical requests fired concurrently.")
+    print("# a correct one-time guard lets ONE succeed and rejects the rest; several successes "
+          "mean the check is not atomic (double-apply). The judge confirms the business effect.")
+
+    results = _fire_concurrent(r, count)
+    answered = [(t0, t1, a) for t0, t1, a in results if a.status is not None]
+    if not answered:
+        errs = {a.error for _, _, a in results if a.status is None}
+        print(f"\nno request got an answer ({'; '.join(sorted(e for e in errs if e)) or 'unknown'}); "
+              "check the scope and the capture.", file=sys.stderr)
+        return 4
+
+    t_send0 = min(t0 for t0, _, _ in answered)
+    send_window = (max(t0 for t0, _, _ in answered) - t_send0) * 1000
+    resp_window = (max(t1 for _, t1, _ in answered) - min(t1 for _, t1, _ in answered)) * 1000
+
+    groups: dict[str, int] = {}
+    for _, _, a in answered:
+        groups[_sig(a)] = groups.get(_sig(a), 0) + 1
+    success = sum(1 for _, _, a in answered if a.status is not None and 200 <= a.status < 400)
+
+    print(f"\n# {len(answered)}/{count} answered. Send spread {send_window:.0f} ms, "
+          f"response spread {resp_window:.0f} ms (smaller = more truly concurrent).")
+    print("# response groups (status size body-hash : count):")
+    for sig, n in sorted(groups.items(), key=lambda kv: -kv[1]):
+        print(f"    {sig} : {n}")
+
+    if success >= 2:
+        verdict = ("SUSPECTED-double-apply", f"{success} of {len(answered)} concurrent requests succeeded "
+                   "(2xx/3xx); a one-time operation should let only one through. Confirm the state changed "
+                   "more than once (e.g. the balance, the stock, the coupon count).")
+    elif success == 1:
+        verdict = ("single-success", "exactly one concurrent request succeeded and the rest were rejected - "
+                   "the guard looks atomic. Confirm the rejections are 'already done', not an unrelated error.")
+    else:
+        verdict = ("none-succeeded", "no concurrent request returned a success status; the action may need a "
+                   "different precondition, or the baseline itself fails - verify with a single request first.")
+    if send_window > 250:
+        verdict = (verdict[0], verdict[1] + f" NOTE: the send spread is {send_window:.0f} ms, so the requests "
+                   "may have serialized rather than raced; re-run, or fire from closer to the target.")
+    print(f"\n# verdict: {verdict[0]} - {verdict[1]}")
+    print("# Record it in process-timing-tests. Bodies are not printed (they may hold data); "
+          "the status/size/hash groups tell successes from rejections.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="wstg-timing", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -214,8 +338,20 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--samples", type=int, default=DEFAULT_SAMPLES, help="requests per class")
     d.add_argument("--warmup", type=int, default=DEFAULT_WARMUP, help="warm-up requests per class to discard")
     d.add_argument("--pause", type=float, default=0, help="seconds between requests")
+
+    rc = sub.add_parser("race", help="fire concurrent copies of a captured request and look for double-apply")
+    rc.add_argument("--base", required=True, help="base URL (the only host contacted)")
+    rc.add_argument("--har", help="har-browse evidence folder (the captured request and its session)")
+    rc.add_argument("--list", action="store_true", help="list candidate state-changing requests, send nothing")
+    rc.add_argument("--request", type=int, metavar="N", help="1-based request to race (see --list)")
+    rc.add_argument("--count", type=int, default=DEFAULT_RACE_COUNT,
+                    help=f"concurrent copies to fire (2..{MAX_RACE_COUNT}, default {DEFAULT_RACE_COUNT})")
+    rc.add_argument("--stop-file", help="do not fire if this file exists")
+    rc.add_argument("--agree", action="store_true",
+                    help="confirm the owner agreed (a race actually performs the action concurrently)")
+
     args = ap.parse_args(argv)
-    return run(args)
+    return run_race(args) if args.cmd == "race" else run(args)
 
 
 if __name__ == "__main__":

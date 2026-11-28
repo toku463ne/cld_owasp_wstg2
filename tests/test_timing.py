@@ -1,6 +1,7 @@
 """Response-timing side-channel measurement (WSTG-BUSL-04 step 1) against a loopback app."""
 from __future__ import annotations
 
+import json
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -113,3 +114,135 @@ def test_exit_4_when_nothing_answers(capsys):
     # Nothing is listening on this port.
     rc = timing.run(_args("http://127.0.0.1:1", samples=3, warmup=0))
     assert rc == 4
+
+
+# ---- race / double-apply (WSTG-BUSL-04 step 2) ------------------------------------
+
+
+class DoubleApplyApp(BaseHTTPRequestHandler):
+    """No guard: every concurrent redeem succeeds (a non-atomic one-time operation)."""
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        self.rfile.read(n)
+        body = b"coupon redeemed, balance credited"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class AtomicApp(BaseHTTPRequestHandler):
+    """A correct guard: the first redeem succeeds, the rest are rejected 409."""
+    lock = threading.Lock()
+    used = False
+
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        self.rfile.read(n)
+        with AtomicApp.lock:
+            first = not AtomicApp.used
+            AtomicApp.used = True
+        body, code = (b"coupon redeemed", 200) if first else (b"already redeemed", 409)
+        self.send_response(code)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def _serve(handler):
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_port}"
+
+
+def _har(tmp_path, base, path="/coupon/redeem"):
+    d = tmp_path / "har-browse" / "items"
+    d.mkdir(parents=True)
+    entry = {"request": {"method": "POST", "url": base + path, "headers": [
+        {"name": "Content-Type", "value": "application/x-www-form-urlencoded"},
+        {"name": "Cookie", "value": "sid=abc"}],
+        "postData": {"mimeType": "application/x-www-form-urlencoded",
+                     "params": [{"name": "code", "value": "SAVE10"}]}}, "response": {"headers": []}}
+    (d / "001-user-20260101.har").write_text(json.dumps({"log": {"version": "1.2", "entries": [entry]}}))
+    return str(tmp_path / "har-browse")
+
+
+def _race_args(base, har, **kw):
+    import argparse
+    a = argparse.Namespace(cmd="race", base=base, har=har, list=False, request=1, count=5,
+                           stop_file=None, agree=True)
+    for k, v in kw.items():
+        setattr(a, k, v)
+    return a
+
+
+def test_race_lists_state_changing_requests(tmp_path, capsys):
+    srv, base = _serve(DoubleApplyApp)
+    try:
+        rc = timing.run_race(_race_args(base, _har(tmp_path, base), list=True))
+    finally:
+        srv.shutdown()
+    out = capsys.readouterr().out
+    assert rc == 0 and "POST /coupon/redeem" in out and "params=code" in out
+
+
+def test_race_flags_double_apply(tmp_path, capsys):
+    srv, base = _serve(DoubleApplyApp)
+    try:
+        rc = timing.run_race(_race_args(base, _har(tmp_path, base), count=6))
+    finally:
+        srv.shutdown()
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "SUSPECTED-double-apply" in out
+    assert "6/6 answered" in out
+
+
+def test_race_single_success_when_guard_is_atomic(tmp_path, capsys):
+    AtomicApp.used = False
+    srv, base = _serve(AtomicApp)
+    try:
+        rc = timing.run_race(_race_args(base, _har(tmp_path, base), count=6))
+    finally:
+        srv.shutdown()
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "single-success" in out
+    assert "SUSPECTED-double-apply" not in out.split("# verdict:")[1]
+
+
+def test_race_needs_agree(tmp_path, capsys):
+    srv, base = _serve(DoubleApplyApp)
+    try:
+        rc = timing.run_race(_race_args(base, _har(tmp_path, base), agree=False))
+    finally:
+        srv.shutdown()
+    assert rc == 2 and "--agree" in capsys.readouterr().err
+
+
+def test_race_request_out_of_range(tmp_path, capsys):
+    srv, base = _serve(DoubleApplyApp)
+    try:
+        rc = timing.run_race(_race_args(base, _har(tmp_path, base), request=9))
+    finally:
+        srv.shutdown()
+    assert rc == 2 and "--request must be" in capsys.readouterr().err
+
+
+def test_race_does_not_print_bodies(tmp_path, capsys):
+    srv, base = _serve(DoubleApplyApp)
+    try:
+        timing.run_race(_race_args(base, _har(tmp_path, base)))
+    finally:
+        srv.shutdown()
+    out = capsys.readouterr().out
+    assert "balance credited" not in out        # body content never printed
+    assert "200 " in out                          # status/size/hash groups are printed
