@@ -42,6 +42,10 @@
   <br><b>Availability risk:</b> the crash probe sends <code>%s</code> dereferences and <b>can crash the component</b>
   (and, if the process is shared rather than per-request, take the site down until it restarts). Prefer the read-only
   leak probe first; neither sends <code>%n</code>. Format string is rare outside native C/C++ components.</div>{% endif %}
+{% if ev.id == 'host-header-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
+  <a href="{{ url_for('tool_host', name=target.name) }}">Tools › Host header probe</a>
+  sends a forged Host and the common proxy host headers across several paths, by agreement, and adds the result here.
+  The cache-poisoning check is opt-in; the password-reset email link stays a manual out-of-band check.</div>{% endif %}
 {% if ev.id == 'raw-request-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
   <a href="{{ url_for('tool_raw', name=target.name) }}">Tools › Raw request probe</a>
   sends path-normalisation variants of the blocked paths and a malformed-request battery, by agreement, and adds the

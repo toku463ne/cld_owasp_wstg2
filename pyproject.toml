@@ -30,6 +30,7 @@ wstg-forge = "wstg.forge:main"
 wstg-inject = "wstg.inject:main"
 wstg-xxe = "wstg.xxe:main"
 wstg-raw = "wstg.rawreq:main"
+wstg-host = "wstg.hostinj:main"
 
 [build-system]
 requires = ["uv_build>=0.11.8,<0.12.0"]

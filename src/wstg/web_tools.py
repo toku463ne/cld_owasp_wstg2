@@ -49,6 +49,7 @@ from . import targets as tmod
 from . import xss_run as xrun
 from . import xxe_run as xxerun
 from . import rawreq_run as rawrun
+from . import hostinj_run as hostrun
 from . import users
 from .config import Config
 from .web import admin_required, login_required
@@ -104,6 +105,12 @@ TOOLS = [
                 "preconditions (duplicate Host/Content-Length, bare-LF). The oversized-header step is opt-in "
                 "(it can destabilise the parser). The judge decides against the owner's front-end config; sends "
                 "raw/malformed requests, so run it by agreement."},
+    {"endpoint": "tool_host", "title": "Host header probe",
+     "summary": "Send a forged Host and the common proxy host headers (X-Forwarded-Host, Forwarded, "
+                "duplicate Host, absolute-URI) across several paths (WSTG-INPV-17 step 2) and flag where the "
+                "forged marker is reflected into a redirect, a header, or an absolute URL in the body. The "
+                "cache-poisoning check (on a unique cache-buster URL only) is opt-in. The password-reset email "
+                "link stays a manual out-of-band check; sends forged-Host requests, so run it by agreement."},
 ]
 
 
@@ -777,6 +784,93 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         except evmod.EvidenceError as e:
             flash(f"Not added: {e}")
         return redirect(url_for("evidence_page", name=t.name, eid=rawrun.EVIDENCE))
+
+    def host_base(t: tmod.Target):
+        if t.type != "fqdn":
+            return "", "Host header probing needs an FQDN target"
+        try:
+            scope = tmod.get_scope(db, t)
+            base_url = scope.base_url or f"https://{t.name}"
+            probs = tmod.scope_problems(scope)
+            if probs:
+                return base_url, "the scope record does not allow it yet: " + "; ".join(probs)
+            tmod.check_command(t, scope, [base_url + "/"], passive=False)
+            return base_url, ""
+        except (tmod.TargetError, tmod.ScopeError) as e:
+            return "", str(e)
+
+    def host_context(t: tmod.Target, paths=None) -> dict:
+        base_url, problem = host_base(t)
+        cands, list_error = [], ""
+        if base_url:
+            try:
+                cands = hostrun.candidates(cfg, t, base_url, paths or [])
+            except hostrun.HostRunError as e:
+                list_error = str(e)
+        return {"tab": "tools", "problem": problem, "base_url": base_url, "cands": cands,
+                "list_error": list_error, "has_katana": bool(_ev_latest(t, "katana-crawl")),
+                "st": hostrun.status(cfg, t), "pause": cfg.pause, "kill_after": hostrun.KILL_AFTER,
+                "confirm_ev": cat.evidence.get(hostrun.EVIDENCE)}
+
+    @app.get("/t/<name>/tools/host")
+    @login_required
+    def tool_host(name: str):
+        t = load_target(name)
+        return render_template("tool_host.html", **host_context(t))
+
+    @app.post("/t/<name>/tools/host/start")
+    @admin_required
+    def tool_host_start(name: str):
+        t = load_target(name)
+        f = request.form
+        paths = _raw_paths(f)
+        ctx = host_context(t, paths)
+        try:
+            if ctx["problem"]:
+                raise hostrun.HostRunError(ctx["problem"])
+            if f.get("agree") != "1":
+                raise hostrun.HostRunError("tick the box to confirm the owner agreed (it sends forged-Host requests)")
+            hostrun.start(cfg, t, base_url=ctx["base_url"], paths=paths, requests=[],
+                          actor=g.user["username"], cache=f.get("cache") == "1",
+                          discard=f.get("discard") == "1")
+            with db.tx() as conn:
+                db.audit(conn, g.user["username"], "tool.host.start", target=t.name, count=len(paths))
+            flash("Host header probe started; the page refreshes while it runs.")
+        except (hostrun.HostRunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
+            flash(f"Not started: {e}")
+        return redirect(url_for("tool_host", name=t.name))
+
+    @app.post("/t/<name>/tools/host/stop")
+    @admin_required
+    def tool_host_stop(name: str):
+        t = load_target(name)
+        try:
+            if request.form.get("how") == "kill":
+                hostrun.kill(cfg, t)
+            else:
+                hostrun.request_stop(cfg, t)
+        except (hostrun.HostRunError, OSError) as e:
+            flash(str(e))
+        return redirect(url_for("tool_host", name=t.name))
+
+    @app.post("/t/<name>/tools/host/add")
+    @login_required
+    def tool_host_add(name: str):
+        t = load_target(name)
+        if not users.can_write(g.user):
+            abort(403)
+        st = hostrun.status(cfg, t)
+        if not st or st.get("running") or not st.get("finished"):
+            flash("No finished Host header probe to add.")
+            return redirect(url_for("tool_host", name=t.name))
+        try:
+            caption = request.form.get("caption", "").strip() or f"Host header probe: {st.get('label', '')}"
+            v = store.add_text(t, hostrun.EVIDENCE, hostrun.result_text(cfg, t), caption, g.user["username"])
+            hostrun.mark_added(cfg, t)
+            flash(f"Added to {hostrun.EVIDENCE} (version {v.version}).")
+        except evmod.EvidenceError as e:
+            flash(f"Not added: {e}")
+        return redirect(url_for("evidence_page", name=t.name, eid=hostrun.EVIDENCE))
 
     @app.route("/t/<name>/tools/replay", methods=["GET", "POST"])
     @login_required

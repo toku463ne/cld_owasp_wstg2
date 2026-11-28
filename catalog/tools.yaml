@@ -47,6 +47,9 @@ tools:
   - name: wstg-raw
     install: none
     note: this project's console script (uv sync installs it); raw/malformed request probe for front-end bypass and parser handling (WSTG-INPV-16)
+  - name: wstg-host
+    install: none
+    note: this project's console script (uv sync installs it); Host header injection probe across paths and forging headers (WSTG-INPV-17)
   - name: wstg-cryp
     install: none
     note: this project's console script (uv sync installs it); CBC padding-oracle probe (WSTG-CRYP-02)

@@ -19,13 +19,23 @@ steps:
     command: >-
       grep -inE 'wstg-host-marker|wstg-xfh-marker' {ev:host-header-probe}/stdout.txt {ev:host-header-probe}/body.html
       || echo "the forged Host marker was not reflected in the headers or body"
-  - summary: Check the password-reset link and other generated URLs (manual)
+  - summary: Check generated URLs and the cache (Tools button; the reset email stays manual)
     evidence: [host-header-tests]
     operation: >-
-      Request a password reset with the Host (and X-Forwarded-Host) set to an attacker
-      value and check whether the reset link in the email points at that domain. Check
-      other absolute URLs and routing, and whether a forged Host poisons a cached response.
-      Record the request and where the forged value appears in host-header-tests.
+      Automated by agreement: Tools > Host header probe (`wstg-host`). Across several paths
+      (the seed paths - `/`, login, reset, account - plus katana-crawl and any you type) it
+      sends a forged host marker in the common headers (Host override, X-Forwarded-Host,
+      X-Host, X-Forwarded-Server, Forwarded, a duplicate Host, and an absolute-URI request
+      line) and reports SUSPECTED-host-injection when the marker comes back in a Location
+      redirect, another response header, or an absolute URL in the body (a generated link).
+      With the opt-in cache box it also runs a cache-poisoning check that only ever poisons a
+      unique cache-buster URL nobody else requests (forged header + `?wstgcb=<rand>`, then a
+      clean read): SUSPECTED-cache-poison if the clean read returns the forged value. Results
+      go to host-header-tests. STILL MANUAL (out of band): request a password reset with the
+      forged Host/X-Forwarded-Host and read the email - if the reset link points at the forged
+      domain, that is the high-severity case; the probe cannot read the email. The judge
+      (step 3) decides; a forged host that is ignored is a pass.
+    load_note: Sends forged-Host requests a WAF may flag; the opt-in cache check poisons only a unique cache-buster URL. Agree the test window with the owner.
   - summary: Judge Host header injection
     evidence: [host-header-tests, host-header-probe]
     ai_task: >-
