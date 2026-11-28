@@ -51,6 +51,10 @@ from . import xxe_run as xxerun
 from . import rawreq_run as rawrun
 from . import hostinj_run as hostrun
 from . import ssrf_run as ssrfrun
+from . import errh_run as errhrun
+from . import openredir_run as redirrun
+from . import domxss_run as domrun
+from . import busl_run as buslrun
 from . import users
 from .config import Config
 from .web import admin_required, login_required
@@ -118,6 +122,29 @@ TOOLS = [
                 "a cloud-metadata signature) comes back. The out-of-band callback host and the gopher/dict scheme "
                 "probes are opt-in; the blind case stays a manual interaction-log check. Points the server at internal "
                 "targets, so run it by agreement."},
+    {"endpoint": "tool_errh", "title": "Error-handling probe",
+     "summary": "Drive errors across the endpoints from the crawl and HAR (WSTG-ERRH-01 step 2) with a quote, an "
+                "oversized value, a non-numeric value, broken JSON, and a non-existent path, and flag SUSPECTED-leak "
+                "when a response discloses a stack trace, a SQL error, an internal path, a framework debug page, or a "
+                "language error banner. It repeats each request's own method only; sends broken input, so run it by "
+                "agreement."},
+    {"endpoint": "tool_redir", "title": "Open-redirect probe",
+     "summary": "Put an external marker host into each redirect-controlling input (next, url, return, ...) with the "
+                "usual bypass shapes (WSTG-CLNT-04 step 2) and flag SUSPECTED-open-redirect when it comes back in a "
+                "Location header, a meta refresh, or a JS navigation sink. It does not follow redirects and the marker "
+                "does not resolve, so nothing navigates off-site; a bare reflection is left to confirm in a browser. "
+                "Sends crafted values, so run it by agreement."},
+    {"endpoint": "tool_domxss", "title": "DOM-XSS probe",
+     "summary": "Drive a marker payload from a client-side source (the URL fragment and each query parameter) into a "
+                "sink in a real headless browser (WSTG-CLNT-01/02 step 2) and flag SUSPECTED-dom-xss when it executes "
+                "(a window flag set by an onerror/onload handler or a hooked alert). Loads pages read-only with the "
+                "captured session; drives a real XSS payload, so run it by agreement."},
+    {"endpoint": "tool_busl", "title": "Validation probe",
+     "summary": "Read the client constraints on each crawled form (number min/max, maxlength, required, typed inputs) "
+                "and submit the form once valid, then once per field with a value that breaks its constraint "
+                "(WSTG-BUSL-01 step 2), flagging SUSPECTED-accepted when the server answers the violation like the valid "
+                "baseline (client-only validation). Submitting forms can change state, so it is mutating and runs only "
+                "by agreement."},
 ]
 
 
@@ -967,6 +994,358 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         except evmod.EvidenceError as e:
             flash(f"Not added: {e}")
         return redirect(url_for("evidence_page", name=t.name, eid=ssrfrun.EVIDENCE))
+
+    def errh_base(t: tmod.Target):
+        if t.type != "fqdn":
+            return "", "error-handling probing needs an FQDN target"
+        try:
+            scope = tmod.get_scope(db, t)
+            base_url = scope.base_url or f"https://{t.name}"
+            probs = tmod.scope_problems(scope)
+            if probs:
+                return base_url, "the scope record does not allow it yet: " + "; ".join(probs)
+            tmod.check_command(t, scope, [base_url + "/"], passive=False)
+            return base_url, ""
+        except (tmod.TargetError, tmod.ScopeError) as e:
+            return "", str(e)
+
+    def errh_context(t: tmod.Target) -> dict:
+        base_url, problem = errh_base(t)
+        cands, list_error = [], ""
+        has_src = bool(_ev_latest(t, "katana-crawl") or _ev_latest(t, "har-browse"))
+        if base_url and has_src:
+            try:
+                cands = errhrun.candidates(cfg, t, base_url)
+            except errhrun.ErrhRunError as e:
+                list_error = str(e)
+        return {"tab": "tools", "problem": problem, "base_url": base_url, "cands": cands,
+                "list_error": list_error, "has_src": has_src,
+                "st": errhrun.status(cfg, t), "pause": cfg.pause, "kill_after": errhrun.KILL_AFTER,
+                "confirm_ev": cat.evidence.get(errhrun.EVIDENCE)}
+
+    @app.get("/t/<name>/tools/errh")
+    @login_required
+    def tool_errh(name: str):
+        t = load_target(name)
+        return render_template("tool_errh.html", **errh_context(t))
+
+    @app.post("/t/<name>/tools/errh/start")
+    @admin_required
+    def tool_errh_start(name: str):
+        t = load_target(name)
+        f = request.form
+        ctx = errh_context(t)
+        try:
+            if ctx["problem"]:
+                raise errhrun.ErrhRunError(ctx["problem"])
+            if not ctx["cands"]:
+                raise errhrun.ErrhRunError("no endpoint found; collect katana-crawl or har-browse first")
+            if f.get("agree") != "1":
+                raise errhrun.ErrhRunError("tick the box to confirm the owner agreed (it sends broken input)")
+            errhrun.start(cfg, t, base_url=ctx["base_url"], requests=[], actor=g.user["username"],
+                          discard=f.get("discard") == "1")
+            with db.tx() as conn:
+                db.audit(conn, g.user["username"], "tool.errh.start", target=t.name, count=len(ctx["cands"]))
+            flash("Error-handling probe started; the page refreshes while it runs.")
+        except (errhrun.ErrhRunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
+            flash(f"Not started: {e}")
+        return redirect(url_for("tool_errh", name=t.name))
+
+    @app.post("/t/<name>/tools/errh/stop")
+    @admin_required
+    def tool_errh_stop(name: str):
+        t = load_target(name)
+        try:
+            if request.form.get("how") == "kill":
+                errhrun.kill(cfg, t)
+            else:
+                errhrun.request_stop(cfg, t)
+        except (errhrun.ErrhRunError, OSError) as e:
+            flash(str(e))
+        return redirect(url_for("tool_errh", name=t.name))
+
+    @app.post("/t/<name>/tools/errh/add")
+    @login_required
+    def tool_errh_add(name: str):
+        t = load_target(name)
+        if not users.can_write(g.user):
+            abort(403)
+        st = errhrun.status(cfg, t)
+        if not st or st.get("running") or not st.get("finished"):
+            flash("No finished error-handling probe to add.")
+            return redirect(url_for("tool_errh", name=t.name))
+        try:
+            caption = request.form.get("caption", "").strip() or f"Error-handling probe: {st.get('label', '')}"
+            v = store.add_text(t, errhrun.EVIDENCE, errhrun.result_text(cfg, t), caption, g.user["username"])
+            errhrun.mark_added(cfg, t)
+            flash(f"Added to {errhrun.EVIDENCE} (version {v.version}).")
+        except evmod.EvidenceError as e:
+            flash(f"Not added: {e}")
+        return redirect(url_for("evidence_page", name=t.name, eid=errhrun.EVIDENCE))
+
+    def redir_base(t: tmod.Target):
+        if t.type != "fqdn":
+            return "", "open-redirect probing needs an FQDN target"
+        try:
+            scope = tmod.get_scope(db, t)
+            base_url = scope.base_url or f"https://{t.name}"
+            probs = tmod.scope_problems(scope)
+            if probs:
+                return base_url, "the scope record does not allow it yet: " + "; ".join(probs)
+            tmod.check_command(t, scope, [base_url + "/"], passive=False)
+            return base_url, ""
+        except (tmod.TargetError, tmod.ScopeError) as e:
+            return "", str(e)
+
+    def redir_context(t: tmod.Target) -> dict:
+        base_url, problem = redir_base(t)
+        cands, list_error = [], ""
+        has_src = bool(_ev_latest(t, "katana-crawl") or _ev_latest(t, "har-browse"))
+        if base_url and has_src:
+            try:
+                cands = redirrun.candidates(cfg, t, base_url)
+            except redirrun.RedirRunError as e:
+                list_error = str(e)
+        return {"tab": "tools", "problem": problem, "base_url": base_url, "cands": cands,
+                "list_error": list_error, "has_src": has_src,
+                "st": redirrun.status(cfg, t), "pause": cfg.pause, "kill_after": redirrun.KILL_AFTER,
+                "confirm_ev": cat.evidence.get(redirrun.EVIDENCE)}
+
+    @app.get("/t/<name>/tools/redir")
+    @login_required
+    def tool_redir(name: str):
+        t = load_target(name)
+        return render_template("tool_redir.html", **redir_context(t))
+
+    @app.post("/t/<name>/tools/redir/start")
+    @admin_required
+    def tool_redir_start(name: str):
+        t = load_target(name)
+        f = request.form
+        ctx = redir_context(t)
+        try:
+            if ctx["problem"]:
+                raise redirrun.RedirRunError(ctx["problem"])
+            if not ctx["cands"]:
+                raise redirrun.RedirRunError("no redirect-controlling input found; collect katana-crawl or har-browse first")
+            if f.get("agree") != "1":
+                raise redirrun.RedirRunError("tick the box to confirm the owner agreed (it sends crafted redirect values)")
+            redirrun.start(cfg, t, base_url=ctx["base_url"], requests=[], actor=g.user["username"],
+                           discard=f.get("discard") == "1")
+            with db.tx() as conn:
+                db.audit(conn, g.user["username"], "tool.redir.start", target=t.name, count=len(ctx["cands"]))
+            flash("Open-redirect probe started; the page refreshes while it runs.")
+        except (redirrun.RedirRunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
+            flash(f"Not started: {e}")
+        return redirect(url_for("tool_redir", name=t.name))
+
+    @app.post("/t/<name>/tools/redir/stop")
+    @admin_required
+    def tool_redir_stop(name: str):
+        t = load_target(name)
+        try:
+            if request.form.get("how") == "kill":
+                redirrun.kill(cfg, t)
+            else:
+                redirrun.request_stop(cfg, t)
+        except (redirrun.RedirRunError, OSError) as e:
+            flash(str(e))
+        return redirect(url_for("tool_redir", name=t.name))
+
+    @app.post("/t/<name>/tools/redir/add")
+    @login_required
+    def tool_redir_add(name: str):
+        t = load_target(name)
+        if not users.can_write(g.user):
+            abort(403)
+        st = redirrun.status(cfg, t)
+        if not st or st.get("running") or not st.get("finished"):
+            flash("No finished open-redirect probe to add.")
+            return redirect(url_for("tool_redir", name=t.name))
+        try:
+            caption = request.form.get("caption", "").strip() or f"Open-redirect probe: {st.get('label', '')}"
+            v = store.add_text(t, redirrun.EVIDENCE, redirrun.result_text(cfg, t), caption, g.user["username"])
+            redirrun.mark_added(cfg, t)
+            flash(f"Added to {redirrun.EVIDENCE} (version {v.version}).")
+        except evmod.EvidenceError as e:
+            flash(f"Not added: {e}")
+        return redirect(url_for("evidence_page", name=t.name, eid=redirrun.EVIDENCE))
+
+    def dom_base(t: tmod.Target):
+        if t.type != "fqdn":
+            return "", "DOM-XSS probing needs an FQDN target"
+        try:
+            scope = tmod.get_scope(db, t)
+            base_url = scope.base_url or f"https://{t.name}"
+            probs = tmod.scope_problems(scope)
+            if probs:
+                return base_url, "the scope record does not allow it yet: " + "; ".join(probs)
+            tmod.check_command(t, scope, [base_url + "/"], passive=False)
+            return base_url, ""
+        except (tmod.TargetError, tmod.ScopeError) as e:
+            return "", str(e)
+
+    def dom_context(t: tmod.Target) -> dict:
+        base_url, problem = dom_base(t)
+        cands, list_error = [], ""
+        has_src = bool(_ev_latest(t, "katana-crawl"))
+        if base_url and has_src:
+            try:
+                cands = domrun.candidates(cfg, t, base_url)
+            except domrun.DomxssRunError as e:
+                list_error = str(e)
+        return {"tab": "tools", "problem": problem, "base_url": base_url, "cands": cands,
+                "list_error": list_error, "has_src": has_src,
+                "st": domrun.status(cfg, t), "pause": cfg.pause, "kill_after": domrun.KILL_AFTER,
+                "confirm_ev": cat.evidence.get(domrun.EVIDENCE)}
+
+    @app.get("/t/<name>/tools/domxss")
+    @login_required
+    def tool_domxss(name: str):
+        t = load_target(name)
+        return render_template("tool_domxss.html", **dom_context(t))
+
+    @app.post("/t/<name>/tools/domxss/start")
+    @admin_required
+    def tool_domxss_start(name: str):
+        t = load_target(name)
+        f = request.form
+        ctx = dom_context(t)
+        try:
+            if ctx["problem"]:
+                raise domrun.DomxssRunError(ctx["problem"])
+            if not ctx["cands"]:
+                raise domrun.DomxssRunError("no page found; collect katana-crawl first")
+            if f.get("agree") != "1":
+                raise domrun.DomxssRunError("tick the box to confirm the owner agreed (it drives a real XSS payload)")
+            domrun.start(cfg, t, base_url=ctx["base_url"], requests=[], actor=g.user["username"],
+                         discard=f.get("discard") == "1")
+            with db.tx() as conn:
+                db.audit(conn, g.user["username"], "tool.domxss.start", target=t.name, count=len(ctx["cands"]))
+            flash("DOM-XSS probe started; the page refreshes while it runs.")
+        except (domrun.DomxssRunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
+            flash(f"Not started: {e}")
+        return redirect(url_for("tool_domxss", name=t.name))
+
+    @app.post("/t/<name>/tools/domxss/stop")
+    @admin_required
+    def tool_domxss_stop(name: str):
+        t = load_target(name)
+        try:
+            if request.form.get("how") == "kill":
+                domrun.kill(cfg, t)
+            else:
+                domrun.request_stop(cfg, t)
+        except (domrun.DomxssRunError, OSError) as e:
+            flash(str(e))
+        return redirect(url_for("tool_domxss", name=t.name))
+
+    @app.post("/t/<name>/tools/domxss/add")
+    @login_required
+    def tool_domxss_add(name: str):
+        t = load_target(name)
+        if not users.can_write(g.user):
+            abort(403)
+        st = domrun.status(cfg, t)
+        if not st or st.get("running") or not st.get("finished"):
+            flash("No finished DOM-XSS probe to add.")
+            return redirect(url_for("tool_domxss", name=t.name))
+        try:
+            caption = request.form.get("caption", "").strip() or f"DOM-XSS probe: {st.get('label', '')}"
+            v = store.add_text(t, domrun.EVIDENCE, domrun.result_text(cfg, t), caption, g.user["username"])
+            domrun.mark_added(cfg, t)
+            flash(f"Added to {domrun.EVIDENCE} (version {v.version}).")
+        except evmod.EvidenceError as e:
+            flash(f"Not added: {e}")
+        return redirect(url_for("evidence_page", name=t.name, eid=domrun.EVIDENCE))
+
+    def busl_base(t: tmod.Target):
+        if t.type != "fqdn":
+            return "", "validation probing needs an FQDN target"
+        try:
+            scope = tmod.get_scope(db, t)
+            base_url = scope.base_url or f"https://{t.name}"
+            probs = tmod.scope_problems(scope)
+            if probs:
+                return base_url, "the scope record does not allow it yet: " + "; ".join(probs)
+            tmod.check_command(t, scope, [base_url + "/"], passive=False)
+            return base_url, ""
+        except (tmod.TargetError, tmod.ScopeError) as e:
+            return "", str(e)
+
+    def busl_context(t: tmod.Target) -> dict:
+        base_url, problem = busl_base(t)
+        cands, list_error = [], ""
+        has_src = bool(_ev_latest(t, "katana-crawl") or _ev_latest(t, "har-browse"))
+        if base_url and has_src:
+            try:
+                cands = buslrun.candidates(cfg, t, base_url)
+            except buslrun.BuslRunError as e:
+                list_error = str(e)
+        return {"tab": "tools", "problem": problem, "base_url": base_url, "cands": cands,
+                "list_error": list_error, "has_src": has_src,
+                "st": buslrun.status(cfg, t), "pause": cfg.pause, "kill_after": buslrun.KILL_AFTER,
+                "confirm_ev": cat.evidence.get(buslrun.EVIDENCE)}
+
+    @app.get("/t/<name>/tools/busl")
+    @login_required
+    def tool_busl(name: str):
+        t = load_target(name)
+        return render_template("tool_busl.html", **busl_context(t))
+
+    @app.post("/t/<name>/tools/busl/start")
+    @admin_required
+    def tool_busl_start(name: str):
+        t = load_target(name)
+        f = request.form
+        ctx = busl_context(t)
+        try:
+            if ctx["problem"]:
+                raise buslrun.BuslRunError(ctx["problem"])
+            if not ctx["cands"]:
+                raise buslrun.BuslRunError("no form with client constraints found; collect katana-crawl or har-browse first")
+            if f.get("agree") != "1":
+                raise buslrun.BuslRunError("tick the box to confirm the owner agreed (submitting forms may change state)")
+            buslrun.start(cfg, t, base_url=ctx["base_url"], requests=[], actor=g.user["username"],
+                          discard=f.get("discard") == "1")
+            with db.tx() as conn:
+                db.audit(conn, g.user["username"], "tool.busl.start", target=t.name, count=len(ctx["cands"]))
+            flash("Validation probe started; the page refreshes while it runs.")
+        except (buslrun.BuslRunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
+            flash(f"Not started: {e}")
+        return redirect(url_for("tool_busl", name=t.name))
+
+    @app.post("/t/<name>/tools/busl/stop")
+    @admin_required
+    def tool_busl_stop(name: str):
+        t = load_target(name)
+        try:
+            if request.form.get("how") == "kill":
+                buslrun.kill(cfg, t)
+            else:
+                buslrun.request_stop(cfg, t)
+        except (buslrun.BuslRunError, OSError) as e:
+            flash(str(e))
+        return redirect(url_for("tool_busl", name=t.name))
+
+    @app.post("/t/<name>/tools/busl/add")
+    @login_required
+    def tool_busl_add(name: str):
+        t = load_target(name)
+        if not users.can_write(g.user):
+            abort(403)
+        st = buslrun.status(cfg, t)
+        if not st or st.get("running") or not st.get("finished"):
+            flash("No finished validation probe to add.")
+            return redirect(url_for("tool_busl", name=t.name))
+        try:
+            caption = request.form.get("caption", "").strip() or f"Validation probe: {st.get('label', '')}"
+            v = store.add_text(t, buslrun.EVIDENCE, buslrun.result_text(cfg, t), caption, g.user["username"])
+            buslrun.mark_added(cfg, t)
+            flash(f"Added to {buslrun.EVIDENCE} (version {v.version}).")
+        except evmod.EvidenceError as e:
+            flash(f"Not added: {e}")
+        return redirect(url_for("evidence_page", name=t.name, eid=buslrun.EVIDENCE))
 
     @app.route("/t/<name>/tools/replay", methods=["GET", "POST"])
     @login_required

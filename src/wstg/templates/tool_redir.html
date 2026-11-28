@@ -1,0 +1,70 @@
+{% extends "target_base.html" %}
+{% block head_extra %}{% if st and st.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<h3><a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> › Open-redirect probe</h3>
+<p class="muted">WSTG-CLNT-04 step 2. For each redirect-controlling input the crawl and HAR found (next, url, return,
+  redirect, ...) it puts an external marker host (<code>wstg-redirect.example</code>) in the value with the usual
+  bypass shapes (<code>//marker</code>, <code>https://marker</code>, <code>https:marker</code>, <code>/\marker</code>,
+  an encoded <code>//marker</code>) and reports <b>SUSPECTED-open-redirect</b> when the marker comes back in a
+  <code>Location</code> header, a <code>&lt;meta refresh&gt;</code>, or a JS navigation sink
+  (<code>location</code>/<code>assign</code>/<code>replace</code>/<code>window.open</code>). A bare reflection is left as
+  <b>reflected</b> to confirm in a browser. It does <b>not</b> follow redirects and the marker does not resolve, so
+  nothing navigates off-site; it contacts only the base host. Sending crafted values is an active probe, so run it by
+  agreement; the <a href="{{ url_for('wstg_page', name=target.name, test_id='WSTG-CLNT-04') }}">WSTG-CLNT-04</a> judge
+  decides (an allow-listed or relative target is a pass).</p>
+
+{% if problem %}
+<div class="warnbox">Cannot run: {{ problem }}.
+  {% if target.type == 'fqdn' %} <a href="{{ url_for('target_settings', name=target.name) }}">Edit the scope</a>{% endif %}</div>
+{% elif not has_src %}
+<div class="warnbox">Collect <b>katana-crawl</b> or <b>har-browse</b> first &mdash; the redirect inputs come from them.</div>
+
+{% elif st and st.running %}
+<div class="okbox"><b>Open-redirect probe running</b> · {{ st.label }} · started {{ st.started }} by {{ st.actor }}
+  ({{ st.elapsed // 60 }} min {{ st.elapsed % 60 }} s) · this page refreshes every 5 s
+  {% if st.stop_request %}<br><b>Stop requested</b>: it stops after the current input.{% endif %}</div>
+{% if can_write %}
+<form method="post" class="inline" action="{{ url_for('tool_redir_stop', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if not st.stop_request %}<button name="how" value="stop" data-confirm="Stop? The inputs already probed are kept.">Stop</button>
+  {% elif st.can_kill %}<button name="how" value="kill" data-confirm="Kill the process?">Kill (not ending after {{ kill_after }} s)</button>{% endif %}
+</form>
+{% endif %}
+
+{% elif can_write %}
+{% if st and st.finished and not st.added %}
+<div class="warnbox"><b>The previous result is not saved yet.</b> Add it to client-redirect-tests below before probing
+  again, or the next run overwrites its log. To start anyway and discard it, tick the box below.</div>
+{% endif %}
+{% if list_error %}<div class="warnbox">Candidate listing problem: {{ list_error }}</div>{% endif %}
+{% if cands %}
+<p class="muted small">Redirect inputs to probe ({{ cands|length }}):
+  {% for c in cands %}<code>{{ c.method }} {{ c.template }} ({{ c.param }})</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+<form method="post" class="stack" action="{{ url_for('tool_redir_start', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if st and st.finished and not st.added %}
+  <label><input type="checkbox" name="discard" value="1"> Discard the previous (unsaved) result and start a new one.</label>
+  {% endif %}
+  <label><input type="checkbox" name="agree" value="1"> The owner agreed to run this (it sends crafted redirect values; a WAF may flag them).</label>
+  <div><button>Probe (all redirect inputs)</button></div>
+</form>
+{% else %}
+<div class="warnbox">No redirect-controlling input found in the crawl or HAR.</div>
+{% endif %}
+{% endif %}
+
+{% if st %}
+<h4>{{ 'Output' if st.running else 'Last open-redirect probe' }}{% if not st.running %} <span class="muted small">· {{ st.label }} · started {{ st.started }} by {{ st.actor }}</span>{% endif %}</h4>
+<pre class="replay-out">{{ st.log }}</pre>
+{% if not st.running and st.finished and can_write and confirm_ev %}
+<form method="post" class="stack" action="{{ url_for('tool_redir_add', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Caption <input name="caption" size="60" placeholder="Open-redirect probe: {{ st.label }}"></label>
+  <div><button>Add the result to client-redirect-tests</button></div>
+</form>
+<p class="muted small"><code>SUSPECTED-open-redirect</code> = the external marker was used as a redirect target;
+  <code>reflected</code> = the marker came back in the body, confirm the client-side navigation in a browser. The
+  WSTG-CLNT-04 judge (step 3) decides; an allow-listed or relative target is a pass.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

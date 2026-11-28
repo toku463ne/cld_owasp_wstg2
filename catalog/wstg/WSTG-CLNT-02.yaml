@@ -18,12 +18,19 @@ steps:
     command: >-
       grep -rhnoiE '(eval\(|setTimeout\(|setInterval\(|new Function|javascript:|ng-[a-z]+=|v-html|dangerouslySetInnerHTML)'
       {ev:site-assets}/site 2>/dev/null | sort | uniq -c | sort -rn | head -40 || echo "no obvious JS execution sink in the collected scripts"
-  - summary: Trace input into a JS execution sink (manual)
+  - summary: Trace input into a JS execution sink (Tools button; breakpoints if needed)
     evidence: [dom-xss-tests]
     operation: >-
-      Using DevTools breakpoints, check whether user input reaches eval, setTimeout,
-      Function, a javascript: URL, or a template expression binding, and runs. Record the
-      path and the sink in dom-xss-tests.
+      Automated by agreement: Tools > DOM-XSS probe (`wstg-domxss`) drives a marker payload
+      from the URL fragment and each query parameter into a sink in a real headless browser
+      and reports SUSPECTED-dom-xss when it executes (eval/Function/javascript: and
+      innerHTML/write sinks that consume those sources fire the marker). STILL MANUAL: using
+      DevTools breakpoints to confirm input reaching eval, setTimeout, Function, a
+      javascript: URL, or a template-expression binding when the automated payload does not
+      fire (a sink reached only after a click or a specific state) - record the path and the
+      sink in dom-xss-tests. The judge (step 3) decides; input that cannot reach a sink, or
+      is encoded first, is a pass.
+    load_note: Drives a real XSS payload in a headless browser a WAF may flag; it only sets a harmless flag or pops a dismissed dialog. Agree the test window with the owner.
   - summary: Judge JavaScript execution
     evidence: [dom-xss-tests]
     ai_task: >-

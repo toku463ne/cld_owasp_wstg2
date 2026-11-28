@@ -42,6 +42,26 @@
   <br><b>Availability risk:</b> the crash probe sends <code>%s</code> dereferences and <b>can crash the component</b>
   (and, if the process is shared rather than per-request, take the site down until it restarts). Prefer the read-only
   leak probe first; neither sends <code>%n</code>. Format string is rare outside native C/C++ components.</div>{% endif %}
+{% if ev.id == 'html-injection-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Mostly automated already</b>:
+  <a href="{{ url_for('evidence_page', name=target.name, eid='reflection-check') }}">reflection-check</a> (WSTG-INPV-01)
+  flags each reflected parameter as interpreted (REFLECTED-UNENCODED) or escaped. Read it first; test by hand only what
+  it did not cover and the content-spoofing render.</div>{% endif %}
+{% if ev.id == 'logic-validation-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
+  <a href="{{ url_for('tool_busl', name=target.name) }}">Tools › Validation probe</a>
+  submits each crawled form with values that break its client constraints, by agreement (mutating), and adds the result
+  here. Inconsistent-total and multi-step business rules stay a manual add.</div>{% endif %}
+{% if ev.id == 'dom-xss-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
+  <a href="{{ url_for('tool_domxss', name=target.name) }}">Tools › DOM-XSS probe</a>
+  drives a marker payload from the fragment and query parameters into a sink in a headless browser, by agreement, and
+  adds the result here. Tracing a specific source-to-sink path (postMessage, document.referrer) stays a manual add.</div>{% endif %}
+{% if ev.id == 'client-redirect-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
+  <a href="{{ url_for('tool_redir', name=target.name) }}">Tools › Open-redirect probe</a>
+  puts an external marker into each redirect input with the usual bypass shapes, by agreement, and adds the result here.
+  A bare reflection still needs a browser to confirm the client-side navigation.</div>{% endif %}
+{% if ev.id == 'error-handling-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
+  <a href="{{ url_for('tool_errh', name=target.name) }}">Tools › Error-handling probe</a>
+  drives errors across the endpoints from the crawl and HAR, by agreement, and adds the result here. Triggering errors
+  by hand on endpoints the crawl missed (and odd content-types) stays a manual add.</div>{% endif %}
 {% if ev.id == 'ssrf-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
   <a href="{{ url_for('tool_ssrf', name=target.name) }}">Tools › SSRF probe</a>
   puts internal/metadata/loopback/notation/<code>file://</code> values into each URL/host input, by agreement, and adds

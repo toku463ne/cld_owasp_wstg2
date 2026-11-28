@@ -53,6 +53,18 @@ tools:
   - name: wstg-ssrf
     install: none
     note: this project's console script (uv sync installs it); SSRF probe for URL/host inputs, in-band reflection + opt-in OOB and schemes (WSTG-INPV-19)
+  - name: wstg-errh
+    install: none
+    note: this project's console script (uv sync installs it); error-triggering probe that scans responses for disclosure markers (WSTG-ERRH-01)
+  - name: wstg-redir
+    install: none
+    note: this project's console script (uv sync installs it); open-redirect probe for redirect-controlling inputs (WSTG-CLNT-04)
+  - name: wstg-domxss
+    install: none
+    note: this project's console script (uv sync installs it); DOM-XSS probe that drives a payload into a sink in a headless browser (WSTG-CLNT-01/02)
+  - name: wstg-busl
+    install: none
+    note: this project's console script (uv sync installs it); server-side validation / boundary probe for crawled forms (WSTG-BUSL-01)
   - name: wstg-cryp
     install: none
     note: this project's console script (uv sync installs it); CBC padding-oracle probe (WSTG-CRYP-02)

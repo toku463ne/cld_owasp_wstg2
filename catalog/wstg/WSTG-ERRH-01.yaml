@@ -20,14 +20,23 @@ steps:
       cat {ev:error-probes}/stdout.txt;
       grep -rhinE 'exception|stack ?trace|at [a-z0-9_.]+\(|Traceback|ORA-[0-9]|PDOException|SQL syntax|syntax error|/var/www|/usr/local|C:\\\\|Warning:|Fatal error|line [0-9]+ of'
       {ev:error-probes}/bodies 2>/dev/null | head -40 || echo "no leak marker in the automatic error bodies"
-  - summary: Trigger errors by hand across 4xx/5xx and API/front-end (manual)
+  - summary: Trigger errors across the endpoints (Tools button; odd cases stay manual)
     evidence: [error-handling-tests]
     operation: >-
-      For each endpoint, cause errors on purpose: a type mismatch, a missing or malformed
-      id, an oversized value, and broken JSON. Look at the response body for a stack trace,
-      a SQL error, an internal path, debug output, or a product version, across 4xx and 5xx
-      and across the API and the front-end. Record the leaking endpoints in
-      error-handling-tests.
+      Automated by agreement: Tools > Error-handling probe (`wstg-errh`). For each endpoint
+      the crawl and HAR found it resends the request with a quote (and angle/escape
+      characters), an oversized value, and a non-numeric value in place of each parameter,
+      adds a broken-JSON body for JSON requests, and asks for a random non-existent sub-path,
+      then scans every response for a disclosure marker the untouched baseline did not have -
+      a stack trace (Python/JVM/.NET/PHP), a SQL engine error, an internal file path, a
+      framework debug page (Werkzeug, Whoops, ASP.NET), or a language error banner - and
+      reports SUSPECTED-leak with the endpoint, the trigger, and the status, across 4xx and
+      5xx and across JSON and HTML. It repeats each request's own method only (a GET stays a
+      GET) and contacts only the base host. STILL MANUAL: triggering errors on endpoints the
+      crawl missed, odd content-types, and multi-step states - add those to
+      error-handling-tests by hand. The judge (step 3) decides; a generic error page is a
+      pass.
+    load_note: Sends deliberately broken input a WAF may flag; it only repeats each request's own method. Agree the test window with the owner.
   - summary: Judge error handling
     evidence: [error-handling-tests, error-probes]
     ai_task: >-

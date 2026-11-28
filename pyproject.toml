@@ -32,6 +32,10 @@ wstg-xxe = "wstg.xxe:main"
 wstg-raw = "wstg.rawreq:main"
 wstg-host = "wstg.hostinj:main"
 wstg-ssrf = "wstg.ssrf:main"
+wstg-errh = "wstg.errh:main"
+wstg-redir = "wstg.openredir:main"
+wstg-domxss = "wstg.domxss:main"
+wstg-busl = "wstg.busl:main"
 
 [build-system]
 requires = ["uv_build>=0.11.8,<0.12.0"]

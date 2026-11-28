@@ -1,0 +1,71 @@
+{% extends "target_base.html" %}
+{% block head_extra %}{% if st and st.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<h3><a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> › DOM-XSS probe</h3>
+<p class="muted">WSTG-CLNT-01 / CLNT-02 step 2. For each page the
+  <a href="{{ url_for('evidence_page', name=target.name, eid='katana-crawl') }}">crawl</a> found it drives a marker
+  payload from a client-side source &mdash; the URL fragment (<code>#…</code>, the classic DOM-XSS source) and each
+  query parameter &mdash; into a sink in a <b>real headless browser</b>, and reports <b>SUSPECTED-dom-xss</b> when the
+  payload executes (a window flag set by an <code>onerror</code>/<code>onload</code> handler, or a hooked
+  <code>alert</code>/<code>confirm</code>/<code>prompt</code>). It reuses the captured
+  <a href="{{ url_for('evidence_page', name=target.name, eid='har-browse') }}">session</a> so authenticated DOM code
+  runs, loads pages read-only and contacts only the base host. The payload sets a harmless flag or pops a dialog that is
+  dismissed &mdash; nothing is exfiltrated &mdash; but it is a real XSS payload, so run it by agreement; the
+  <a href="{{ url_for('wstg_page', name=target.name, test_id='WSTG-CLNT-01') }}">WSTG-CLNT-01</a> /
+  <a href="{{ url_for('wstg_page', name=target.name, test_id='WSTG-CLNT-02') }}">02</a> judge decides. A reflected
+  (server-side) hit belongs to reflection-check; this is the client-side source-to-sink path.</p>
+
+{% if problem %}
+<div class="warnbox">Cannot run: {{ problem }}.
+  {% if target.type == 'fqdn' %} <a href="{{ url_for('target_settings', name=target.name) }}">Edit the scope</a>{% endif %}</div>
+{% elif not has_src %}
+<div class="warnbox">Collect <b>katana-crawl</b> first &mdash; the pages to load come from it.</div>
+
+{% elif st and st.running %}
+<div class="okbox"><b>DOM-XSS probe running</b> · {{ st.label }} · started {{ st.started }} by {{ st.actor }}
+  ({{ st.elapsed // 60 }} min {{ st.elapsed % 60 }} s) · this page refreshes every 5 s
+  {% if st.stop_request %}<br><b>Stop requested</b>: it stops after the current target.{% endif %}</div>
+{% if can_write %}
+<form method="post" class="inline" action="{{ url_for('tool_domxss_stop', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if not st.stop_request %}<button name="how" value="stop" data-confirm="Stop? The targets already probed are kept.">Stop</button>
+  {% elif st.can_kill %}<button name="how" value="kill" data-confirm="Kill the browser process?">Kill (not ending after {{ kill_after }} s)</button>{% endif %}
+</form>
+{% endif %}
+
+{% elif can_write %}
+{% if st and st.finished and not st.added %}
+<div class="warnbox"><b>The previous result is not saved yet.</b> Add it to dom-xss-tests below before probing again, or
+  the next run overwrites its log. To start anyway and discard it, tick the box below.</div>
+{% endif %}
+{% if list_error %}<div class="warnbox">Candidate listing problem: {{ list_error }}</div>{% endif %}
+{% if cands %}
+<p class="muted small">Targets to probe ({{ cands|length }}): the fragment and each query parameter of
+  {{ cands|map(attribute='url')|unique|list|length }} page(s).</p>
+<form method="post" class="stack" action="{{ url_for('tool_domxss_start', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if st and st.finished and not st.added %}
+  <label><input type="checkbox" name="discard" value="1"> Discard the previous (unsaved) result and start a new one.</label>
+  {% endif %}
+  <label><input type="checkbox" name="agree" value="1"> The owner agreed to run this (it drives a real XSS payload in a browser; a WAF may flag it).</label>
+  <div><button>Probe (all targets)</button></div>
+</form>
+{% else %}
+<div class="warnbox">No page found in the crawl.</div>
+{% endif %}
+{% endif %}
+
+{% if st %}
+<h4>{{ 'Output' if st.running else 'Last DOM-XSS probe' }}{% if not st.running %} <span class="muted small">· {{ st.label }} · started {{ st.started }} by {{ st.actor }}</span>{% endif %}</h4>
+<pre class="replay-out">{{ st.log }}</pre>
+{% if not st.running and st.finished and can_write and confirm_ev %}
+<form method="post" class="stack" action="{{ url_for('tool_domxss_add', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Caption <input name="caption" size="60" placeholder="DOM-XSS probe: {{ st.label }}"></label>
+  <div><button>Add the result to dom-xss-tests</button></div>
+</form>
+<p class="muted small"><code>SUSPECTED-dom-xss</code> = a payload from a client-side source executed in a sink. The
+  WSTG-CLNT-01/02 judge (step 3) decides; input that cannot reach a sink, or is encoded first, is a pass.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

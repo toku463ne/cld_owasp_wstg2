@@ -1,0 +1,72 @@
+{% extends "target_base.html" %}
+{% block head_extra %}{% if st and st.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<h3><a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> › Validation probe</h3>
+<p class="muted">WSTG-BUSL-01 step 2. It reads the <b>client</b> constraints on each form the
+  <a href="{{ url_for('evidence_page', name=target.name, eid='katana-crawl') }}">crawl</a> found (a number input's
+  min/max, a maxlength, a required flag, a typed input), submits the form once with valid values (the baseline), then
+  once per field with a value that <b>breaks</b> that constraint (below min, above max, over maxlength, wrong type,
+  empty), and reports <b>SUSPECTED-accepted</b> when the server answers the violation just like the valid baseline
+  &mdash; the WSTG-BUSL-01 failure (client-only validation). It submits only same-origin forms and reuses the captured
+  session. <b>Submitting a form can change state</b> (it may place an order); this evidence is mutating, so run it only
+  with the owner's agreement; the
+  <a href="{{ url_for('wstg_page', name=target.name, test_id='WSTG-BUSL-01') }}">WSTG-BUSL-01</a> judge decides the
+  business effect (a server that enforces the constraint is a pass).</p>
+
+{% if problem %}
+<div class="warnbox">Cannot run: {{ problem }}.
+  {% if target.type == 'fqdn' %} <a href="{{ url_for('target_settings', name=target.name) }}">Edit the scope</a>{% endif %}</div>
+{% elif not has_src %}
+<div class="warnbox">Collect <b>katana-crawl</b> or <b>har-browse</b> first &mdash; the forms come from them.</div>
+
+{% elif st and st.running %}
+<div class="okbox"><b>Validation probe running</b> · {{ st.label }} · started {{ st.started }} by {{ st.actor }}
+  ({{ st.elapsed // 60 }} min {{ st.elapsed % 60 }} s) · this page refreshes every 5 s
+  {% if st.stop_request %}<br><b>Stop requested</b>: it stops after the current form.{% endif %}</div>
+{% if can_write %}
+<form method="post" class="inline" action="{{ url_for('tool_busl_stop', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if not st.stop_request %}<button name="how" value="stop" data-confirm="Stop? The forms already probed are kept.">Stop</button>
+  {% elif st.can_kill %}<button name="how" value="kill" data-confirm="Kill the process?">Kill (not ending after {{ kill_after }} s)</button>{% endif %}
+</form>
+{% endif %}
+
+{% elif can_write %}
+<div class="warnbox"><b>Mutating.</b> This submits forms with real values and may change state on the server (place an
+  order, change a record). Only run it inside an agreed test window on data you may change.</div>
+{% if st and st.finished and not st.added %}
+<div class="warnbox"><b>The previous result is not saved yet.</b> Add it to logic-validation-tests below before probing
+  again, or the next run overwrites its log. To start anyway and discard it, tick the box below.</div>
+{% endif %}
+{% if list_error %}<div class="warnbox">Candidate listing problem: {{ list_error }}</div>{% endif %}
+{% if cands %}
+<p class="muted small">Constrained forms to probe ({{ cands|length }}):
+  {% for c in cands %}<code>{{ c.method }} {{ c.path }} ({{ c.fields }})</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+<form method="post" class="stack" action="{{ url_for('tool_busl_start', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if st and st.finished and not st.added %}
+  <label><input type="checkbox" name="discard" value="1"> Discard the previous (unsaved) result and start a new one.</label>
+  {% endif %}
+  <label><input type="checkbox" name="agree" value="1"> The owner agreed to run this (submitting forms may change state).</label>
+  <div><button>Probe (all constrained forms)</button></div>
+</form>
+{% else %}
+<div class="warnbox">No form with client constraints found in the crawl or HAR.</div>
+{% endif %}
+{% endif %}
+
+{% if st %}
+<h4>{{ 'Output' if st.running else 'Last validation probe' }}{% if not st.running %} <span class="muted small">· {{ st.label }} · started {{ st.started }} by {{ st.actor }}</span>{% endif %}</h4>
+<pre class="replay-out">{{ st.log }}</pre>
+{% if not st.running and st.finished and can_write and confirm_ev %}
+<form method="post" class="stack" action="{{ url_for('tool_busl_add', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Caption <input name="caption" size="60" placeholder="Validation probe: {{ st.label }}"></label>
+  <div><button>Add the result to logic-validation-tests</button></div>
+</form>
+<p class="muted small"><code>SUSPECTED-accepted</code> = the server took an out-of-constraint value the same way it took
+  the valid baseline (client-only validation); <code>enforced</code> = it rejected the violations. The WSTG-BUSL-01
+  judge (step 3) decides the business effect; a server that enforces the constraint is a pass.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

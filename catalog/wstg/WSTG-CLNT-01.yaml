@@ -19,13 +19,20 @@ steps:
     command: >-
       grep -rhnoiE '(location\.(hash|search|href)|document\.(referrer|URL|cookie)|innerHTML|outerHTML|document\.write|eval|setTimeout|setInterval|Function\()'
       {ev:site-assets}/site 2>/dev/null | sort | uniq -c | sort -rn | head -40 || echo "no obvious DOM source/sink in the collected scripts"
-  - summary: Drive a payload from a source into a sink in the browser (manual)
+  - summary: Drive a payload from a source into a sink in the browser (Tools button)
     evidence: [dom-xss-tests]
     operation: >-
-      For each source-to-sink path, send a payload through the source (for example
-      `#<img src=x onerror=alert(1)>` in the URL fragment) and confirm it fires in the DOM
-      without a server round-trip. Trace the path with DevTools (or DOM Invader). Record
-      the sink and a screenshot in dom-xss-tests.
+      Automated by agreement: Tools > DOM-XSS probe (`wstg-domxss`). For each page the crawl
+      found it drives a marker payload from a client-side source - the URL fragment (`#…`)
+      and each query parameter - into a sink in a real headless browser (reusing the captured
+      session), and reports SUSPECTED-dom-xss when the payload executes (a window flag set by
+      an onerror/onload handler, or a hooked alert/confirm/prompt). Pages are loaded
+      read-only. STILL MANUAL: tracing a specific source-to-sink path (postMessage,
+      document.referrer, a sink reached only after a click or a hashchange) with DevTools or
+      DOM Invader, and a screenshot - add those to dom-xss-tests. A reflected server-side hit
+      belongs to WSTG-INPV-01 / reflection-check. The judge (step 3) decides; input that
+      cannot reach a sink, or is encoded first, is a pass.
+    load_note: Drives a real XSS payload in a headless browser a WAF may flag; it only sets a harmless flag or pops a dismissed dialog. Agree the test window with the owner.
   - summary: Judge DOM-based XSS
     evidence: [dom-xss-tests]
     ai_task: >-

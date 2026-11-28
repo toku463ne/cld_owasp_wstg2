@@ -23,10 +23,15 @@ steps:
       grep -rhoiE '<(input|textarea|select)[^>]*name=["'"'"']?[A-Za-z0-9_.-]+' {ev:katana-crawl}/responses 2>/dev/null
       | grep -oiE 'name=["'"'"']?[A-Za-z0-9_.-]+' | sort -u | head -40
       || echo "no form fields in the crawl (test the parameters above and any inputs you see in the browser)"
-  - summary: Inject HTML markers into each input and check whether they are interpreted (manual)
-    evidence: [html-injection-tests]
+  - summary: Inject HTML markers into each input and check whether they are interpreted (reflect tool + manual)
+    evidence: [html-injection-tests, reflection-check]
     operation: >-
-      Test each candidate from step 1 (and any input you see in the browser). Use the unique
+      Much of this is already answered by reflection-check (WSTG-INPV-01, `wstg-reflect`):
+      it sends reflected parameters and reports REFLECTED-UNENCODED (the marker comes back in
+      real tags = interpreted, an HTML-injection candidate) versus encoded (escaped = safe),
+      per context. Read reflection-check first and treat each REFLECTED-UNENCODED parameter
+      as an interpreted input here. Then test by hand anything reflection-check did not cover
+      (form fields it did not reach, attribute break-outs, content spoofing). Use the unique
       marker `clnt3mark` so it is easy to find in the response.
 
       1. Body context — send a heading and a bold tag:

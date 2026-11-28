@@ -18,13 +18,22 @@ steps:
     command: >-
       grep -rhoiE '<input[^>]*name=["'"'"']?[A-Za-z0-9_.-]+' {ev:katana-crawl}/responses 2>/dev/null | sort -u | head -40
       || echo "no form fields in the crawl"
-  - summary: Send out-of-range values with client validation bypassed (manual)
+  - summary: Send out-of-range values with client validation bypassed (Tools button)
     evidence: [logic-validation-tests]
     operation: >-
-      For each business value (amount, quantity, date, state), bypass the client validation
-      and send impossible values directly (negative, zero, excessive, past date, a total
-      that does not match its line items). Record what the server accepted and the business
-      effect in logic-validation-tests.
+      Automated by agreement (mutating): Tools > Validation probe (`wstg-busl`). It reads the
+      client constraints on each crawled form (a number input's min/max, a maxlength, a
+      required flag, a typed input), submits the form once with valid values (the baseline),
+      then once per field with a value that breaks that constraint (below min, above max,
+      over maxlength, wrong type, empty), and reports SUSPECTED-accepted when the server
+      answers the violation just like the valid baseline - the client-only-validation
+      failure. It submits only same-origin forms and reuses the captured session. STILL
+      MANUAL: business rules the HTML does not encode - a total that does not match its line
+      items, a state reached out of order, an amount that is in range but impossible for this
+      account - send those by hand. Submitting a form can change state, so agree the data and
+      window with the owner first. Results go to logic-validation-tests; the judge (step 3)
+      decides the business effect; a server that enforces the constraint is a pass.
+    load_note: Mutating - submitting forms may change state (place an order, change a record). Run only inside an agreed window on data you may change.
   - summary: Judge business-logic data validation
     evidence: [logic-validation-tests]
     ai_task: >-
