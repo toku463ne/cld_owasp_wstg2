@@ -42,6 +42,11 @@
   <br><b>Availability risk:</b> the crash probe sends <code>%s</code> dereferences and <b>can crash the component</b>
   (and, if the process is shared rather than per-request, take the site down until it restarts). Prefer the read-only
   leak probe first; neither sends <code>%n</code>. Format string is rare outside native C/C++ components.</div>{% endif %}
+{% if ev.id == 'ssrf-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
+  <a href="{{ url_for('tool_ssrf', name=target.name) }}">Tools › SSRF probe</a>
+  puts internal/metadata/loopback/notation/<code>file://</code> values into each URL/host input, by agreement, and adds
+  the result here. The out-of-band host and the gopher/dict schemes are opt-in; the blind case stays a manual
+  interaction-log check.</div>{% endif %}
 {% if ev.id == 'host-header-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
   <a href="{{ url_for('tool_host', name=target.name) }}">Tools › Host header probe</a>
   sends a forged Host and the common proxy host headers across several paths, by agreement, and adds the result here.

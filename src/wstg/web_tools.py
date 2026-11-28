@@ -50,6 +50,7 @@ from . import xss_run as xrun
 from . import xxe_run as xxerun
 from . import rawreq_run as rawrun
 from . import hostinj_run as hostrun
+from . import ssrf_run as ssrfrun
 from . import users
 from .config import Config
 from .web import admin_required, login_required
@@ -111,6 +112,12 @@ TOOLS = [
                 "forged marker is reflected into a redirect, a header, or an absolute URL in the body. The "
                 "cache-poisoning check (on a unique cache-buster URL only) is opt-in. The password-reset email "
                 "link stays a manual out-of-band check; sends forged-Host requests, so run it by agreement."},
+    {"endpoint": "tool_ssrf", "title": "SSRF probe",
+     "summary": "Put internal, metadata (169.254.169.254), loopback, notation-bypass and file:// values into each "
+                "URL/host input (WSTG-INPV-19 step 2) and flag SUSPECTED-ssrf when fetched content (a /etc/passwd line, "
+                "a cloud-metadata signature) comes back. The out-of-band callback host and the gopher/dict scheme "
+                "probes are opt-in; the blind case stays a manual interaction-log check. Points the server at internal "
+                "targets, so run it by agreement."},
 ]
 
 
@@ -871,6 +878,95 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         except evmod.EvidenceError as e:
             flash(f"Not added: {e}")
         return redirect(url_for("evidence_page", name=t.name, eid=hostrun.EVIDENCE))
+
+    def ssrf_base(t: tmod.Target):
+        if t.type != "fqdn":
+            return "", "SSRF probing needs an FQDN target"
+        try:
+            scope = tmod.get_scope(db, t)
+            base_url = scope.base_url or f"https://{t.name}"
+            probs = tmod.scope_problems(scope)
+            if probs:
+                return base_url, "the scope record does not allow it yet: " + "; ".join(probs)
+            tmod.check_command(t, scope, [base_url + "/"], passive=False)
+            return base_url, ""
+        except (tmod.TargetError, tmod.ScopeError) as e:
+            return "", str(e)
+
+    def ssrf_context(t: tmod.Target, oob="") -> dict:
+        base_url, problem = ssrf_base(t)
+        cands, list_error = [], ""
+        has_src = bool(_ev_latest(t, "katana-crawl") or _ev_latest(t, "har-browse"))
+        if base_url and has_src:
+            try:
+                cands = ssrfrun.candidates(cfg, t, base_url, oob)
+            except ssrfrun.SsrfRunError as e:
+                list_error = str(e)
+        return {"tab": "tools", "problem": problem, "base_url": base_url, "cands": cands,
+                "list_error": list_error, "has_src": has_src, "oob": oob,
+                "st": ssrfrun.status(cfg, t), "pause": cfg.pause, "kill_after": ssrfrun.KILL_AFTER,
+                "confirm_ev": cat.evidence.get(ssrfrun.EVIDENCE)}
+
+    @app.get("/t/<name>/tools/ssrf")
+    @login_required
+    def tool_ssrf(name: str):
+        t = load_target(name)
+        return render_template("tool_ssrf.html", **ssrf_context(t, request.args.get("oob", "").strip()))
+
+    @app.post("/t/<name>/tools/ssrf/start")
+    @admin_required
+    def tool_ssrf_start(name: str):
+        t = load_target(name)
+        f = request.form
+        oob = (f.get("oob") or "").strip()
+        ctx = ssrf_context(t, oob)
+        try:
+            if ctx["problem"]:
+                raise ssrfrun.SsrfRunError(ctx["problem"])
+            if not ctx["cands"]:
+                raise ssrfrun.SsrfRunError("no URL/host-taking input found; collect katana-crawl or har-browse first")
+            if f.get("agree") != "1":
+                raise ssrfrun.SsrfRunError("tick the box to confirm the owner agreed (it points the server at internal targets)")
+            ssrfrun.start(cfg, t, base_url=ctx["base_url"], requests=[], actor=g.user["username"],
+                          oob=oob, schemes=f.get("schemes") == "1", discard=f.get("discard") == "1")
+            with db.tx() as conn:
+                db.audit(conn, g.user["username"], "tool.ssrf.start", target=t.name, count=len(ctx["cands"]))
+            flash("SSRF probe started; the page refreshes while it runs.")
+        except (ssrfrun.SsrfRunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
+            flash(f"Not started: {e}")
+        return redirect(url_for("tool_ssrf", name=t.name))
+
+    @app.post("/t/<name>/tools/ssrf/stop")
+    @admin_required
+    def tool_ssrf_stop(name: str):
+        t = load_target(name)
+        try:
+            if request.form.get("how") == "kill":
+                ssrfrun.kill(cfg, t)
+            else:
+                ssrfrun.request_stop(cfg, t)
+        except (ssrfrun.SsrfRunError, OSError) as e:
+            flash(str(e))
+        return redirect(url_for("tool_ssrf", name=t.name))
+
+    @app.post("/t/<name>/tools/ssrf/add")
+    @login_required
+    def tool_ssrf_add(name: str):
+        t = load_target(name)
+        if not users.can_write(g.user):
+            abort(403)
+        st = ssrfrun.status(cfg, t)
+        if not st or st.get("running") or not st.get("finished"):
+            flash("No finished SSRF probe to add.")
+            return redirect(url_for("tool_ssrf", name=t.name))
+        try:
+            caption = request.form.get("caption", "").strip() or f"SSRF probe: {st.get('label', '')}"
+            v = store.add_text(t, ssrfrun.EVIDENCE, ssrfrun.result_text(cfg, t), caption, g.user["username"])
+            ssrfrun.mark_added(cfg, t)
+            flash(f"Added to {ssrfrun.EVIDENCE} (version {v.version}).")
+        except evmod.EvidenceError as e:
+            flash(f"Not added: {e}")
+        return redirect(url_for("evidence_page", name=t.name, eid=ssrfrun.EVIDENCE))
 
     @app.route("/t/<name>/tools/replay", methods=["GET", "POST"])
     @login_required

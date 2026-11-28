@@ -50,6 +50,9 @@ tools:
   - name: wstg-host
     install: none
     note: this project's console script (uv sync installs it); Host header injection probe across paths and forging headers (WSTG-INPV-17)
+  - name: wstg-ssrf
+    install: none
+    note: this project's console script (uv sync installs it); SSRF probe for URL/host inputs, in-band reflection + opt-in OOB and schemes (WSTG-INPV-19)
   - name: wstg-cryp
     install: none
     note: this project's console script (uv sync installs it); CBC padding-oracle probe (WSTG-CRYP-02)

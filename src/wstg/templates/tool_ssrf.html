@@ -1,0 +1,78 @@
+{% extends "target_base.html" %}
+{% block head_extra %}{% if st and st.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<h3><a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> › SSRF probe</h3>
+<p class="muted">WSTG-INPV-19 step 2. For each input that takes a URL or host (found in
+  <a href="{{ url_for('evidence_page', name=target.name, eid='katana-crawl') }}">katana-crawl</a> and
+  <a href="{{ url_for('evidence_page', name=target.name, eid='har-browse') }}">har-browse</a> &mdash; by name or because the value
+  already looks like a URL) it puts an SSRF value in place of the real one &mdash; cloud metadata
+  (<code>169.254.169.254</code>), loopback and internal addresses, notation bypasses
+  (<code>127.1</code>, <code>0x7f000001</code>, <code>2130706433</code>, <code>[::1]</code>), and
+  <code>file:///etc/passwd</code> &mdash; and flags <b>SUSPECTED-ssrf</b> when fetched content comes back (a
+  <code>root:…:0:0:</code> line, a metadata signature) that the untouched baseline did not have. The connection
+  target never changes (a forged value still goes to the base host). The blind case has no in-band tell: give your
+  out-of-band callback host below and the probe emits unique-token payloads for it &mdash; <b>you watch your own
+  interaction log</b>, the probe cannot read it. It points the server at internal targets, so run it by agreement; the
+  <a href="{{ url_for('wstg_page', name=target.name, test_id='WSTG-INPV-19') }}">WSTG-INPV-19</a> judge decides (a URL
+  input that refuses internal targets is a pass).</p>
+
+{% if problem %}
+<div class="warnbox">Cannot run: {{ problem }}.
+  {% if target.type == 'fqdn' %} <a href="{{ url_for('target_settings', name=target.name) }}">Edit the scope</a>{% endif %}</div>
+{% elif not has_src %}
+<div class="warnbox">Collect <b>katana-crawl</b> or <b>har-browse</b> first &mdash; the URL/host inputs come from them.</div>
+
+{% elif st and st.running %}
+<div class="okbox"><b>SSRF probe running</b> · {{ st.label }} · started {{ st.started }} by {{ st.actor }}
+  ({{ st.elapsed // 60 }} min {{ st.elapsed % 60 }} s) · this page refreshes every 5 s
+  {% if st.stop_request %}<br><b>Stop requested</b>: it stops after the current input.{% endif %}</div>
+{% if can_write %}
+<form method="post" class="inline" action="{{ url_for('tool_ssrf_stop', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if not st.stop_request %}<button name="how" value="stop" data-confirm="Stop? The inputs already probed are kept.">Stop</button>
+  {% elif st.can_kill %}<button name="how" value="kill" data-confirm="Kill the process?">Kill (not ending after {{ kill_after }} s)</button>{% endif %}
+</form>
+{% endif %}
+
+{% elif can_write %}
+{% if st and st.finished and not st.added %}
+<div class="warnbox"><b>The previous result is not saved yet.</b> Add it to ssrf-tests below before probing again,
+  or the next run overwrites its log. To start anyway and discard it, tick the box below.</div>
+{% endif %}
+{% if list_error %}<div class="warnbox">Candidate listing problem: {{ list_error }}</div>{% endif %}
+{% if cands %}
+<p class="muted small">URL/host inputs to probe ({{ cands|length }}):
+  {% for c in cands %}<code>{{ c.method }} {{ c.template }} ({{ c.param }})</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+<form method="post" class="stack" action="{{ url_for('tool_ssrf_start', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if st and st.finished and not st.added %}
+  <label><input type="checkbox" name="discard" value="1"> Discard the previous (unsaved) result and start a new one.</label>
+  {% endif %}
+  <label>Out-of-band callback host (optional, for the blind case)
+    <input name="oob" size="30" value="{{ oob }}" placeholder="your-id.oast.example"></label>
+  <label><input type="checkbox" name="schemes" value="1"> Also try read-only <code>gopher://</code> and
+    <code>dict://</code> probes (they can poke an internal service such as redis/memcached).</label>
+  <label><input type="checkbox" name="agree" value="1"> The owner agreed to run this (it points the server at internal/metadata targets).</label>
+  <div><button>Probe (all URL/host inputs)</button></div>
+</form>
+{% else %}
+<div class="warnbox">No URL/host-taking input found in the crawl or HAR.</div>
+{% endif %}
+{% endif %}
+
+{% if st %}
+<h4>{{ 'Output' if st.running else 'Last SSRF probe' }}{% if not st.running %} <span class="muted small">· {{ st.label }} · started {{ st.started }} by {{ st.actor }}</span>{% endif %}</h4>
+<pre class="replay-out">{{ st.log }}</pre>
+{% if not st.running and st.finished and can_write and confirm_ev %}
+<form method="post" class="stack" action="{{ url_for('tool_ssrf_add', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Caption <input name="caption" size="60" placeholder="SSRF probe: {{ st.label }}"></label>
+  <div><button>Add the result to ssrf-tests</button></div>
+</form>
+<p class="muted small"><code>SUSPECTED-ssrf</code> = fetched content (a <code>/etc/passwd</code> line or a metadata signature)
+  came back, so the server fetched the SSRF target; <code>oob-sent</code> = OOB payloads were sent (check your
+  interaction log for the token). The WSTG-INPV-19 judge (step 3) decides; a URL input that refuses internal targets is
+  a pass.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

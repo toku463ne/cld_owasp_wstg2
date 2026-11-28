@@ -19,14 +19,25 @@ steps:
     command: >-
       grep -oiE '[?&](url|uri|link|image|img|src|dest|target|host|domain|callback|webhook|feed|proxy|fetch|next|redirect|path|file)=[^&"'"'"'<> ]*'
       {ev:katana-crawl}/katana.txt 2>/dev/null | sort -u | head -40 || echo "no obvious URL-taking parameter in the crawl"
-  - summary: Point the server at internal and metadata targets (manual)
+  - summary: Point the server at internal and metadata targets (Tools button; OOB stays manual)
     evidence: [ssrf-tests]
     operation: >-
-      Into each URL/host input send `http://169.254.169.254/` (cloud metadata),
-      `http://127.0.0.1:<port>/` and `http://10.x` (internal), and try `file://` and
-      `gopher://`. Attempt filter bypasses (an open redirect, DNS rebinding, alternative
-      notation such as `http://0x7f000001`). For a blind case, point it at an out-of-band
-      host you control and watch its log. Record in ssrf-tests.
+      Automated by agreement: Tools > SSRF probe (`wstg-ssrf`). For each input that takes a
+      URL or host (found in katana-crawl and har-browse, by name or because the value already
+      looks like a URL) it puts an SSRF value in place of the real one - cloud metadata
+      (169.254.169.254, metadata.google.internal, the IPv6 metadata address), loopback and
+      internal addresses, notation bypasses (127.1, 0x7f000001, 0177.0.0.1, 2130706433,
+      [::1]), and file:///etc/passwd - and reports SUSPECTED-ssrf when fetched content comes
+      back that the untouched baseline did not have (a `root:...:0:0:` line, a cloud-metadata
+      signature). The connection target never changes (a forged value still goes to the base
+      host). With the opt-in scheme box it also tries read-only gopher:// and dict:// probes
+      (which can poke an internal service such as redis/memcached). STILL MANUAL (out of
+      band): the blind case, where the server fetches but reflects nothing - give the probe
+      your callback host and it emits unique-token payloads, then watch your own interaction
+      log (the probe cannot read it); also DNS rebinding and open-redirect chains. Results go
+      to ssrf-tests. The judge (step 3) decides; a URL input that refuses internal targets is
+      a pass.
+    load_note: Points the server at internal/metadata targets (active); the opt-in gopher/dict probes are read-only INFO/PING. Agree the test window with the owner.
   - summary: Judge server-side request forgery
     evidence: [ssrf-tests]
     ai_task: >-
