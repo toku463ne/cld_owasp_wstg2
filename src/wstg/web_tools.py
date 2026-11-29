@@ -58,6 +58,7 @@ from . import busl_run as buslrun
 from . import busl3_run as busl3run
 from . import timing_run as timingrun
 from . import limit_run as limitrun
+from . import misuse_run as misuserun
 from . import users
 from .config import Config
 from .web import admin_required, login_required
@@ -171,6 +172,13 @@ TOOLS = [
                 "body-hash (bodies are never printed). Reuses the captured session; performs the action each time, "
                 "so run it by agreement on roll-back-able test data. The concurrency bypass is the Race probe "
                 "(WSTG-BUSL-04)."},
+    {"endpoint": "tool_misuse", "title": "Misuse probe",
+     "summary": "Send a rapid burst of one captured request (WSTG-BUSL-07 step 1, the active-defence half) and flag "
+                "the request where a client-observable defence appears - a 429/503, a Retry-After header, a 403 "
+                "block, a captcha / 'unusual traffic' challenge page, a dropped connection - or SUSPECTED-no-active-"
+                "defence when none does; an optional browser-vs-scanner User-Agent check. Passive logging/alerting "
+                "is not visible here (keep monitoring-answer). A burst is a load test and may hit a state-changing "
+                "endpoint, so run it by agreement within what the target can bear."},
 ]
 
 
@@ -1651,6 +1659,102 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         except evmod.EvidenceError as e:
             flash(f"Not added: {e}")
         return redirect(url_for("evidence_page", name=t.name, eid=limitrun.EVIDENCE))
+
+    def misuse_base(t: tmod.Target):
+        if t.type != "fqdn":
+            return "", "misuse probing needs an FQDN target"
+        try:
+            scope = tmod.get_scope(db, t)
+            base_url = scope.base_url or f"https://{t.name}"
+            probs = tmod.scope_problems(scope)
+            if probs:
+                return base_url, "the scope record does not allow it yet: " + "; ".join(probs)
+            tmod.check_command(t, scope, [base_url + "/"], passive=False)
+            return base_url, ""
+        except (tmod.TargetError, tmod.ScopeError) as e:
+            return "", str(e)
+
+    def misuse_context(t: tmod.Target) -> dict:
+        base_url, problem = misuse_base(t)
+        cands, list_error = [], ""
+        has_src = bool(_ev_latest(t, "har-browse"))
+        if base_url and has_src:
+            try:
+                cands = misuserun.candidates(cfg, t, base_url)
+            except misuserun.MisuseRunError as e:
+                list_error = str(e)
+        return {"tab": "tools", "problem": problem, "base_url": base_url, "cands": cands,
+                "list_error": list_error, "has_src": has_src, "st": misuserun.status(cfg, t),
+                "default_burst": misuserun.DEFAULT_BURST, "max_burst": misuserun.MAX_BURST,
+                "kill_after": misuserun.KILL_AFTER, "confirm_ev": cat.evidence.get(misuserun.EVIDENCE)}
+
+    @app.get("/t/<name>/tools/misuse")
+    @login_required
+    def tool_misuse(name: str):
+        t = load_target(name)
+        return render_template("tool_misuse.html", **misuse_context(t))
+
+    @app.post("/t/<name>/tools/misuse/start")
+    @admin_required
+    def tool_misuse_start(name: str):
+        t = load_target(name)
+        f = request.form
+        ctx = misuse_context(t)
+        try:
+            if ctx["problem"]:
+                raise misuserun.MisuseRunError(ctx["problem"])
+            if not ctx["cands"]:
+                raise misuserun.MisuseRunError("no request found; collect har-browse first")
+            if f.get("agree") != "1":
+                raise misuserun.MisuseRunError("tick the box to confirm the owner agreed (a burst is a load test)")
+            try:
+                req_n = int(f.get("request") or 0)
+                burst = int(f.get("burst") or misuserun.DEFAULT_BURST)
+            except ValueError:
+                raise misuserun.MisuseRunError("pick a request and a numeric burst size")
+            if not any(c["n"] == req_n for c in ctx["cands"]):
+                raise misuserun.MisuseRunError("pick one of the listed requests")
+            misuserun.start(cfg, t, base_url=ctx["base_url"], request=req_n, burst=burst,
+                            bot_ua=f.get("bot_ua") == "1", actor=g.user["username"],
+                            discard=f.get("discard") == "1")
+            with db.tx() as conn:
+                db.audit(conn, g.user["username"], "tool.misuse.start", target=t.name, count=burst)
+            flash("Misuse probe started; the page refreshes while it runs.")
+        except (misuserun.MisuseRunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
+            flash(f"Not started: {e}")
+        return redirect(url_for("tool_misuse", name=t.name))
+
+    @app.post("/t/<name>/tools/misuse/stop")
+    @admin_required
+    def tool_misuse_stop(name: str):
+        t = load_target(name)
+        try:
+            if request.form.get("how") == "kill":
+                misuserun.kill(cfg, t)
+            else:
+                misuserun.request_stop(cfg, t)
+        except (misuserun.MisuseRunError, OSError) as e:
+            flash(str(e))
+        return redirect(url_for("tool_misuse", name=t.name))
+
+    @app.post("/t/<name>/tools/misuse/add")
+    @login_required
+    def tool_misuse_add(name: str):
+        t = load_target(name)
+        if not users.can_write(g.user):
+            abort(403)
+        st = misuserun.status(cfg, t)
+        if not st or st.get("running") or not st.get("finished"):
+            flash("No finished misuse probe to add.")
+            return redirect(url_for("tool_misuse", name=t.name))
+        try:
+            caption = request.form.get("caption", "").strip() or f"Misuse probe: {st.get('label', '')}"
+            v = store.add_text(t, misuserun.EVIDENCE, misuserun.result_text(cfg, t), caption, g.user["username"])
+            misuserun.mark_added(cfg, t)
+            flash(f"Added to {misuserun.EVIDENCE} (version {v.version}).")
+        except evmod.EvidenceError as e:
+            flash(f"Not added: {e}")
+        return redirect(url_for("evidence_page", name=t.name, eid=misuserun.EVIDENCE))
 
     @app.route("/t/<name>/tools/replay", methods=["GET", "POST"])
     @login_required

@@ -1,0 +1,84 @@
+{% extends "target_base.html" %}
+{% block head_extra %}{% if st and st.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<h3><a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> › Misuse probe</h3>
+<p class="muted">WSTG-BUSL-07 step 1 (the active-defence half). It takes one request from the logged-in
+  <a href="{{ url_for('evidence_page', name=target.name, eid='har-browse') }}">capture</a> and sends a rapid burst of
+  it, watching for the first request where a <b>client-observable defence</b> appears &mdash; a 429/503, a Retry-After
+  header, a 403 block, a captcha / "unusual traffic" / Cloudflare-style challenge page, or a dropped connection &mdash;
+  and reports the count ("a block kicked in after ~N") or <b>SUSPECTED-no-active-defence</b> when none does. With the
+  bot User-Agent option it also compares a browser vs an obvious scanner User-Agent. Bodies are never printed.
+  <b>Passive detection</b> (logging and alerting that fire without changing the response) is NOT visible here &mdash;
+  keep the owner's answer in
+  <a href="{{ url_for('evidence_page', name=target.name, eid='monitoring-answer') }}">monitoring-answer</a>, and the
+  <a href="{{ url_for('wstg_page', name=target.name, test_id='WSTG-BUSL-07') }}">WSTG-BUSL-07</a> judge (step 2) reads
+  both (no active defence alone is not a fail if passive detection fired). <b>A burst is a load test</b> and may hit a
+  state-changing endpoint, so this is mutating and runs only with the owner's agreement, within what the target can
+  bear.</p>
+
+{% if problem %}
+<div class="warnbox">Cannot run: {{ problem }}.
+  {% if target.type == 'fqdn' %} <a href="{{ url_for('target_settings', name=target.name) }}">Edit the scope</a>{% endif %}</div>
+{% elif not has_src %}
+<div class="warnbox">Collect <b>har-browse</b> first (Tools › Browser capture) &mdash; the request to burst comes from
+  the capture.</div>
+
+{% elif st and st.running %}
+<div class="okbox"><b>Misuse probe running</b> · {{ st.label }} · started {{ st.started }} by {{ st.actor }}
+  ({{ st.elapsed // 60 }} min {{ st.elapsed % 60 }} s) · this page refreshes every 5 s
+  {% if st.stop_request %}<br><b>Stop requested</b>: it stops after the current request.{% endif %}</div>
+{% if can_write %}
+<form method="post" class="inline" action="{{ url_for('tool_misuse_stop', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if not st.stop_request %}<button name="how" value="stop" data-confirm="Stop? The requests already sent are kept.">Stop</button>
+  {% elif st.can_kill %}<button name="how" value="kill" data-confirm="Kill the process?">Kill (not ending after {{ kill_after }} s)</button>{% endif %}
+</form>
+{% endif %}
+
+{% elif can_write %}
+<div class="warnbox"><b>Mutating and bursty.</b> A rapid burst is a load test and may hit a state-changing endpoint.
+  Only run it inside an agreed window, within what the target can bear, and ramp up gradually.</div>
+{% if st and st.finished and not st.added %}
+<div class="warnbox"><b>The previous result is not saved yet.</b> Add it to misuse-defense-tests below before probing
+  again, or the next run overwrites its log. To start anyway and discard it, tick the box below.</div>
+{% endif %}
+{% if list_error %}<div class="warnbox">Candidate listing problem: {{ list_error }}</div>{% endif %}
+{% if cands %}
+<form method="post" class="stack" action="{{ url_for('tool_misuse_start', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p class="muted small">Pick the request to burst (a safe, idempotent GET is least disruptive):</p>
+  <table class="index">
+    <tr><th></th><th>Request</th><th>Params</th></tr>
+    {% for c in cands %}
+    <tr><td><input type="radio" name="request" value="{{ c.n }}"{% if loop.first %} checked{% endif %}></td>
+      <td class="nowrap"><code>{{ c.path }}</code></td><td class="small">{{ c.params }}</td></tr>
+    {% endfor %}
+  </table>
+  <label>Burst size <input type="number" name="burst" value="{{ default_burst }}" min="2" max="{{ max_burst }}" style="width:5em"></label>
+  <label><input type="checkbox" name="bot_ua" value="1"> Also compare a browser vs a scanner User-Agent.</label>
+  {% if st and st.finished and not st.added %}
+  <label><input type="checkbox" name="discard" value="1"> Discard the previous (unsaved) result and start a new one.</label>
+  {% endif %}
+  <label><input type="checkbox" name="agree" value="1"> The owner agreed and the target can bear this burst.</label>
+  <div><button>Probe the selected request</button></div>
+</form>
+{% else %}
+<div class="warnbox">No request found in the capture.</div>
+{% endif %}
+{% endif %}
+
+{% if st %}
+<h4>{{ 'Output' if st.running else 'Last misuse probe' }}{% if not st.running %} <span class="muted small">· {{ st.label }} · started {{ st.started }} by {{ st.actor }}</span>{% endif %}</h4>
+<pre class="replay-out">{{ st.log }}</pre>
+{% if not st.running and st.finished and can_write and confirm_ev %}
+<form method="post" class="stack" action="{{ url_for('tool_misuse_add', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Caption <input name="caption" size="60" placeholder="Misuse probe: {{ st.label }}"></label>
+  <div><button>Add the result to misuse-defense-tests</button></div>
+</form>
+<p class="muted small"><code>active-defence-observed</code> = a 429/block/challenge appeared during the burst;
+  <code>SUSPECTED-no-active-defence</code> = nothing client-observable stopped it (passive logging may still catch it
+  &mdash; keep monitoring-answer). The WSTG-BUSL-07 judge (step 2) reads both.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

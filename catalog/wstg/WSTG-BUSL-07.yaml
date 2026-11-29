@@ -10,18 +10,28 @@ notes:
   - Whether detection fired usually needs the owner's logs; keep the interview answer in evidence too.
 finding_kinds: [no-misuse-defense]
 steps:
-  - summary: Attempt abnormal usage and check the response (manual)
+  - summary: Attempt abnormal usage and check the response (Tools button + owner interview)
     evidence: [misuse-defense-tests, monitoring-answer]
     operation: >-
-      Perform abnormal usage within what the target can bear (rapid repeats, out-of-order
-      actions, bulk requests, automated tooling) and check whether the application detects,
-      logs, rate-limits, or blocks it. Ask the owner about monitoring and alerting (save the
-      answer as monitoring-answer). Record
-      it, including the absence of any defence, in misuse-defense-tests.
-    load_note: Rapid or bulk requests are effectively a load test; ramp up gradually and stay within what the target can bear.
+      Two halves. ACTIVE, client-observable defence - automated by agreement (mutating):
+      Tools > Misuse probe (`wstg-misuse`). It sends a rapid burst of one captured request
+      and reports the request where a defence appeared (a 429/503, a Retry-After header, a
+      403 block, a captcha / "unusual traffic" / Cloudflare-style challenge page, or a
+      dropped connection) or SUSPECTED-no-active-defence when none did, and with the bot
+      option compares a browser vs a scanner User-Agent. It reuses the captured session and
+      contacts only the base host; a burst is a load test, so agree the window and ramp. For
+      out-of-order actions (a workflow-order abuse) drive those by hand (WSTG-BUSL-06).
+      PASSIVE detection - MANUAL: whether the app logged or alerted without changing the
+      response cannot be seen from the client; ask the owner (save the answer as
+      monitoring-answer) and, when available, read the server/WAF/SIEM logs for the test
+      window. Record both, including the absence of any defence, in misuse-defense-tests.
+    load_note: Mutating - a rapid or bulk burst is effectively a load test and may hit a state-changing endpoint. Ramp up gradually and stay within what the target can bear.
   - summary: Judge misuse defences
-    evidence: [misuse-defense-tests]
+    evidence: [misuse-defense-tests, monitoring-answer]
     ai_task: >-
-      From step 1 decide whether misuse is detected and resisted. Verdict: fail when clear
-      attack patterns drew no detection, record, limit, or block; pass when the application
-      actively detects and responds; "-" when misuse-defense-tests is missing.
+      From step 1 (both the active-defence probe and the monitoring-answer) decide whether
+      misuse is detected and resisted. Verdict: fail when clear attack patterns drew no
+      detection, record, limit, or block (SUSPECTED-no-active-defence AND no passive
+      logging/alert in monitoring-answer); pass when the application actively detects and
+      responds, or passive monitoring reliably caught it; "-" when misuse-defense-tests is
+      missing. SUSPECTED-no-active-defence alone is not a fail when passive detection fired.

@@ -67,6 +67,13 @@
   per-session reset, by agreement (mutating), and adds the result here. The concurrency bypass is the
   <a href="{{ url_for('tool_timing', name=target.name) }}">Race probe</a> (WSTG-BUSL-04); confirming the real effect
   (coupon/vote/amount) stays a manual add.</div>{% endif %}
+{% if ev.id == 'misuse-defense-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
+  <a href="{{ url_for('tool_misuse', name=target.name) }}">Tools › Misuse probe</a>
+  sends a rapid burst of one captured request and flags an active defence (429/block/challenge) or no active defence,
+  by agreement (mutating), and adds the result here. Passive logging/alerting is not visible from the client &mdash;
+  keep the owner's answer in
+  <a href="{{ url_for('evidence_page', name=target.name, eid='monitoring-answer') }}">monitoring-answer</a>; out-of-order
+  workflow abuse is WSTG-BUSL-06.</div>{% endif %}
 {% if ev.id == 'dom-xss-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
   <a href="{{ url_for('tool_domxss', name=target.name) }}">Tools › DOM-XSS probe</a>
   drives a marker payload from the fragment and query parameters into a sink in a headless browser, by agreement, and
