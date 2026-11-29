@@ -18,13 +18,20 @@ steps:
     command: >-
       grep -rhnoiE '(\.src\s*=|createElement\(["'"'"'](script|iframe|img)|XMLHttpRequest|fetch\(|\.open\(["'"'"']GET|jsonp|callback=)'
       {ev:site-assets}/site 2>/dev/null | sort | uniq -c | sort -rn | head -40 || echo "no obvious dynamic resource loading in the collected scripts"
-  - summary: Substitute an attacker-controlled resource location (manual)
+  - summary: Substitute an attacker-controlled resource location (Tools button)
     evidence: [resource-manipulation-tests]
     operation: >-
-      Where a resource URL is built from user data (script/img/iframe src, fetch/XHR
-      target, or a JSONP callback), try to substitute an external or malicious location and
-      see whether it loads. Record the parameter and loaded resource in
-      resource-manipulation-tests.
+      Automated by agreement (active probe): Tools > Resource-manipulation probe
+      (`wstg-cres`). For each crawled page it drives an attacker resource marker
+      (`https://cresmark.test/…`, `//cresmark.test/…`) from the URL fragment and each query
+      parameter in a headless browser and watches the network; if the page then requests the
+      marker host, a resource location (script/iframe/image src, fetch/XHR target, or a JSONP
+      callback) was built from the input (SUSPECTED-resource-manipulation). The marker host is
+      a non-resolving name, so nothing is fetched from a third party; it reuses the captured
+      session and otherwise contacts only the base host. STILL MANUAL: confirm what the loaded
+      resource could do (for a JSONP callback that reflects into script, or a resource that
+      affects the page), and test locations the crawl did not reach. Record the parameter and
+      loaded resource in resource-manipulation-tests.
   - summary: Judge client-side resource manipulation
     evidence: [resource-manipulation-tests]
     ai_task: >-

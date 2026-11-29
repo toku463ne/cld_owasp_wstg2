@@ -1,0 +1,68 @@
+{% extends "target_base.html" %}
+{% block head_extra %}{% if st and st.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<h3><a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> › Clickjacking probe</h3>
+<p class="muted">WSTG-CLNT-09 step 3. Steps 1-2 read the framing headers
+  (<a href="{{ url_for('evidence_page', name=target.name, eid='har-browse') }}">har-browse</a> +
+  <code>wstg-har frame</code>); this confirms them in a <b>real headless browser</b>. For each page the
+  <a href="{{ url_for('evidence_page', name=target.name, eid='katana-crawl') }}">crawl</a> found it builds a
+  clickjacking PoC (a cross-origin page framing the target in an <code>&lt;iframe&gt;</code>), loads it headless, and
+  reports <b>FRAMED</b> (the target rendered inside the frame &mdash; clickjackable) or <b>framing-denied</b>. A browser
+  also enforces <code>frame-ancestors</code> and catches JS frame-busting a header grep cannot. It reuses the captured
+  session, loads pages read-only and contacts only the base host &mdash; <b>it changes nothing</b>, so no agreement is
+  needed. The PoC for each FRAMED page is saved with the result. Whether a FRAMED page carries a sensitive,
+  state-changing action is the call the
+  <a href="{{ url_for('wstg_page', name=target.name, test_id='WSTG-CLNT-09') }}">WSTG-CLNT-09</a> judge (step 4) makes.</p>
+
+{% if problem %}
+<div class="warnbox">Cannot run: {{ problem }}.
+  {% if target.type == 'fqdn' %} <a href="{{ url_for('target_settings', name=target.name) }}">Edit the scope</a>{% endif %}</div>
+{% elif not has_src %}
+<div class="warnbox">Collect <b>katana-crawl</b> first &mdash; the pages to frame come from it.</div>
+
+{% elif st and st.running %}
+<div class="okbox"><b>Clickjacking probe running</b> · {{ st.label }} · started {{ st.started }} by {{ st.actor }}
+  ({{ st.elapsed // 60 }} min {{ st.elapsed % 60 }} s) · this page refreshes every 5 s
+  {% if st.stop_request %}<br><b>Stop requested</b>: it stops after the current page.{% endif %}</div>
+{% if can_write %}
+<form method="post" class="inline" action="{{ url_for('tool_clickjack_stop', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if not st.stop_request %}<button name="how" value="stop" data-confirm="Stop? The pages already tested are kept.">Stop</button>
+  {% elif st.can_kill %}<button name="how" value="kill" data-confirm="Kill the browser process?">Kill (not ending after {{ kill_after }} s)</button>{% endif %}
+</form>
+{% endif %}
+
+{% elif can_write %}
+{% if st and st.finished and not st.added %}
+<div class="warnbox"><b>The previous result is not saved yet.</b> Add it to clickjacking-tests below before probing again,
+  or the next run overwrites its log. To start anyway and discard it, tick the box below.</div>
+{% endif %}
+{% if list_error %}<div class="warnbox">Candidate listing problem: {{ list_error }}</div>{% endif %}
+{% if cands %}
+<p class="muted small">Pages to frame ({{ cands|length }}).</p>
+<form method="post" class="stack" action="{{ url_for('tool_clickjack_start', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if st and st.finished and not st.added %}
+  <label><input type="checkbox" name="discard" value="1"> Discard the previous (unsaved) result and start a new one.</label>
+  {% endif %}
+  <div><button>Confirm framing (all pages)</button></div>
+</form>
+{% else %}
+<div class="warnbox">No page found in the crawl.</div>
+{% endif %}
+{% endif %}
+
+{% if st %}
+<h4>{{ 'Output' if st.running else 'Last clickjacking probe' }}{% if not st.running %} <span class="muted small">· {{ st.label }} · started {{ st.started }} by {{ st.actor }}</span>{% endif %}</h4>
+<pre class="replay-out">{{ st.log }}</pre>
+{% if not st.running and st.finished and can_write and confirm_ev %}
+<form method="post" class="stack" action="{{ url_for('tool_clickjack_add', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Caption <input name="caption" size="60" placeholder="Clickjacking probe: {{ st.label }}"></label>
+  <div><button>Add the result to clickjacking-tests</button></div>
+</form>
+<p class="muted small"><code>FRAMED</code> = the page rendered inside a cross-origin frame (clickjackable). The
+  WSTG-CLNT-09 judge (step 4) decides; it matters when the page has a sensitive, state-changing action.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

@@ -80,6 +80,21 @@ tools:
   - name: wstg-cssi
     install: none
     note: this project's console script (uv sync installs it); CSS-injection probe - inject CSS into GET params and form fields and report injected/escaped/not-in-style by style context (WSTG-CLNT-05)
+  - name: wstg-pmsg
+    install: none
+    note: this project's console script (uv sync installs it); postMessage safety analyser - flags message receivers with no origin check and senders with targetOrigin "*" in the collected scripts, reads local files only (WSTG-CLNT-11)
+  - name: wstg-cres
+    install: none
+    note: this project's console script (uv sync installs it); client-side resource-manipulation probe - drives an attacker resource marker into fragment/params in a headless browser and flags when the page loads it (WSTG-CLNT-06)
+  - name: wstg-cors
+    install: none
+    note: this project's console script (uv sync installs it); CORS probe - sends crafted Origins to every crawled endpoint and flags untrusted-origin + credentials reads, GET only (WSTG-CLNT-07)
+  - name: wstg-ws
+    install: none
+    note: this project's console script (uv sync installs it); WebSocket handshake probe - flags plain ws://, a missing Origin check (hijacking), and no handshake auth; handshake only, sends no message (WSTG-CLNT-10)
+  - name: wstg-clickjack
+    install: none
+    note: this project's console script (uv sync installs it); clickjacking confirmation - frames each crawled page in a headless browser and reports FRAMED/framing-denied with a PoC (WSTG-CLNT-09)
   - name: wstg-cryp
     install: none
     note: this project's console script (uv sync installs it); CBC padding-oracle probe (WSTG-CRYP-02)

@@ -61,6 +61,10 @@ from . import limit_run as limitrun
 from . import misuse_run as misuserun
 from . import htmli_run as htmlirun
 from . import cssi_run as cssirun
+from . import cres_run as cresrun
+from . import cors_run as corsrun
+from . import ws_run as wsrun
+from . import clickjack_run as cjrun
 from . import users
 from .config import Config
 from .web import admin_required, login_required
@@ -193,6 +197,28 @@ TOOLS = [
                 "injected (the CSS comes back un-encoded inside a style attribute or <style> block), escaped, "
                 "not-in-style (HTML injection, see WSTG-CLNT-03), or not-reflected. Real value exfiltration is "
                 "out-of-band and stays a manual PoC. Submitting a form may change state, so run it by agreement."},
+    {"endpoint": "tool_cres", "title": "Resource-manipulation probe",
+     "summary": "Drive an attacker resource marker from the URL fragment and each query parameter in a headless "
+                "browser and watch the network (WSTG-CLNT-06 step 2): SUSPECTED-resource-manipulation when the page "
+                "requests the marker host, i.e. a script/iframe/image src, fetch/XHR target, or JSONP callback was "
+                "built from the input. The marker host is non-resolving; it reuses the captured session and otherwise "
+                "contacts only the base host. An active probe, so run it by agreement."},
+    {"endpoint": "tool_cors", "title": "CORS probe",
+     "summary": "Send safe GET requests with crafted Origins (arbitrary, null, host-substring) to every crawled "
+                "endpoint and read the CORS headers (WSTG-CLNT-07 step 2): reflects-origin+creds / null+creds when an "
+                "untrusted origin can read authenticated data, else reflects-origin / wildcard / ok. Reuses the "
+                "captured session, contacts only the base host, and changes nothing (no agreement needed)."},
+    {"endpoint": "tool_ws", "title": "WebSocket probe",
+     "summary": "Drive the handshake of each ws(s):// endpoint on the base host found in the scripts (WSTG-CLNT-10 "
+                "step 2): insecure-transport (plain ws://), no-origin-check (101 to a forged Origin = cross-site "
+                "WebSocket hijacking), handshake-no-auth. It opens the handshake and closes without sending a "
+                "message, reuses the captured session, and changes nothing. Per-message authorization stays manual."},
+    {"endpoint": "tool_clickjack", "title": "Clickjacking probe",
+     "summary": "Confirm the framing-header verdict in a real browser (WSTG-CLNT-09 step 3): for each crawled page it "
+                "loads a cross-origin PoC that frames the target and reports FRAMED (the page rendered inside the "
+                "frame = clickjackable, and a browser also catches frame-ancestors and JS frame-busting) or "
+                "framing-denied, saving the PoC. Loads pages read-only and changes nothing. Whether a FRAMED page is "
+                "state-changing stays the manual judge."},
 ]
 
 
@@ -1306,6 +1332,350 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         except evmod.EvidenceError as e:
             flash(f"Not added: {e}")
         return redirect(url_for("evidence_page", name=t.name, eid=domrun.EVIDENCE))
+
+    def cres_base(t: tmod.Target):
+        if t.type != "fqdn":
+            return "", "resource-manipulation probing needs an FQDN target"
+        try:
+            scope = tmod.get_scope(db, t)
+            base_url = scope.base_url or f"https://{t.name}"
+            probs = tmod.scope_problems(scope)
+            if probs:
+                return base_url, "the scope record does not allow it yet: " + "; ".join(probs)
+            tmod.check_command(t, scope, [base_url + "/"], passive=False)
+            return base_url, ""
+        except (tmod.TargetError, tmod.ScopeError) as e:
+            return "", str(e)
+
+    def cres_context(t: tmod.Target) -> dict:
+        base_url, problem = cres_base(t)
+        cands, list_error = [], ""
+        has_src = bool(_ev_latest(t, "katana-crawl"))
+        if base_url and has_src:
+            try:
+                cands = cresrun.candidates(cfg, t, base_url)
+            except cresrun.CresRunError as e:
+                list_error = str(e)
+        return {"tab": "tools", "problem": problem, "base_url": base_url, "cands": cands,
+                "list_error": list_error, "has_src": has_src,
+                "st": cresrun.status(cfg, t), "pause": cfg.pause, "kill_after": cresrun.KILL_AFTER,
+                "confirm_ev": cat.evidence.get(cresrun.EVIDENCE)}
+
+    @app.get("/t/<name>/tools/cres")
+    @login_required
+    def tool_cres(name: str):
+        t = load_target(name)
+        return render_template("tool_cres.html", **cres_context(t))
+
+    @app.post("/t/<name>/tools/cres/start")
+    @admin_required
+    def tool_cres_start(name: str):
+        t = load_target(name)
+        f = request.form
+        ctx = cres_context(t)
+        try:
+            if ctx["problem"]:
+                raise cresrun.CresRunError(ctx["problem"])
+            if not ctx["cands"]:
+                raise cresrun.CresRunError("no page found; collect katana-crawl first")
+            if f.get("agree") != "1":
+                raise cresrun.CresRunError("tick the box to confirm the owner agreed (it drives attacker input in a browser)")
+            cresrun.start(cfg, t, base_url=ctx["base_url"], requests=[], actor=g.user["username"],
+                          discard=f.get("discard") == "1")
+            with db.tx() as conn:
+                db.audit(conn, g.user["username"], "tool.cres.start", target=t.name, count=len(ctx["cands"]))
+            flash("Resource-manipulation probe started; the page refreshes while it runs.")
+        except (cresrun.CresRunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
+            flash(f"Not started: {e}")
+        return redirect(url_for("tool_cres", name=t.name))
+
+    @app.post("/t/<name>/tools/cres/stop")
+    @admin_required
+    def tool_cres_stop(name: str):
+        t = load_target(name)
+        try:
+            if request.form.get("how") == "kill":
+                cresrun.kill(cfg, t)
+            else:
+                cresrun.request_stop(cfg, t)
+        except (cresrun.CresRunError, OSError) as e:
+            flash(str(e))
+        return redirect(url_for("tool_cres", name=t.name))
+
+    @app.post("/t/<name>/tools/cres/add")
+    @login_required
+    def tool_cres_add(name: str):
+        t = load_target(name)
+        if not users.can_write(g.user):
+            abort(403)
+        st = cresrun.status(cfg, t)
+        if not st or st.get("running") or not st.get("finished"):
+            flash("No finished resource-manipulation probe to add.")
+            return redirect(url_for("tool_cres", name=t.name))
+        try:
+            caption = request.form.get("caption", "").strip() or f"Resource-manipulation probe: {st.get('label', '')}"
+            v = store.add_text(t, cresrun.EVIDENCE, cresrun.result_text(cfg, t), caption, g.user["username"])
+            cresrun.mark_added(cfg, t)
+            flash(f"Added to {cresrun.EVIDENCE} (version {v.version}).")
+        except evmod.EvidenceError as e:
+            flash(f"Not added: {e}")
+        return redirect(url_for("evidence_page", name=t.name, eid=cresrun.EVIDENCE))
+
+    def cors_base(t: tmod.Target):
+        if t.type != "fqdn":
+            return "", "CORS probing needs an FQDN target"
+        try:
+            scope = tmod.get_scope(db, t)
+            base_url = scope.base_url or f"https://{t.name}"
+            probs = tmod.scope_problems(scope)
+            if probs:
+                return base_url, "the scope record does not allow it yet: " + "; ".join(probs)
+            tmod.check_command(t, scope, [base_url + "/"], passive=False)
+            return base_url, ""
+        except (tmod.TargetError, tmod.ScopeError) as e:
+            return "", str(e)
+
+    def cors_context(t: tmod.Target) -> dict:
+        base_url, problem = cors_base(t)
+        cands, list_error = [], ""
+        has_src = bool(_ev_latest(t, "katana-crawl") or _ev_latest(t, "har-browse"))
+        if base_url and has_src:
+            try:
+                cands = corsrun.candidates(cfg, t, base_url)
+            except corsrun.CorsRunError as e:
+                list_error = str(e)
+        return {"tab": "tools", "problem": problem, "base_url": base_url, "cands": cands,
+                "list_error": list_error, "has_src": has_src, "st": corsrun.status(cfg, t),
+                "kill_after": corsrun.KILL_AFTER, "confirm_ev": cat.evidence.get(corsrun.EVIDENCE)}
+
+    @app.get("/t/<name>/tools/cors")
+    @login_required
+    def tool_cors(name: str):
+        t = load_target(name)
+        return render_template("tool_cors.html", **cors_context(t))
+
+    @app.post("/t/<name>/tools/cors/start")
+    @admin_required
+    def tool_cors_start(name: str):
+        t = load_target(name)
+        f = request.form
+        ctx = cors_context(t)
+        try:
+            if ctx["problem"]:
+                raise corsrun.CorsRunError(ctx["problem"])
+            if not ctx["cands"]:
+                raise corsrun.CorsRunError("no endpoint found; collect katana-crawl or har-browse first")
+            corsrun.start(cfg, t, base_url=ctx["base_url"], actor=g.user["username"],
+                          discard=f.get("discard") == "1")
+            with db.tx() as conn:
+                db.audit(conn, g.user["username"], "tool.cors.start", target=t.name, count=len(ctx["cands"]))
+            flash("CORS probe started; the page refreshes while it runs.")
+        except (corsrun.CorsRunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
+            flash(f"Not started: {e}")
+        return redirect(url_for("tool_cors", name=t.name))
+
+    @app.post("/t/<name>/tools/cors/stop")
+    @admin_required
+    def tool_cors_stop(name: str):
+        t = load_target(name)
+        try:
+            if request.form.get("how") == "kill":
+                corsrun.kill(cfg, t)
+            else:
+                corsrun.request_stop(cfg, t)
+        except (corsrun.CorsRunError, OSError) as e:
+            flash(str(e))
+        return redirect(url_for("tool_cors", name=t.name))
+
+    @app.post("/t/<name>/tools/cors/add")
+    @login_required
+    def tool_cors_add(name: str):
+        t = load_target(name)
+        if not users.can_write(g.user):
+            abort(403)
+        st = corsrun.status(cfg, t)
+        if not st or st.get("running") or not st.get("finished"):
+            flash("No finished CORS probe to add.")
+            return redirect(url_for("tool_cors", name=t.name))
+        try:
+            caption = request.form.get("caption", "").strip() or f"CORS probe: {st.get('label', '')}"
+            v = store.add_text(t, corsrun.EVIDENCE, corsrun.result_text(cfg, t), caption, g.user["username"])
+            corsrun.mark_added(cfg, t)
+            flash(f"Added to {corsrun.EVIDENCE} (version {v.version}).")
+        except evmod.EvidenceError as e:
+            flash(f"Not added: {e}")
+        return redirect(url_for("evidence_page", name=t.name, eid=corsrun.EVIDENCE))
+
+    def ws_base(t: tmod.Target):
+        if t.type != "fqdn":
+            return "", "WebSocket probing needs an FQDN target"
+        try:
+            scope = tmod.get_scope(db, t)
+            base_url = scope.base_url or f"https://{t.name}"
+            probs = tmod.scope_problems(scope)
+            if probs:
+                return base_url, "the scope record does not allow it yet: " + "; ".join(probs)
+            tmod.check_command(t, scope, [base_url + "/"], passive=False)
+            return base_url, ""
+        except (tmod.TargetError, tmod.ScopeError) as e:
+            return "", str(e)
+
+    def ws_context(t: tmod.Target) -> dict:
+        base_url, problem = ws_base(t)
+        cands, list_error = [], ""
+        has_src = bool(_ev_latest(t, "site-assets"))
+        if base_url and has_src:
+            try:
+                cands = wsrun.candidates(cfg, t, base_url)
+            except wsrun.WsRunError as e:
+                list_error = str(e)
+        return {"tab": "tools", "problem": problem, "base_url": base_url, "cands": cands,
+                "list_error": list_error, "has_src": has_src, "st": wsrun.status(cfg, t),
+                "kill_after": wsrun.KILL_AFTER, "confirm_ev": cat.evidence.get(wsrun.EVIDENCE)}
+
+    @app.get("/t/<name>/tools/ws")
+    @login_required
+    def tool_ws(name: str):
+        t = load_target(name)
+        return render_template("tool_ws.html", **ws_context(t))
+
+    @app.post("/t/<name>/tools/ws/start")
+    @admin_required
+    def tool_ws_start(name: str):
+        t = load_target(name)
+        f = request.form
+        ctx = ws_context(t)
+        try:
+            if ctx["problem"]:
+                raise wsrun.WsRunError(ctx["problem"])
+            if not ctx["cands"]:
+                raise wsrun.WsRunError("no ws(s):// endpoint found; collect site-assets first")
+            wsrun.start(cfg, t, base_url=ctx["base_url"], actor=g.user["username"],
+                        discard=f.get("discard") == "1")
+            with db.tx() as conn:
+                db.audit(conn, g.user["username"], "tool.ws.start", target=t.name, count=len(ctx["cands"]))
+            flash("WebSocket probe started; the page refreshes while it runs.")
+        except (wsrun.WsRunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
+            flash(f"Not started: {e}")
+        return redirect(url_for("tool_ws", name=t.name))
+
+    @app.post("/t/<name>/tools/ws/stop")
+    @admin_required
+    def tool_ws_stop(name: str):
+        t = load_target(name)
+        try:
+            if request.form.get("how") == "kill":
+                wsrun.kill(cfg, t)
+            else:
+                wsrun.request_stop(cfg, t)
+        except (wsrun.WsRunError, OSError) as e:
+            flash(str(e))
+        return redirect(url_for("tool_ws", name=t.name))
+
+    @app.post("/t/<name>/tools/ws/add")
+    @login_required
+    def tool_ws_add(name: str):
+        t = load_target(name)
+        if not users.can_write(g.user):
+            abort(403)
+        st = wsrun.status(cfg, t)
+        if not st or st.get("running") or not st.get("finished"):
+            flash("No finished WebSocket probe to add.")
+            return redirect(url_for("tool_ws", name=t.name))
+        try:
+            caption = request.form.get("caption", "").strip() or f"WebSocket probe: {st.get('label', '')}"
+            v = store.add_text(t, wsrun.EVIDENCE, wsrun.result_text(cfg, t), caption, g.user["username"])
+            wsrun.mark_added(cfg, t)
+            flash(f"Added to {wsrun.EVIDENCE} (version {v.version}).")
+        except evmod.EvidenceError as e:
+            flash(f"Not added: {e}")
+        return redirect(url_for("evidence_page", name=t.name, eid=wsrun.EVIDENCE))
+
+    def cj_base(t: tmod.Target):
+        if t.type != "fqdn":
+            return "", "clickjacking probing needs an FQDN target"
+        try:
+            scope = tmod.get_scope(db, t)
+            base_url = scope.base_url or f"https://{t.name}"
+            probs = tmod.scope_problems(scope)
+            if probs:
+                return base_url, "the scope record does not allow it yet: " + "; ".join(probs)
+            tmod.check_command(t, scope, [base_url + "/"], passive=False)
+            return base_url, ""
+        except (tmod.TargetError, tmod.ScopeError) as e:
+            return "", str(e)
+
+    def cj_context(t: tmod.Target) -> dict:
+        base_url, problem = cj_base(t)
+        cands, list_error = [], ""
+        has_src = bool(_ev_latest(t, "katana-crawl"))
+        if base_url and has_src:
+            try:
+                cands = cjrun.candidates(cfg, t, base_url)
+            except cjrun.ClickjackRunError as e:
+                list_error = str(e)
+        return {"tab": "tools", "problem": problem, "base_url": base_url, "cands": cands,
+                "list_error": list_error, "has_src": has_src,
+                "st": cjrun.status(cfg, t), "pause": cfg.pause, "kill_after": cjrun.KILL_AFTER,
+                "confirm_ev": cat.evidence.get(cjrun.EVIDENCE)}
+
+    @app.get("/t/<name>/tools/clickjack")
+    @login_required
+    def tool_clickjack(name: str):
+        t = load_target(name)
+        return render_template("tool_clickjack.html", **cj_context(t))
+
+    @app.post("/t/<name>/tools/clickjack/start")
+    @admin_required
+    def tool_clickjack_start(name: str):
+        t = load_target(name)
+        f = request.form
+        ctx = cj_context(t)
+        try:
+            if ctx["problem"]:
+                raise cjrun.ClickjackRunError(ctx["problem"])
+            if not ctx["cands"]:
+                raise cjrun.ClickjackRunError("no page found; collect katana-crawl first")
+            cjrun.start(cfg, t, base_url=ctx["base_url"], requests=[], actor=g.user["username"],
+                        discard=f.get("discard") == "1")
+            with db.tx() as conn:
+                db.audit(conn, g.user["username"], "tool.clickjack.start", target=t.name, count=len(ctx["cands"]))
+            flash("Clickjacking probe started; the page refreshes while it runs.")
+        except (cjrun.ClickjackRunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
+            flash(f"Not started: {e}")
+        return redirect(url_for("tool_clickjack", name=t.name))
+
+    @app.post("/t/<name>/tools/clickjack/stop")
+    @admin_required
+    def tool_clickjack_stop(name: str):
+        t = load_target(name)
+        try:
+            if request.form.get("how") == "kill":
+                cjrun.kill(cfg, t)
+            else:
+                cjrun.request_stop(cfg, t)
+        except (cjrun.ClickjackRunError, OSError) as e:
+            flash(str(e))
+        return redirect(url_for("tool_clickjack", name=t.name))
+
+    @app.post("/t/<name>/tools/clickjack/add")
+    @login_required
+    def tool_clickjack_add(name: str):
+        t = load_target(name)
+        if not users.can_write(g.user):
+            abort(403)
+        st = cjrun.status(cfg, t)
+        if not st or st.get("running") or not st.get("finished"):
+            flash("No finished clickjacking probe to add.")
+            return redirect(url_for("tool_clickjack", name=t.name))
+        try:
+            caption = request.form.get("caption", "").strip() or f"Clickjacking probe: {st.get('label', '')}"
+            v = store.add_text(t, cjrun.EVIDENCE, cjrun.result_text(cfg, t), caption, g.user["username"])
+            cjrun.mark_added(cfg, t)
+            flash(f"Added to {cjrun.EVIDENCE} (version {v.version}).")
+        except evmod.EvidenceError as e:
+            flash(f"Not added: {e}")
+        return redirect(url_for("evidence_page", name=t.name, eid=cjrun.EVIDENCE))
 
     def busl_base(t: tmod.Target):
         if t.type != "fqdn":

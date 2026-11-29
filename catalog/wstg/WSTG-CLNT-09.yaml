@@ -21,15 +21,20 @@ steps:
     auto_run: true
     evidence: [har-browse]
     command: wstg-har frame {ev:har-browse}/items/*.har
-  - summary: Frame a FRAMEABLE state-changing page with a PoC (manual, to confirm)
+  - summary: Frame a FRAMEABLE state-changing page with a PoC (Tools button + manual judge)
     evidence: [clickjacking-tests]
     operation: >-
-      Step 2 lists each HTML page from the HAR (including the authenticated ones the
-      root-only check in step 1 cannot see) and marks it "framing denied" or "FRAMEABLE".
-      For a state-changing page marked FRAMEABLE, build a PoC HTML page that frames it and
-      check whether it displays and can be operated inside the frame. Save the PoC in
-      clickjacking-tests; if no sensitive page is FRAMEABLE, mark it collected with a comment
-      that step 2 found framing denied everywhere.
+      Step 2 lists each HTML page from the HAR and marks it "framing denied" or "FRAMEABLE"
+      from the headers. Automated confirmation: Tools > Clickjacking probe (`wstg-clickjack`)
+      builds a cross-origin PoC that frames each crawled page in a real headless browser and
+      reports FRAMED (the target rendered inside the frame - clickjackable) or framing-denied;
+      a browser also enforces CSP frame-ancestors and catches JS frame-busting that the header
+      grep cannot, and it saves the PoC HTML for each FRAMED page. It loads pages read-only,
+      reuses the captured session and contacts only the base host. MANUAL JUDGE: for a FRAMED
+      page, decide whether it carries a sensitive, state-changing action (that is the real
+      impact) and, if so, operate the PoC to confirm. Save the PoC and the call in
+      clickjacking-tests; if nothing sensitive is FRAMEABLE, note that framing is denied where
+      it matters.
   - summary: Judge clickjacking
     evidence: [clickjacking-tests, http-root-https]
     ai_task: >-

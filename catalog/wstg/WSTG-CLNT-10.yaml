@@ -18,13 +18,18 @@ steps:
     command: >-
       grep -rhnoiE '(new WebSocket\(|wss?://[^ "'"'"'<>]+)' {ev:site-assets}/site 2>/dev/null | sort -u | head
       || echo "no WebSocket usage in the collected scripts (check DevTools Network/WS)"
-  - summary: Inspect the handshake and message authorization (manual)
+  - summary: Inspect the handshake and message authorization (Tools button + manual)
     evidence: [websocket-tests]
     operation: >-
-      In DevTools Network/WS confirm whether the endpoint uses wss://, whether the handshake
-      checks Origin and authenticates, and intercept and alter messages to test per-message
-      authorization and input validation (for example reaching another user's data). Record
-      in websocket-tests.
+      Automated: Tools > WebSocket probe (`wstg-ws`) takes each ws(s):// endpoint on the host
+      from the collected scripts and drives the handshake, reporting insecure-transport (plain
+      ws://), no-origin-check (the server returns 101 to a forged Origin - cross-site WebSocket
+      hijacking when the session is cookie-based), and handshake-no-auth (accepted with no
+      session cookie). It opens the handshake and closes without sending a message, reuses the
+      captured session, and contacts only ws(s) endpoints on the base host. STILL MANUAL (the
+      easy-to-miss part): in DevTools Network/WS intercept and alter messages to test
+      per-message authorization and input validation (for example reaching another user's
+      data). Record in websocket-tests.
   - summary: Judge WebSocket security
     evidence: [websocket-tests]
     ai_task: >-

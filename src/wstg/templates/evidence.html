@@ -53,6 +53,25 @@
   injects CSS into each GET parameter and POST form field and reports injected (un-encoded inside a style attribute
   or &lt;style&gt; block) / escaped / not-in-style, by agreement (mutating), and adds the result here. Real value
   exfiltration is out-of-band &mdash; build that PoC against a collaborator host and add it by hand.</div>{% endif %}
+{% if ev.id == 'resource-manipulation-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
+  <a href="{{ url_for('tool_cres', name=target.name) }}">Tools › Resource-manipulation probe</a>
+  drives an attacker resource marker into each page's fragment and query parameters in a headless browser and flags
+  when the page loads it, by agreement, and adds the result here. Confirm what the loaded resource could do by hand.</div>{% endif %}
+{% if ev.id == 'cors-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
+  <a href="{{ url_for('tool_cors', name=target.name) }}">Tools › CORS probe</a>
+  sends crafted Origins to every crawled endpoint and flags any that lets an untrusted origin read data with
+  credentials (GET only, nothing changes), and adds the result here. Confirm the sensitive data and the preflight by
+  hand.</div>{% endif %}
+{% if ev.id == 'websocket-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
+  <a href="{{ url_for('tool_ws', name=target.name) }}">Tools › WebSocket probe</a>
+  drives the handshake of each ws(s):// endpoint on this host and flags plain ws://, a missing Origin check, or no
+  handshake auth (nothing is sent on the socket), and adds the result here. Test per-message authorization by hand in
+  DevTools.</div>{% endif %}
+{% if ev.id == 'clickjacking-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Confirm it from the web</b>:
+  <a href="{{ url_for('tool_clickjack', name=target.name) }}">Tools › Clickjacking probe</a>
+  frames each crawled page in a headless browser and reports FRAMED / framing-denied (catching frame-ancestors and JS
+  frame-busting too), saving a PoC for each FRAMED page, and adds the result here. Judge which FRAMED pages carry a
+  state-changing action by hand.</div>{% endif %}
 {% if ev.id == 'logic-validation-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
   <a href="{{ url_for('tool_busl', name=target.name) }}">Tools › Validation probe</a>
   submits each crawled form with values that break its client constraints, by agreement (mutating), and adds the result

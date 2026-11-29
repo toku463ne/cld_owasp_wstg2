@@ -1,0 +1,70 @@
+{% extends "target_base.html" %}
+{% block head_extra %}{% if st and st.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<h3><a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> › Resource-manipulation probe</h3>
+<p class="muted">WSTG-CLNT-06 step 2. For each page the
+  <a href="{{ url_for('evidence_page', name=target.name, eid='katana-crawl') }}">crawl</a> found it drives an attacker
+  resource marker (<code>https://cresmark.test/…</code>, <code>//cresmark.test/…</code>) from the URL fragment and each
+  query parameter in a <b>real headless browser</b> and watches the network. If the page then requests the marker host,
+  a resource location (script / iframe / image src, fetch/XHR target, or a JSONP callback) was built from the input:
+  <b>SUSPECTED-resource-manipulation</b>. <code>cresmark.test</code> is a non-resolving name, so the request fails at
+  DNS and nothing is fetched from a third party &mdash; the browser only attempts it. It reuses the captured
+  <a href="{{ url_for('evidence_page', name=target.name, eid='har-browse') }}">session</a>, loads pages read-only and
+  otherwise contacts only the base host. Driving attacker input in a browser is an active probe (a WAF may flag it), so
+  run it by agreement; the <a href="{{ url_for('wstg_page', name=target.name, test_id='WSTG-CLNT-06') }}">WSTG-CLNT-06</a>
+  judge decides (a fixed or allow-listed location is a pass).</p>
+
+{% if problem %}
+<div class="warnbox">Cannot run: {{ problem }}.
+  {% if target.type == 'fqdn' %} <a href="{{ url_for('target_settings', name=target.name) }}">Edit the scope</a>{% endif %}</div>
+{% elif not has_src %}
+<div class="warnbox">Collect <b>katana-crawl</b> first &mdash; the pages to load come from it.</div>
+
+{% elif st and st.running %}
+<div class="okbox"><b>Resource-manipulation probe running</b> · {{ st.label }} · started {{ st.started }} by {{ st.actor }}
+  ({{ st.elapsed // 60 }} min {{ st.elapsed % 60 }} s) · this page refreshes every 5 s
+  {% if st.stop_request %}<br><b>Stop requested</b>: it stops after the current target.{% endif %}</div>
+{% if can_write %}
+<form method="post" class="inline" action="{{ url_for('tool_cres_stop', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if not st.stop_request %}<button name="how" value="stop" data-confirm="Stop? The targets already probed are kept.">Stop</button>
+  {% elif st.can_kill %}<button name="how" value="kill" data-confirm="Kill the browser process?">Kill (not ending after {{ kill_after }} s)</button>{% endif %}
+</form>
+{% endif %}
+
+{% elif can_write %}
+{% if st and st.finished and not st.added %}
+<div class="warnbox"><b>The previous result is not saved yet.</b> Add it to resource-manipulation-tests below before
+  probing again, or the next run overwrites its log. To start anyway and discard it, tick the box below.</div>
+{% endif %}
+{% if list_error %}<div class="warnbox">Candidate listing problem: {{ list_error }}</div>{% endif %}
+{% if cands %}
+<p class="muted small">Targets to probe ({{ cands|length }}): the fragment and each query parameter of
+  {{ cands|map(attribute='url')|unique|list|length }} page(s).</p>
+<form method="post" class="stack" action="{{ url_for('tool_cres_start', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if st and st.finished and not st.added %}
+  <label><input type="checkbox" name="discard" value="1"> Discard the previous (unsaved) result and start a new one.</label>
+  {% endif %}
+  <label><input type="checkbox" name="agree" value="1"> The owner agreed to run this (it drives attacker input in a browser; a WAF may flag it).</label>
+  <div><button>Probe (all targets)</button></div>
+</form>
+{% else %}
+<div class="warnbox">No page found in the crawl.</div>
+{% endif %}
+{% endif %}
+
+{% if st %}
+<h4>{{ 'Output' if st.running else 'Last resource-manipulation probe' }}{% if not st.running %} <span class="muted small">· {{ st.label }} · started {{ st.started }} by {{ st.actor }}</span>{% endif %}</h4>
+<pre class="replay-out">{{ st.log }}</pre>
+{% if not st.running and st.finished and can_write and confirm_ev %}
+<form method="post" class="stack" action="{{ url_for('tool_cres_add', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Caption <input name="caption" size="60" placeholder="Resource-manipulation probe: {{ st.label }}"></label>
+  <div><button>Add the result to resource-manipulation-tests</button></div>
+</form>
+<p class="muted small"><code>SUSPECTED-resource-manipulation</code> = the page loaded a resource from the attacker
+  marker host built from the input. The WSTG-CLNT-06 judge (step 3) decides; a fixed or allow-listed location is a pass.</p>
+{% endif %}
+{% endif %}
+{% endblock %}
