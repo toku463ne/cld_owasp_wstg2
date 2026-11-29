@@ -43,6 +43,7 @@ LOCAL_TOOLS = {
     "wstg-har",  # this project's HAR analyser (reads *.har, prints value-free facts)
     "wstg-ffuf", # this project's ffuf JSON judge (reads the JSON, sends nothing)
     "wstg-pmsg", # this project's postMessage analyser (reads collected scripts, sends nothing)
+    "wstg-flash", # this project's Flash/SWF finder (reads collected markup + *.har, sends nothing)
 }
 SHELL_WORDS = {"{", "}", "!"}
 PUNCT = set("|&;()<>")

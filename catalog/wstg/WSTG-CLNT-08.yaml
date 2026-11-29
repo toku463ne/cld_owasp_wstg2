@@ -17,12 +17,19 @@ steps:
     command: >-
       grep -rhoiE '[^ "'"'"'<>]+\.swf' {ev:katana-crawl}/katana.txt {ev:site-assets}/site 2>/dev/null | sort -u | head
       || echo "no SWF asset found (Flash content is likely absent)"
-  - summary: Review SWF settings and FlashVars (manual)
-    evidence: [flash-tests]
+  - summary: Review SWF settings and FlashVars (auto finder + manual decompile)
+    auto_run: true
+    evidence: [site-assets, har-browse, flash-tests]
+    command: wstg-flash {ev:site-assets}/site {ev:har-browse}/items/*.har
     operation: >-
-      If any SWF remains, review its allowScriptAccess/allowDomain settings and whether
-      FlashVars let script run or navigation be controlled from outside. If none remains,
-      write "no Flash content". Record in flash-tests.
+      Automatic: `wstg-flash` finds Flash more reliably than the step-1 grep - it reads the
+      collected markup/scripts and the HAR and reports SWF assets (`*.swf` references,
+      `<param name="movie">`, `swfobject.embedSWF`, plus HAR requests to `.swf` and responses
+      with Content-Type application/x-shockwave-flash), the embed settings
+      allowScriptAccess/allowNetworking/allowDomain (flagging the unsafe always / all / *), and
+      whether FlashVars are passed (keys only). It cannot decompile the SWF, so what the SWF
+      itself does with its FlashVars is a MANUAL review with a decompiler (e.g. ffdec). If the
+      finder reports no Flash content, write "no Flash content". Record in flash-tests.
   - summary: Judge cross-site flashing
     evidence: [flash-tests]
     ai_task: >-

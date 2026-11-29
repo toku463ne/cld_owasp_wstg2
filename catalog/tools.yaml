@@ -95,6 +95,9 @@ tools:
   - name: wstg-clickjack
     install: none
     note: this project's console script (uv sync installs it); clickjacking confirmation - frames each crawled page in a headless browser and reports FRAMED/framing-denied with a PoC (WSTG-CLNT-09)
+  - name: wstg-flash
+    install: none
+    note: this project's console script (uv sync installs it); Flash/SWF finder - finds SWF assets in markup/scripts and the HAR and flags unsafe allowScriptAccess/allowDomain/allowNetworking settings, reads local files only (WSTG-CLNT-08)
   - name: wstg-cryp
     install: none
     note: this project's console script (uv sync installs it); CBC padding-oracle probe (WSTG-CRYP-02)
