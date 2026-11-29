@@ -1,0 +1,77 @@
+{% extends "target_base.html" %}
+{% block head_extra %}{% if st and st.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<h3><a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> › CSS injection probe</h3>
+<p class="muted">WSTG-CLNT-05 step 2. For each GET parameter and POST form field found in the
+  <a href="{{ url_for('evidence_page', name=target.name, eid='katana-crawl') }}">crawl</a> /
+  <a href="{{ url_for('evidence_page', name=target.name, eid='har-browse') }}">capture</a> it sends three CSS payloads
+  &mdash; a style-attribute break-out <code>red;background:url(//cssmark.test/MARK)</code>, a style-block rule
+  <code>}#MARKx{...}</code>, and an attribute-selector exfil rule &mdash; and, by looking at where the marker lands
+  in the raw response, reports <b>injected</b> (the CSS came back un-encoded inside a <code>style="..."</code>
+  attribute or a <code>&lt;style&gt;</code> block), <b>escaped</b> (it reached a style context but the CSS characters
+  were neutralised), <b>not-in-style</b> (reflected, but outside any style context &mdash; that is HTML injection,
+  <a href="{{ url_for('wstg_page', name=target.name, test_id='WSTG-CLNT-03') }}">WSTG-CLNT-03</a>), or
+  <b>not-reflected</b>. It reuses the captured session and contacts only this host; the marker host
+  <code>cssmark.test</code> is a non-resolving name and is never fetched. Real value exfiltration is out-of-band and
+  needs a collaborator &mdash; that PoC stays a manual add. <b>Injecting into a form submits it</b> and may change
+  state, so this runs only with the owner's agreement; the
+  <a href="{{ url_for('wstg_page', name=target.name, test_id='WSTG-CLNT-05') }}">WSTG-CLNT-05</a> judge (step 3)
+  decides (input that never reaches a style context is a pass).</p>
+
+{% if problem %}
+<div class="warnbox">Cannot run: {{ problem }}.
+  {% if target.type == 'fqdn' %} <a href="{{ url_for('target_settings', name=target.name) }}">Edit the scope</a>{% endif %}</div>
+{% elif not has_src %}
+<div class="warnbox">Collect <b>katana-crawl</b> or <b>har-browse</b> first &mdash; the inputs and forms come from them.</div>
+
+{% elif st and st.running %}
+<div class="okbox"><b>CSS-injection probe running</b> · {{ st.label }} · started {{ st.started }} by {{ st.actor }}
+  ({{ st.elapsed // 60 }} min {{ st.elapsed % 60 }} s) · this page refreshes every 5 s
+  {% if st.stop_request %}<br><b>Stop requested</b>: it stops after the current input.{% endif %}</div>
+{% if can_write %}
+<form method="post" class="inline" action="{{ url_for('tool_cssi_stop', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if not st.stop_request %}<button name="how" value="stop" data-confirm="Stop? The inputs already probed are kept.">Stop</button>
+  {% elif st.can_kill %}<button name="how" value="kill" data-confirm="Kill the process?">Kill (not ending after {{ kill_after }} s)</button>{% endif %}
+</form>
+{% endif %}
+
+{% elif can_write %}
+<div class="warnbox"><b>Mutating.</b> It submits forms with injected CSS and may change state. Only run it inside an
+  agreed window on data you may change.</div>
+{% if st and st.finished and not st.added %}
+<div class="warnbox"><b>The previous result is not saved yet.</b> Add it to css-injection-tests below before probing
+  again, or the next run overwrites its log. To start anyway and discard it, tick the box below.</div>
+{% endif %}
+{% if list_error %}<div class="warnbox">Candidate listing problem: {{ list_error }}</div>{% endif %}
+{% if cands %}
+<p class="muted small">Inputs to probe ({{ cands|length }}):
+  {% for c in cands %}<code>{{ c }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+<form method="post" class="stack" action="{{ url_for('tool_cssi_start', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if st and st.finished and not st.added %}
+  <label><input type="checkbox" name="discard" value="1"> Discard the previous (unsaved) result and start a new one.</label>
+  {% endif %}
+  <label><input type="checkbox" name="agree" value="1"> The owner agreed to run this (injecting into a form submits it).</label>
+  <div><button>Probe (all inputs)</button></div>
+</form>
+{% else %}
+<div class="warnbox">No reflected parameter or form found in the crawl or HAR.</div>
+{% endif %}
+{% endif %}
+
+{% if st %}
+<h4>{{ 'Output' if st.running else 'Last CSS-injection probe' }}{% if not st.running %} <span class="muted small">· {{ st.label }} · started {{ st.started }} by {{ st.actor }}</span>{% endif %}</h4>
+<pre class="replay-out">{{ st.log }}</pre>
+{% if not st.running and st.finished and can_write and confirm_ev %}
+<form method="post" class="stack" action="{{ url_for('tool_cssi_add', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Caption <input name="caption" size="60" placeholder="CSS injection probe: {{ st.label }}"></label>
+  <div><button>Add the result to css-injection-tests</button></div>
+</form>
+<p class="muted small"><code>injected</code> = the CSS came back un-encoded inside a style context (CSS injection, a
+  fail candidate); <code>escaped</code> = neutralised (safe); <code>not-in-style</code> = HTML injection, not CSS.
+  Build the exfil PoC by hand with a collaborator host. The WSTG-CLNT-05 judge (step 3) decides.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

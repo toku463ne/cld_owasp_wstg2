@@ -60,6 +60,7 @@ from . import timing_run as timingrun
 from . import limit_run as limitrun
 from . import misuse_run as misuserun
 from . import htmli_run as htmlirun
+from . import cssi_run as cssirun
 from . import users
 from .config import Config
 from .web import admin_required, login_required
@@ -187,6 +188,11 @@ TOOLS = [
                 "interpreted GET case in a headless browser and checks the DOM for the injected element (step 3). "
                 "The character-level encoding view is reflection-check (WSTG-INPV-01). Submitting a form may change "
                 "state, so run it by agreement."},
+    {"endpoint": "tool_cssi", "title": "CSS injection probe",
+     "summary": "Inject CSS into each GET parameter and POST form field (WSTG-CLNT-05 step 2) and report per input "
+                "injected (the CSS comes back un-encoded inside a style attribute or <style> block), escaped, "
+                "not-in-style (HTML injection, see WSTG-CLNT-03), or not-reflected. Real value exfiltration is "
+                "out-of-band and stays a manual PoC. Submitting a form may change state, so run it by agreement."},
 ]
 
 
@@ -1850,6 +1856,93 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         except evmod.EvidenceError as e:
             flash(f"Not added: {e}")
         return redirect(url_for("evidence_page", name=t.name, eid=htmlirun.EVIDENCE))
+
+    def cssi_base(t: tmod.Target):
+        if t.type != "fqdn":
+            return "", "CSS-injection probing needs an FQDN target"
+        try:
+            scope = tmod.get_scope(db, t)
+            base_url = scope.base_url or f"https://{t.name}"
+            probs = tmod.scope_problems(scope)
+            if probs:
+                return base_url, "the scope record does not allow it yet: " + "; ".join(probs)
+            tmod.check_command(t, scope, [base_url + "/"], passive=False)
+            return base_url, ""
+        except (tmod.TargetError, tmod.ScopeError) as e:
+            return "", str(e)
+
+    def cssi_context(t: tmod.Target) -> dict:
+        base_url, problem = cssi_base(t)
+        cands, list_error = [], ""
+        has_src = bool(_ev_latest(t, "katana-crawl") or _ev_latest(t, "har-browse"))
+        if base_url and has_src:
+            try:
+                cands = cssirun.candidates(cfg, t, base_url)
+            except cssirun.CssiRunError as e:
+                list_error = str(e)
+        return {"tab": "tools", "problem": problem, "base_url": base_url, "cands": cands,
+                "list_error": list_error, "has_src": has_src, "st": cssirun.status(cfg, t),
+                "kill_after": cssirun.KILL_AFTER, "confirm_ev": cat.evidence.get(cssirun.EVIDENCE)}
+
+    @app.get("/t/<name>/tools/cssi")
+    @login_required
+    def tool_cssi(name: str):
+        t = load_target(name)
+        return render_template("tool_cssi.html", **cssi_context(t))
+
+    @app.post("/t/<name>/tools/cssi/start")
+    @admin_required
+    def tool_cssi_start(name: str):
+        t = load_target(name)
+        f = request.form
+        ctx = cssi_context(t)
+        try:
+            if ctx["problem"]:
+                raise cssirun.CssiRunError(ctx["problem"])
+            if not ctx["cands"]:
+                raise cssirun.CssiRunError("no reflected parameter or form found; collect katana-crawl or har-browse first")
+            if f.get("agree") != "1":
+                raise cssirun.CssiRunError("tick the box to confirm the owner agreed (injecting into a form submits it)")
+            cssirun.start(cfg, t, base_url=ctx["base_url"], actor=g.user["username"],
+                          discard=f.get("discard") == "1")
+            with db.tx() as conn:
+                db.audit(conn, g.user["username"], "tool.cssi.start", target=t.name, count=len(ctx["cands"]))
+            flash("CSS-injection probe started; the page refreshes while it runs.")
+        except (cssirun.CssiRunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
+            flash(f"Not started: {e}")
+        return redirect(url_for("tool_cssi", name=t.name))
+
+    @app.post("/t/<name>/tools/cssi/stop")
+    @admin_required
+    def tool_cssi_stop(name: str):
+        t = load_target(name)
+        try:
+            if request.form.get("how") == "kill":
+                cssirun.kill(cfg, t)
+            else:
+                cssirun.request_stop(cfg, t)
+        except (cssirun.CssiRunError, OSError) as e:
+            flash(str(e))
+        return redirect(url_for("tool_cssi", name=t.name))
+
+    @app.post("/t/<name>/tools/cssi/add")
+    @login_required
+    def tool_cssi_add(name: str):
+        t = load_target(name)
+        if not users.can_write(g.user):
+            abort(403)
+        st = cssirun.status(cfg, t)
+        if not st or st.get("running") or not st.get("finished"):
+            flash("No finished CSS-injection probe to add.")
+            return redirect(url_for("tool_cssi", name=t.name))
+        try:
+            caption = request.form.get("caption", "").strip() or f"CSS injection probe: {st.get('label', '')}"
+            v = store.add_text(t, cssirun.EVIDENCE, cssirun.result_text(cfg, t), caption, g.user["username"])
+            cssirun.mark_added(cfg, t)
+            flash(f"Added to {cssirun.EVIDENCE} (version {v.version}).")
+        except evmod.EvidenceError as e:
+            flash(f"Not added: {e}")
+        return redirect(url_for("evidence_page", name=t.name, eid=cssirun.EVIDENCE))
 
     @app.route("/t/<name>/tools/replay", methods=["GET", "POST"])
     @login_required

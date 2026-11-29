@@ -77,6 +77,9 @@ tools:
   - name: wstg-htmli
     install: none
     note: this project's console script (uv sync installs it); HTML-injection probe - inject real markup into GET params and form fields, interpreted/escaped, optional headless-browser render confirm (WSTG-CLNT-03)
+  - name: wstg-cssi
+    install: none
+    note: this project's console script (uv sync installs it); CSS-injection probe - inject CSS into GET params and form fields and report injected/escaped/not-in-style by style context (WSTG-CLNT-05)
   - name: wstg-cryp
     install: none
     note: this project's console script (uv sync installs it); CBC padding-oracle probe (WSTG-CRYP-02)

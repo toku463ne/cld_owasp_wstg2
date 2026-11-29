@@ -48,6 +48,11 @@
   with render confirm checks the DOM in a headless browser, by agreement (mutating), and adds the result here. The
   character-level view is <a href="{{ url_for('evidence_page', name=target.name, eid='reflection-check') }}">reflection-check</a>
   (WSTG-INPV-01); a crafted fake login form and uncrawled inputs stay a manual add.</div>{% endif %}
+{% if ev.id == 'css-injection-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
+  <a href="{{ url_for('tool_cssi', name=target.name) }}">Tools › CSS injection probe</a>
+  injects CSS into each GET parameter and POST form field and reports injected (un-encoded inside a style attribute
+  or &lt;style&gt; block) / escaped / not-in-style, by agreement (mutating), and adds the result here. Real value
+  exfiltration is out-of-band &mdash; build that PoC against a collaborator host and add it by hand.</div>{% endif %}
 {% if ev.id == 'logic-validation-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
   <a href="{{ url_for('tool_busl', name=target.name) }}">Tools › Validation probe</a>
   submits each crawled form with values that break its client constraints, by agreement (mutating), and adds the result
