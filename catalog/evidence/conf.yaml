@@ -343,3 +343,14 @@ evidence:
       The storage URLs from WSTG-CONF-11 steps 1 to 3 that the owner confirmed as theirs and
       in scope, one per line (this list is storage-urls.txt of step 4), with the date and
       who answered.
+
+  - id: cloud-storage-tests
+    title: Cloud storage anonymous-access tests
+    target_type: fqdn
+    kind: manual
+    description: >-
+      Per bucket or container the owner confirmed: whether an anonymous client can list it,
+      read its ACL / policy / IAM (and whether that grants to everyone), whether the bucket
+      name is dangling, and which of the referenced objects are readable without a
+      signature; the lifetime and permissions of signed URLs. The Tools > Cloud storage
+      probe output goes here; add the anonymous-write result of step 5 when it was agreed.

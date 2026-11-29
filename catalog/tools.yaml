@@ -89,6 +89,9 @@ tools:
   - name: wstg-cors
     install: none
     note: this project's console script (uv sync installs it); CORS probe - sends crafted Origins to every crawled endpoint and flags untrusted-origin + credentials reads, GET only (WSTG-CLNT-07)
+  - name: wstg-cloud
+    install: none
+    note: this project's console script (uv sync installs it); cloud storage probe - anonymous listing, public ACL/policy/IAM, dangling bucket, anonymous object read, signed-URL lifetime of owner-confirmed buckets, GET only (WSTG-CONF-11)
   - name: wstg-ws
     install: none
     note: this project's console script (uv sync installs it); WebSocket handshake probe - flags plain ws://, a missing Origin check (hijacking), and no handshake auth; handshake only, sends no message (WSTG-CLNT-10)

@@ -1,0 +1,78 @@
+{% extends "target_base.html" %}
+{% block head_extra %}{% if st and st.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<h3><a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> › Cloud storage probe</h3>
+<p class="muted"><a href="{{ url_for('wstg_page', name=target.name, test_id='WSTG-CONF-11') }}">WSTG-CONF-11</a>
+  step 4. Give the storage URLs found in steps 1 to 3 (one per line; pasted text with URLs in it also works). They are
+  grouped by bucket or container, and for each one it checks, as an anonymous client: <b>listing</b> (S3-compatible
+  <code>?list-type=2</code>, Azure <code>?restype=container&amp;comp=list</code>, Google Cloud Storage XML and JSON,
+  Oracle <code>/o</code>), a readable <b>ACL / policy / IAM</b> that grants to everyone (S3, GCS), a <b>dangling</b>
+  bucket name (it does not exist, so anyone could register it), and an anonymous <b>read</b> of each object URL given
+  (with any signature removed). Signed URLs (AWS, Azure SAS, GCS, Oracle PAR) are read offline for lifetime and
+  permissions. <b>GET only, nothing changes</b>; anonymous writing is step 5 (manual, with agreement).</p>
+<p class="muted small">The storage hosts belong to the cloud provider. Only buckets whose host the owner confirmed in
+  <a href="{{ url_for('evidence_page', name=target.name, eid='cloud-storage-ownership') }}">cloud-storage-ownership</a>
+  (or that is in the scope record) are contacted; the others are listed as skipped.
+  {% if confirmed %}Confirmed hosts: {% for h in confirmed %}<code>{{ h }}</code>{% if not loop.last %}, {% endif %}{% endfor %}.
+  {% elif not has_ownership %}<b>cloud-storage-ownership is not recorded yet.</b>{% endif %}</p>
+
+{% if problem %}
+<div class="warnbox">Cannot run: {{ problem }}.
+  {% if target.type == 'fqdn' %} <a href="{{ url_for('target_settings', name=target.name) }}">Edit the scope</a>{% endif %}</div>
+
+{% elif st and st.running %}
+<div class="okbox"><b>Cloud storage probe running</b> · {{ st.label }} · started {{ st.started }} by {{ st.actor }}
+  ({{ st.elapsed // 60 }} min {{ st.elapsed % 60 }} s) · this page refreshes every 5 s
+  {% if st.stop_request %}<br><b>Stop requested</b>: it stops after the current bucket.{% endif %}</div>
+{% if can_write %}
+<form method="post" class="inline" action="{{ url_for('tool_cloud_stop', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if not st.stop_request %}<button name="how" value="stop" data-confirm="Stop? The buckets already probed are kept.">Stop</button>
+  {% elif st.can_kill %}<button name="how" value="kill" data-confirm="Kill the process?">Kill (not ending after {{ kill_after }} s)</button>{% endif %}
+</form>
+{% endif %}
+
+{% elif can_write %}
+{% if st and st.finished and not st.added %}
+<div class="warnbox"><b>The previous result is not saved yet.</b> Add it to cloud-storage-tests below before probing
+  again, or the next run overwrites its log. To start anyway and discard it, tick the box below.</div>
+{% endif %}
+<form method="post" class="stack" action="{{ url_for('tool_cloud_start', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Storage URLs (one per line)
+    <textarea name="urls" rows="10" cols="100" spellcheck="false"
+      placeholder="https://BUCKET.s3.amazonaws.com/path/file.js&#10;https://ACCOUNT.blob.core.windows.net/CONTAINER/file.png&#10;https://storage.googleapis.com/BUCKET/file.css">{{ urls_text }}</textarea></label>
+  {% if st and st.finished and not st.added %}
+  <label><input type="checkbox" name="discard" value="1"> Discard the previous (unsaved) result and start a new one.</label>
+  {% endif %}
+  <div><button formaction="{{ url_for('tool_cloud_check', name=target.name) }}">Check the list (sends nothing)</button>
+    <button>Probe the confirmed buckets</button></div>
+</form>
+{% endif %}
+
+{% if plan and not (st and st.running) %}
+<h4>Plan <span class="muted small">· {{ plan.urls|length }} URL(s)</span></h4>
+<ul class="small">
+  <li>To probe ({{ plan.ok|length }}): {% for b in plan.ok %}<code>{{ b }}</code>{% if not loop.last %}, {% endif %}{% else %}none{% endfor %}</li>
+  {% if plan.refused %}<li><b>Skipped, host not confirmed</b> ({{ plan.refused|length }}): {% for b in plan.refused %}<code>{{ b }}</code>{% if not loop.last %}, {% endif %}{% endfor %}
+    &mdash; ask the owner and record it in cloud-storage-ownership first.</li>{% endif %}
+  {% if plan.other %}<li>Not a recognised storage host: {% for h in plan.other %}<code>{{ h }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</li>{% endif %}
+  {% if plan.signed %}<li>Signed URLs (offline):<ul>{% for s in plan.signed %}<li><code>{{ s }}</code></li>{% endfor %}</ul></li>{% endif %}
+</ul>
+{% endif %}
+
+{% if st %}
+<h4>{{ 'Output' if st.running else 'Last cloud storage probe' }}{% if not st.running %} <span class="muted small">· {{ st.label }} · started {{ st.started }} by {{ st.actor }}</span>{% endif %}</h4>
+<pre class="replay-out">{{ st.log }}</pre>
+{% if not st.running and st.finished and can_write and confirm_ev %}
+<form method="post" class="stack" action="{{ url_for('tool_cloud_add', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Caption <input name="caption" size="60" placeholder="Cloud storage probe: {{ st.label }}"></label>
+  <div><button>Add the result to cloud-storage-tests</button></div>
+</form>
+<p class="muted small"><code>LISTABLE</code>, <code>PUBLIC-GRANT+WRITE</code> and <code>DANGLING</code> are fail
+  candidates; review <code>READABLE</code> objects (meant to be public?) and <code>LONG-LIVED</code> signed URLs. The
+  WSTG-CONF-11 judge (step 6) decides.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

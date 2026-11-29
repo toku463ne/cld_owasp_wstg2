@@ -63,6 +63,7 @@ from . import htmli_run as htmlirun
 from . import cssi_run as cssirun
 from . import cres_run as cresrun
 from . import cors_run as corsrun
+from . import cloud_run as cloudrun
 from . import ws_run as wsrun
 from . import clickjack_run as cjrun
 from . import users
@@ -208,6 +209,12 @@ TOOLS = [
                 "endpoint and read the CORS headers (WSTG-CLNT-07 step 2): reflects-origin+creds / null+creds when an "
                 "untrusted origin can read authenticated data, else reflects-origin / wildcard / ok. Reuses the "
                 "captured session, contacts only the base host, and changes nothing (no agreement needed)."},
+    {"endpoint": "tool_cloud", "title": "Cloud storage probe",
+     "summary": "Give the storage URLs (S3, Azure Blob, Google Cloud Storage, Spaces, R2, Oracle, OSS) and check each "
+                "bucket or container for anonymous listing, a readable ACL / policy / IAM that grants to everyone, a "
+                "dangling (non-existent) bucket name, and anonymous reading of the given objects (WSTG-CONF-11 step "
+                "4); signed URLs are read offline for lifetime and permissions. Only hosts the owner confirmed in "
+                "cloud-storage-ownership (or in the scope record) are contacted. GET only, nothing changes."},
     {"endpoint": "tool_ws", "title": "WebSocket probe",
      "summary": "Drive the handshake of each ws(s):// endpoint on the base host found in the scripts (WSTG-CLNT-10 "
                 "step 2): insecure-transport (plain ws://), no-origin-check (101 to a forged Origin = cross-site "
@@ -1505,6 +1512,92 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         except evmod.EvidenceError as e:
             flash(f"Not added: {e}")
         return redirect(url_for("evidence_page", name=t.name, eid=corsrun.EVIDENCE))
+
+    def cloud_context(t: tmod.Target, urls_text: str | None = None) -> dict:
+        problem, allow = "", []
+        if t.type != "fqdn":
+            problem = "the cloud storage probe needs an FQDN target"
+        else:
+            try:
+                scope = tmod.get_scope(db, t)
+                probs = tmod.scope_problems(scope)
+                if probs:
+                    problem = "the scope record does not allow it yet: " + "; ".join(probs)
+                allow = cloudrun.allowed_hosts(store, scope, t)
+            except (tmod.TargetError, tmod.ScopeError) as e:
+                problem = str(e)
+        st = cloudrun.status(cfg, t)
+        ownership = cloudrun.ownership_text(store, t) if t.type == "fqdn" else ""
+        if urls_text is None:
+            urls_text = (st or {}).get("urls_text") or "\n".join(cloudrun.cs.read_urls(ownership))
+        return {"tab": "tools", "problem": problem, "urls_text": urls_text,
+                "plan": cloudrun.plan(urls_text, allow) if urls_text.strip() else None,
+                "confirmed": cloudrun.confirmed_hosts(ownership), "has_ownership": bool(ownership.strip()),
+                "st": st, "kill_after": cloudrun.KILL_AFTER, "confirm_ev": cat.evidence.get(cloudrun.EVIDENCE),
+                "allow": allow}
+
+    @app.get("/t/<name>/tools/cloud")
+    @login_required
+    def tool_cloud(name: str):
+        t = load_target(name)
+        return render_template("tool_cloud.html", **cloud_context(t))
+
+    @app.post("/t/<name>/tools/cloud/check")
+    @admin_required
+    def tool_cloud_check(name: str):
+        t = load_target(name)
+        return render_template("tool_cloud.html", **cloud_context(t, request.form.get("urls", "")))
+
+    @app.post("/t/<name>/tools/cloud/start")
+    @admin_required
+    def tool_cloud_start(name: str):
+        t = load_target(name)
+        f = request.form
+        ctx = cloud_context(t, f.get("urls", ""))
+        try:
+            if ctx["problem"]:
+                raise cloudrun.CloudRunError(ctx["problem"])
+            st = cloudrun.start(cfg, t, urls_text=f.get("urls", ""), allow=ctx["allow"],
+                                actor=g.user["username"], discard=f.get("discard") == "1")
+            with db.tx() as conn:
+                db.audit(conn, g.user["username"], "tool.cloud.start", target=t.name, buckets=st["label"])
+            flash("Cloud storage probe started; the page refreshes while it runs.")
+        except (cloudrun.CloudRunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
+            flash(f"Not started: {e}")
+            return render_template("tool_cloud.html", **ctx)
+        return redirect(url_for("tool_cloud", name=t.name))
+
+    @app.post("/t/<name>/tools/cloud/stop")
+    @admin_required
+    def tool_cloud_stop(name: str):
+        t = load_target(name)
+        try:
+            if request.form.get("how") == "kill":
+                cloudrun.kill(cfg, t)
+            else:
+                cloudrun.request_stop(cfg, t)
+        except (cloudrun.CloudRunError, OSError) as e:
+            flash(str(e))
+        return redirect(url_for("tool_cloud", name=t.name))
+
+    @app.post("/t/<name>/tools/cloud/add")
+    @login_required
+    def tool_cloud_add(name: str):
+        t = load_target(name)
+        if not users.can_write(g.user):
+            abort(403)
+        st = cloudrun.status(cfg, t)
+        if not st or st.get("running") or not st.get("finished"):
+            flash("No finished cloud storage probe to add.")
+            return redirect(url_for("tool_cloud", name=t.name))
+        try:
+            caption = request.form.get("caption", "").strip() or f"Cloud storage probe: {st.get('label', '')}"
+            v = store.add_text(t, cloudrun.EVIDENCE, cloudrun.result_text(cfg, t), caption, g.user["username"])
+            cloudrun.mark_added(cfg, t)
+            flash(f"Added to {cloudrun.EVIDENCE} (version {v.version}).")
+        except evmod.EvidenceError as e:
+            flash(f"Not added: {e}")
+        return redirect(url_for("evidence_page", name=t.name, eid=cloudrun.EVIDENCE))
 
     def ws_base(t: tmod.Target):
         if t.type != "fqdn":

@@ -57,6 +57,11 @@
   <a href="{{ url_for('tool_cres', name=target.name) }}">Tools › Resource-manipulation probe</a>
   drives an attacker resource marker into each page's fragment and query parameters in a headless browser and flags
   when the page loads it, by agreement, and adds the result here. Confirm what the loaded resource could do by hand.</div>{% endif %}
+{% if ev.id in ('cloud-storage-tests', 'cloud-storage-ownership') and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
+  <a href="{{ url_for('tool_cloud', name=target.name) }}">Tools › Cloud storage probe</a>
+  checks each owner-confirmed bucket or container for anonymous listing, a public ACL / policy / IAM, a dangling name,
+  and anonymous object reads (GET only, nothing changes), reads signed URLs offline, and adds the result to
+  cloud-storage-tests. Anonymous writing stays manual (step 5, with agreement).</div>{% endif %}
 {% if ev.id == 'cors-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
   <a href="{{ url_for('tool_cors', name=target.name) }}">Tools › CORS probe</a>
   sends crafted Origins to every crawled endpoint and flags any that lets an untrusted origin read data with
