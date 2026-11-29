@@ -68,6 +68,9 @@ tools:
   - name: wstg-busl3
     install: none
     note: this project's console script (uv sync installs it); integrity-check tampering probe for signed tokens / JWTs (WSTG-BUSL-03)
+  - name: wstg-limit
+    install: none
+    note: this project's console script (uv sync installs it); usage-limit probe - repeat a function past its limit and test the session-reset bypass (WSTG-BUSL-05)
   - name: wstg-cryp
     install: none
     note: this project's console script (uv sync installs it); CBC padding-oracle probe (WSTG-CRYP-02)

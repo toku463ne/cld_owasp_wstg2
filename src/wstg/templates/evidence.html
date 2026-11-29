@@ -61,6 +61,12 @@
   fires concurrent copies of one captured state-changing request and flags a non-atomic one-time guard, by agreement
   (mutating), and adds the result here. The response-timing side-channel (step 1) is the <code>wstg-timing diff</code>
   command on the WSTG page; confirming the real double-apply effect (balance, stock, coupon) stays a manual add.</div>{% endif %}
+{% if ev.id == 'function-limit-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
+  <a href="{{ url_for('tool_limit', name=target.name) }}">Tools › Usage-limit probe</a>
+  repeats one captured request past its limit (and, with the option, from a fresh session) and flags no-limit or a
+  per-session reset, by agreement (mutating), and adds the result here. The concurrency bypass is the
+  <a href="{{ url_for('tool_timing', name=target.name) }}">Race probe</a> (WSTG-BUSL-04); confirming the real effect
+  (coupon/vote/amount) stays a manual add.</div>{% endif %}
 {% if ev.id == 'dom-xss-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
   <a href="{{ url_for('tool_domxss', name=target.name) }}">Tools › DOM-XSS probe</a>
   drives a marker payload from the fragment and query parameters into a sink in a headless browser, by agreement, and

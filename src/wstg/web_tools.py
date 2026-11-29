@@ -57,6 +57,7 @@ from . import domxss_run as domrun
 from . import busl_run as buslrun
 from . import busl3_run as busl3run
 from . import timing_run as timingrun
+from . import limit_run as limitrun
 from . import users
 from .config import Config
 from .web import admin_required, login_required
@@ -162,6 +163,14 @@ TOOLS = [
                 "status/size/body-hash (bodies are never printed). Reuses the captured session; actually performs "
                 "the action several times at once, so run it by agreement on data that can be rolled back. The "
                 "response-timing side-channel (step 1) stays the wstg-timing diff command on the WSTG page."},
+    {"endpoint": "tool_limit", "title": "Usage-limit probe",
+     "summary": "Repeat one captured state-changing request many times in a row (WSTG-BUSL-05 step 2) and flag "
+                "SUSPECTED-no-limit when the response never changes (nothing stopped the repetition) or report the "
+                "use where it changed (the likely limit). With the session-reset option it resends with the cookie "
+                "removed and flags a per-session counter a fresh session resets. Groups answers by status/size/"
+                "body-hash (bodies are never printed). Reuses the captured session; performs the action each time, "
+                "so run it by agreement on roll-back-able test data. The concurrency bypass is the Race probe "
+                "(WSTG-BUSL-04)."},
 ]
 
 
@@ -1546,6 +1555,102 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         except evmod.EvidenceError as e:
             flash(f"Not added: {e}")
         return redirect(url_for("evidence_page", name=t.name, eid=timingrun.EVIDENCE))
+
+    def limit_base(t: tmod.Target):
+        if t.type != "fqdn":
+            return "", "usage-limit probing needs an FQDN target"
+        try:
+            scope = tmod.get_scope(db, t)
+            base_url = scope.base_url or f"https://{t.name}"
+            probs = tmod.scope_problems(scope)
+            if probs:
+                return base_url, "the scope record does not allow it yet: " + "; ".join(probs)
+            tmod.check_command(t, scope, [base_url + "/"], passive=False)
+            return base_url, ""
+        except (tmod.TargetError, tmod.ScopeError) as e:
+            return "", str(e)
+
+    def limit_context(t: tmod.Target) -> dict:
+        base_url, problem = limit_base(t)
+        cands, list_error = [], ""
+        has_src = bool(_ev_latest(t, "har-browse"))
+        if base_url and has_src:
+            try:
+                cands = limitrun.candidates(cfg, t, base_url)
+            except limitrun.LimitRunError as e:
+                list_error = str(e)
+        return {"tab": "tools", "problem": problem, "base_url": base_url, "cands": cands,
+                "list_error": list_error, "has_src": has_src, "st": limitrun.status(cfg, t),
+                "default_repeat": limitrun.DEFAULT_REPEAT, "max_repeat": limitrun.MAX_REPEAT,
+                "kill_after": limitrun.KILL_AFTER, "confirm_ev": cat.evidence.get(limitrun.EVIDENCE)}
+
+    @app.get("/t/<name>/tools/limit")
+    @login_required
+    def tool_limit(name: str):
+        t = load_target(name)
+        return render_template("tool_limit.html", **limit_context(t))
+
+    @app.post("/t/<name>/tools/limit/start")
+    @admin_required
+    def tool_limit_start(name: str):
+        t = load_target(name)
+        f = request.form
+        ctx = limit_context(t)
+        try:
+            if ctx["problem"]:
+                raise limitrun.LimitRunError(ctx["problem"])
+            if not ctx["cands"]:
+                raise limitrun.LimitRunError("no state-changing request found; collect har-browse first")
+            if f.get("agree") != "1":
+                raise limitrun.LimitRunError("tick the box to confirm the owner agreed (repeating performs the action)")
+            try:
+                req_n = int(f.get("request") or 0)
+                repeat = int(f.get("repeat") or limitrun.DEFAULT_REPEAT)
+            except ValueError:
+                raise limitrun.LimitRunError("pick a request and a numeric repeat count")
+            if not any(c["n"] == req_n for c in ctx["cands"]):
+                raise limitrun.LimitRunError("pick one of the listed requests")
+            limitrun.start(cfg, t, base_url=ctx["base_url"], request=req_n, repeat=repeat,
+                           reset_session=f.get("reset") == "1", actor=g.user["username"],
+                           discard=f.get("discard") == "1")
+            with db.tx() as conn:
+                db.audit(conn, g.user["username"], "tool.limit.start", target=t.name, count=repeat)
+            flash("Usage-limit probe started; the page refreshes while it runs.")
+        except (limitrun.LimitRunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
+            flash(f"Not started: {e}")
+        return redirect(url_for("tool_limit", name=t.name))
+
+    @app.post("/t/<name>/tools/limit/stop")
+    @admin_required
+    def tool_limit_stop(name: str):
+        t = load_target(name)
+        try:
+            if request.form.get("how") == "kill":
+                limitrun.kill(cfg, t)
+            else:
+                limitrun.request_stop(cfg, t)
+        except (limitrun.LimitRunError, OSError) as e:
+            flash(str(e))
+        return redirect(url_for("tool_limit", name=t.name))
+
+    @app.post("/t/<name>/tools/limit/add")
+    @login_required
+    def tool_limit_add(name: str):
+        t = load_target(name)
+        if not users.can_write(g.user):
+            abort(403)
+        st = limitrun.status(cfg, t)
+        if not st or st.get("running") or not st.get("finished"):
+            flash("No finished usage-limit probe to add.")
+            return redirect(url_for("tool_limit", name=t.name))
+        try:
+            caption = request.form.get("caption", "").strip() or f"Usage-limit probe: {st.get('label', '')}"
+            v = store.add_text(t, limitrun.EVIDENCE, limitrun.result_text(cfg, t), caption, g.user["username"])
+            limitrun.mark_added(cfg, t)
+            flash(f"Added to {limitrun.EVIDENCE} (version {v.version}).")
+        except evmod.EvidenceError as e:
+            flash(f"Not added: {e}")
+        return redirect(url_for("evidence_page", name=t.name, eid=limitrun.EVIDENCE))
 
     @app.route("/t/<name>/tools/replay", methods=["GET", "POST"])
     @login_required

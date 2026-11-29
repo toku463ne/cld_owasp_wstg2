@@ -1,0 +1,84 @@
+{% extends "target_base.html" %}
+{% block head_extra %}{% if st and st.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<h3><a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> › Usage-limit probe</h3>
+<p class="muted">WSTG-BUSL-05 step 2. It takes one state-changing request from the logged-in
+  <a href="{{ url_for('evidence_page', name=target.name, eid='har-browse') }}">capture</a> and sends it the same way
+  several times in a row, watching the response signature (status, size, a body hash &mdash; the body is never
+  printed). If every response matches the first it reports <b>SUSPECTED-no-limit</b> (nothing stopped the repetition);
+  if the response changes at use #k the server looks like it started refusing there. With <b>reset the session</b>
+  ticked, after a limit is seen it resends a few times with the session cookie removed and reports
+  <b>SUSPECTED-session-reset-bypass</b> when a fresh session slips past a per-session counter. The concurrency bypass
+  is the <a href="{{ url_for('tool_timing', name=target.name) }}">Race probe</a> (WSTG-BUSL-04). It reuses the captured
+  session and contacts only this host. <b>Repeating a real function performs the action each time</b> (a withdrawal, an
+  OTP send), so this evidence is mutating and runs only with the owner's agreement on test data that can be rolled
+  back; the <a href="{{ url_for('wstg_page', name=target.name, test_id='WSTG-BUSL-05') }}">WSTG-BUSL-05</a> judge (step
+  3) decides whether the limit held.</p>
+
+{% if problem %}
+<div class="warnbox">Cannot run: {{ problem }}.
+  {% if target.type == 'fqdn' %} <a href="{{ url_for('target_settings', name=target.name) }}">Edit the scope</a>{% endif %}</div>
+{% elif not has_src %}
+<div class="warnbox">Collect <b>har-browse</b> first (Tools › Browser capture) &mdash; the request to repeat comes from
+  the logged-in capture.</div>
+
+{% elif st and st.running %}
+<div class="okbox"><b>Usage-limit probe running</b> · {{ st.label }} · started {{ st.started }} by {{ st.actor }}
+  ({{ st.elapsed // 60 }} min {{ st.elapsed % 60 }} s) · this page refreshes every 5 s
+  {% if st.stop_request %}<br><b>Stop requested</b>: it stops after the current request.{% endif %}</div>
+{% if can_write %}
+<form method="post" class="inline" action="{{ url_for('tool_limit_stop', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if not st.stop_request %}<button name="how" value="stop" data-confirm="Stop? The uses already sent are kept.">Stop</button>
+  {% elif st.can_kill %}<button name="how" value="kill" data-confirm="Kill the process?">Kill (not ending after {{ kill_after }} s)</button>{% endif %}
+</form>
+{% endif %}
+
+{% elif can_write %}
+<div class="warnbox"><b>Mutating.</b> It performs the chosen action repeatedly (and, with reset, from a fresh
+  session). Only run it inside an agreed window on test data you can roll back, with a small count.</div>
+{% if st and st.finished and not st.added %}
+<div class="warnbox"><b>The previous result is not saved yet.</b> Add it to function-limit-tests below before probing
+  again, or the next run overwrites its log. To start anyway and discard it, tick the box below.</div>
+{% endif %}
+{% if list_error %}<div class="warnbox">Candidate listing problem: {{ list_error }}</div>{% endif %}
+{% if cands %}
+<form method="post" class="stack" action="{{ url_for('tool_limit_start', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p class="muted small">Pick the limited function's request to repeat:</p>
+  <table class="index">
+    <tr><th></th><th>Request</th><th>Params</th></tr>
+    {% for c in cands %}
+    <tr><td><input type="radio" name="request" value="{{ c.n }}"{% if loop.first %} checked{% endif %}></td>
+      <td class="nowrap"><code>{{ c.path }}</code></td><td class="small">{{ c.params }}</td></tr>
+    {% endfor %}
+  </table>
+  <label>Repeat count <input type="number" name="repeat" value="{{ default_repeat }}" min="2" max="{{ max_repeat }}" style="width:5em"></label>
+  <label><input type="checkbox" name="reset" value="1"> Also test the session-reset bypass (resend with the cookie removed).</label>
+  {% if st and st.finished and not st.added %}
+  <label><input type="checkbox" name="discard" value="1"> Discard the previous (unsaved) result and start a new one.</label>
+  {% endif %}
+  <label><input type="checkbox" name="agree" value="1"> The owner agreed; this is test data that can be rolled back.</label>
+  <div><button>Probe the selected request</button></div>
+</form>
+{% else %}
+<div class="warnbox">No state-changing request found in the capture.</div>
+{% endif %}
+{% endif %}
+
+{% if st %}
+<h4>{{ 'Output' if st.running else 'Last usage-limit probe' }}{% if not st.running %} <span class="muted small">· {{ st.label }} · started {{ st.started }} by {{ st.actor }}</span>{% endif %}</h4>
+<pre class="replay-out">{{ st.log }}</pre>
+{% if not st.running and st.finished and can_write and confirm_ev %}
+<form method="post" class="stack" action="{{ url_for('tool_limit_add', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Caption <input name="caption" size="60" placeholder="Usage-limit probe: {{ st.label }}"></label>
+  <div><button>Add the result to function-limit-tests</button></div>
+</form>
+<p class="muted small"><code>SUSPECTED-no-limit</code> = the response never changed over the repeats;
+  <code>limit-observed</code> = it changed at some use (the likely limit); <code>SUSPECTED-session-reset-bypass</code> =
+  a fresh session slipped past a per-session counter. Confirm the action really happened each time. The WSTG-BUSL-05
+  judge (step 3) decides.</p>
+{% endif %}
+{% endif %}
+{% endblock %}
