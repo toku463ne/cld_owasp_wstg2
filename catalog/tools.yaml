@@ -74,6 +74,9 @@ tools:
   - name: wstg-misuse
     install: none
     note: this project's console script (uv sync installs it); application-misuse probe - burst a request and detect an active rate-limit/block/challenge (WSTG-BUSL-07)
+  - name: wstg-htmli
+    install: none
+    note: this project's console script (uv sync installs it); HTML-injection probe - inject real markup into GET params and form fields, interpreted/escaped, optional headless-browser render confirm (WSTG-CLNT-03)
   - name: wstg-cryp
     install: none
     note: this project's console script (uv sync installs it); CBC padding-oracle probe (WSTG-CRYP-02)

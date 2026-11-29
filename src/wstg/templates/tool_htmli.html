@@ -1,0 +1,75 @@
+{% extends "target_base.html" %}
+{% block head_extra %}{% if st and st.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<h3><a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> › HTML injection probe</h3>
+<p class="muted">WSTG-CLNT-03 step 2. It injects real markup &mdash; <code>&lt;h1&gt;clnt3mark&lt;/h1&gt;</code>, an
+  attribute break-out, and a content-spoofing fake link &mdash; into each GET parameter and each POST form field found
+  in the <a href="{{ url_for('evidence_page', name=target.name, eid='katana-crawl') }}">crawl</a> /
+  <a href="{{ url_for('evidence_page', name=target.name, eid='har-browse') }}">capture</a>, and per input reports
+  <b>interpreted</b> (the marker comes back wrapped in a real tag), <b>escaped</b> (it comes back HTML-encoded),
+  <b>filtered</b> (reflected but tags stripped), or <b>not-reflected</b>. The character-level output-encoding view is
+  <a href="{{ url_for('evidence_page', name=target.name, eid='reflection-check') }}">reflection-check</a>
+  (WSTG-INPV-01). With <b>render confirm</b> ticked it then loads each interpreted GET case in a real headless browser
+  and checks the DOM for the injected element (step 3). It reuses the captured session and contacts only this host.
+  <b>Injecting into a form submits it</b> and may change state, so this runs only with the owner's agreement; the
+  <a href="{{ url_for('wstg_page', name=target.name, test_id='WSTG-CLNT-03') }}">WSTG-CLNT-03</a> judge (step 4)
+  decides (an escaped input is a pass; markup that runs script is WSTG-INPV-01 XSS).</p>
+
+{% if problem %}
+<div class="warnbox">Cannot run: {{ problem }}.
+  {% if target.type == 'fqdn' %} <a href="{{ url_for('target_settings', name=target.name) }}">Edit the scope</a>{% endif %}</div>
+{% elif not has_src %}
+<div class="warnbox">Collect <b>katana-crawl</b> or <b>har-browse</b> first &mdash; the inputs and forms come from them.</div>
+
+{% elif st and st.running %}
+<div class="okbox"><b>HTML-injection probe running</b> · {{ st.label }} · started {{ st.started }} by {{ st.actor }}
+  ({{ st.elapsed // 60 }} min {{ st.elapsed % 60 }} s) · this page refreshes every 5 s
+  {% if st.stop_request %}<br><b>Stop requested</b>: it stops after the current input.{% endif %}</div>
+{% if can_write %}
+<form method="post" class="inline" action="{{ url_for('tool_htmli_stop', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if not st.stop_request %}<button name="how" value="stop" data-confirm="Stop? The inputs already probed are kept.">Stop</button>
+  {% elif st.can_kill %}<button name="how" value="kill" data-confirm="Kill the process?">Kill (not ending after {{ kill_after }} s)</button>{% endif %}
+</form>
+{% endif %}
+
+{% elif can_write %}
+<div class="warnbox"><b>Mutating.</b> It submits forms with injected markup and may change state. Only run it inside an
+  agreed window on data you may change.</div>
+{% if st and st.finished and not st.added %}
+<div class="warnbox"><b>The previous result is not saved yet.</b> Add it to html-injection-tests below before probing
+  again, or the next run overwrites its log. To start anyway and discard it, tick the box below.</div>
+{% endif %}
+{% if list_error %}<div class="warnbox">Candidate listing problem: {{ list_error }}</div>{% endif %}
+{% if cands %}
+<p class="muted small">Inputs to probe ({{ cands|length }}):
+  {% for c in cands %}<code>{{ c }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+<form method="post" class="stack" action="{{ url_for('tool_htmli_start', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label><input type="checkbox" name="confirm" value="1"> Render confirm interpreted GET cases in a headless browser (step 3).</label>
+  {% if st and st.finished and not st.added %}
+  <label><input type="checkbox" name="discard" value="1"> Discard the previous (unsaved) result and start a new one.</label>
+  {% endif %}
+  <label><input type="checkbox" name="agree" value="1"> The owner agreed to run this (injecting into a form submits it).</label>
+  <div><button>Probe (all inputs)</button></div>
+</form>
+{% else %}
+<div class="warnbox">No reflected parameter or form found in the crawl or HAR.</div>
+{% endif %}
+{% endif %}
+
+{% if st %}
+<h4>{{ 'Output' if st.running else 'Last HTML-injection probe' }}{% if not st.running %} <span class="muted small">· {{ st.label }} · started {{ st.started }} by {{ st.actor }}</span>{% endif %}</h4>
+<pre class="replay-out">{{ st.log }}</pre>
+{% if not st.running and st.finished and can_write and confirm_ev %}
+<form method="post" class="stack" action="{{ url_for('tool_htmli_add', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Caption <input name="caption" size="60" placeholder="HTML injection probe: {{ st.label }}"></label>
+  <div><button>Add the result to html-injection-tests</button></div>
+</form>
+<p class="muted small"><code>interpreted</code> = the marker came back inside a real tag (content spoofing / phishing,
+  a fail candidate); <code>escaped</code> = HTML-encoded (safe); <code>RENDERED</code> = the browser confirmed a real
+  DOM element. The WSTG-CLNT-03 judge (step 4) decides.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

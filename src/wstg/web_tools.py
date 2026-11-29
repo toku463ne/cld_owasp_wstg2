@@ -59,6 +59,7 @@ from . import busl3_run as busl3run
 from . import timing_run as timingrun
 from . import limit_run as limitrun
 from . import misuse_run as misuserun
+from . import htmli_run as htmlirun
 from . import users
 from .config import Config
 from .web import admin_required, login_required
@@ -179,6 +180,13 @@ TOOLS = [
                 "defence when none does; an optional browser-vs-scanner User-Agent check. Passive logging/alerting "
                 "is not visible here (keep monitoring-answer). A burst is a load test and may hit a state-changing "
                 "endpoint, so run it by agreement within what the target can bear."},
+    {"endpoint": "tool_htmli", "title": "HTML injection probe",
+     "summary": "Inject real markup (a heading, an attribute break-out, a content-spoofing fake link) into each GET "
+                "parameter and POST form field (WSTG-CLNT-03 step 2) and report per input interpreted (the marker "
+                "comes back in a real tag), escaped, filtered, or not-reflected. With render confirm it loads each "
+                "interpreted GET case in a headless browser and checks the DOM for the injected element (step 3). "
+                "The character-level encoding view is reflection-check (WSTG-INPV-01). Submitting a form may change "
+                "state, so run it by agreement."},
 ]
 
 
@@ -1755,6 +1763,93 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         except evmod.EvidenceError as e:
             flash(f"Not added: {e}")
         return redirect(url_for("evidence_page", name=t.name, eid=misuserun.EVIDENCE))
+
+    def htmli_base(t: tmod.Target):
+        if t.type != "fqdn":
+            return "", "HTML-injection probing needs an FQDN target"
+        try:
+            scope = tmod.get_scope(db, t)
+            base_url = scope.base_url or f"https://{t.name}"
+            probs = tmod.scope_problems(scope)
+            if probs:
+                return base_url, "the scope record does not allow it yet: " + "; ".join(probs)
+            tmod.check_command(t, scope, [base_url + "/"], passive=False)
+            return base_url, ""
+        except (tmod.TargetError, tmod.ScopeError) as e:
+            return "", str(e)
+
+    def htmli_context(t: tmod.Target) -> dict:
+        base_url, problem = htmli_base(t)
+        cands, list_error = [], ""
+        has_src = bool(_ev_latest(t, "katana-crawl") or _ev_latest(t, "har-browse"))
+        if base_url and has_src:
+            try:
+                cands = htmlirun.candidates(cfg, t, base_url)
+            except htmlirun.HtmliRunError as e:
+                list_error = str(e)
+        return {"tab": "tools", "problem": problem, "base_url": base_url, "cands": cands,
+                "list_error": list_error, "has_src": has_src, "st": htmlirun.status(cfg, t),
+                "kill_after": htmlirun.KILL_AFTER, "confirm_ev": cat.evidence.get(htmlirun.EVIDENCE)}
+
+    @app.get("/t/<name>/tools/htmli")
+    @login_required
+    def tool_htmli(name: str):
+        t = load_target(name)
+        return render_template("tool_htmli.html", **htmli_context(t))
+
+    @app.post("/t/<name>/tools/htmli/start")
+    @admin_required
+    def tool_htmli_start(name: str):
+        t = load_target(name)
+        f = request.form
+        ctx = htmli_context(t)
+        try:
+            if ctx["problem"]:
+                raise htmlirun.HtmliRunError(ctx["problem"])
+            if not ctx["cands"]:
+                raise htmlirun.HtmliRunError("no reflected parameter or form found; collect katana-crawl or har-browse first")
+            if f.get("agree") != "1":
+                raise htmlirun.HtmliRunError("tick the box to confirm the owner agreed (injecting into a form submits it)")
+            htmlirun.start(cfg, t, base_url=ctx["base_url"], confirm=f.get("confirm") == "1",
+                           actor=g.user["username"], discard=f.get("discard") == "1")
+            with db.tx() as conn:
+                db.audit(conn, g.user["username"], "tool.htmli.start", target=t.name, count=len(ctx["cands"]))
+            flash("HTML-injection probe started; the page refreshes while it runs.")
+        except (htmlirun.HtmliRunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
+            flash(f"Not started: {e}")
+        return redirect(url_for("tool_htmli", name=t.name))
+
+    @app.post("/t/<name>/tools/htmli/stop")
+    @admin_required
+    def tool_htmli_stop(name: str):
+        t = load_target(name)
+        try:
+            if request.form.get("how") == "kill":
+                htmlirun.kill(cfg, t)
+            else:
+                htmlirun.request_stop(cfg, t)
+        except (htmlirun.HtmliRunError, OSError) as e:
+            flash(str(e))
+        return redirect(url_for("tool_htmli", name=t.name))
+
+    @app.post("/t/<name>/tools/htmli/add")
+    @login_required
+    def tool_htmli_add(name: str):
+        t = load_target(name)
+        if not users.can_write(g.user):
+            abort(403)
+        st = htmlirun.status(cfg, t)
+        if not st or st.get("running") or not st.get("finished"):
+            flash("No finished HTML-injection probe to add.")
+            return redirect(url_for("tool_htmli", name=t.name))
+        try:
+            caption = request.form.get("caption", "").strip() or f"HTML injection probe: {st.get('label', '')}"
+            v = store.add_text(t, htmlirun.EVIDENCE, htmlirun.result_text(cfg, t), caption, g.user["username"])
+            htmlirun.mark_added(cfg, t)
+            flash(f"Added to {htmlirun.EVIDENCE} (version {v.version}).")
+        except evmod.EvidenceError as e:
+            flash(f"Not added: {e}")
+        return redirect(url_for("evidence_page", name=t.name, eid=htmlirun.EVIDENCE))
 
     @app.route("/t/<name>/tools/replay", methods=["GET", "POST"])
     @login_required

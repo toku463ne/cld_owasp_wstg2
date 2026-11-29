@@ -42,10 +42,12 @@
   <br><b>Availability risk:</b> the crash probe sends <code>%s</code> dereferences and <b>can crash the component</b>
   (and, if the process is shared rather than per-request, take the site down until it restarts). Prefer the read-only
   leak probe first; neither sends <code>%n</code>. Format string is rare outside native C/C++ components.</div>{% endif %}
-{% if ev.id == 'html-injection-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Mostly automated already</b>:
-  <a href="{{ url_for('evidence_page', name=target.name, eid='reflection-check') }}">reflection-check</a> (WSTG-INPV-01)
-  flags each reflected parameter as interpreted (REFLECTED-UNENCODED) or escaped. Read it first; test by hand only what
-  it did not cover and the content-spoofing render.</div>{% endif %}
+{% if ev.id == 'html-injection-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
+  <a href="{{ url_for('tool_htmli', name=target.name) }}">Tools › HTML injection probe</a>
+  injects real markup into each GET parameter and POST form field and reports interpreted / escaped / filtered, and
+  with render confirm checks the DOM in a headless browser, by agreement (mutating), and adds the result here. The
+  character-level view is <a href="{{ url_for('evidence_page', name=target.name, eid='reflection-check') }}">reflection-check</a>
+  (WSTG-INPV-01); a crafted fake login form and uncrawled inputs stay a manual add.</div>{% endif %}
 {% if ev.id == 'logic-validation-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
   <a href="{{ url_for('tool_busl', name=target.name) }}">Tools › Validation probe</a>
   submits each crawled form with values that break its client constraints, by agreement (mutating), and adds the result

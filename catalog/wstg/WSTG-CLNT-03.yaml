@@ -23,38 +23,32 @@ steps:
       grep -rhoiE '<(input|textarea|select)[^>]*name=["'"'"']?[A-Za-z0-9_.-]+' {ev:katana-crawl}/responses 2>/dev/null
       | grep -oiE 'name=["'"'"']?[A-Za-z0-9_.-]+' | sort -u | head -40
       || echo "no form fields in the crawl (test the parameters above and any inputs you see in the browser)"
-  - summary: Inject HTML markers into each input and check whether they are interpreted (reflect tool + manual)
+  - summary: Inject HTML markers into each input and check whether they are interpreted (Tools button)
     evidence: [html-injection-tests, reflection-check]
     operation: >-
-      Much of this is already answered by reflection-check (WSTG-INPV-01, `wstg-reflect`):
-      it sends reflected parameters and reports REFLECTED-UNENCODED (the marker comes back in
-      real tags = interpreted, an HTML-injection candidate) versus encoded (escaped = safe),
-      per context. Read reflection-check first and treat each REFLECTED-UNENCODED parameter
-      as an interpreted input here. Then test by hand anything reflection-check did not cover
-      (form fields it did not reach, attribute break-outs, content spoofing). Use the unique
-      marker `clnt3mark` so it is easy to find in the response.
-
-      1. Body context — send a heading and a bold tag:
-      `curl -sk -G "{base_url}/PATH" --data-urlencode 'PARAM=<h1>clnt3mark</h1>' | grep -n clnt3mark`
-      (POST form: `curl -sk "{base_url}/PATH" --data-urlencode 'PARAM=<h1>clnt3mark</h1>' | grep -n clnt3mark`).
-
-      2. Attribute context — try to break out of an attribute value:
-      `curl -sk -G "{base_url}/PATH" --data-urlencode 'PARAM="><h1>clnt3mark</h1>' | grep -n clnt3mark`.
-
-      3. Content spoofing — inject a fake link and a fake login form and see whether they render:
-      `curl -sk -G "{base_url}/PATH" --data-urlencode 'PARAM=<a href="//example.com/clnt3mark">click</a><form action="//example.com/clnt3mark"><input name="pw" type="password"></form>' | grep -n clnt3mark`.
-
-      Decide per input from the grep output: the marker wrapped in real tags
-      (`<h1>clnt3mark</h1>`) = interpreted (fail candidate); the encoded form
-      (`&lt;h1&gt;clnt3mark&lt;/h1&gt;`) = escaped (safe). Record each input, the context,
-      the exact tags sent, and interpreted/escaped in html-injection-tests.
-  - summary: Confirm the injected markup renders in the browser (manual)
+      Automated by agreement (mutating): Tools > HTML injection probe (`wstg-htmli`). It
+      injects real markup - a heading `<h1>clnt3mark</h1>`, an attribute break-out
+      `"><h1>clnt3mark</h1>`, and a content-spoofing fake link - into each GET parameter and
+      each POST form field found in the crawl/HAR, and per input reports interpreted (the
+      marker comes back wrapped in a real tag = content spoofing/phishing, a fail candidate),
+      escaped (`&lt;h1&gt;clnt3mark` = safe), filtered (reflected but the tags were stripped),
+      or not-reflected. It reuses the captured session and contacts only the base host;
+      submitting a form can change state, so agree the window first. The character-level
+      output-encoding view is reflection-check (WSTG-INPV-01, `wstg-reflect`): read it too.
+      STILL MANUAL: inputs the crawl did not surface, injection into an attribute/script
+      context the tool does not reach, and a fully crafted fake login form - test those by
+      hand with the marker `clnt3mark`. Record each input, context, and interpreted/escaped
+      in html-injection-tests.
+  - summary: Confirm the injected markup renders in the browser (Tools --confirm + manual screenshot)
     evidence: [html-injection-tests]
     operation: >-
-      For each input that looked interpreted in step 2, open the URL in the inspection
-      browser and confirm the injected heading, link, or fake form actually appears on the
-      page (not shown as text). Screenshot it into html-injection-tests; this is the
-      content-spoofing/phishing proof even when no script runs.
+      For a GET parameter that looked interpreted in step 2, the HTML injection probe's
+      "render confirm" option (`wstg-htmli --confirm`) already loads the injected URL in a
+      real headless browser and reports RENDERED when the injected element is a real node in
+      the DOM (not text). For each confirmed (and for POST form fields, which the probe does
+      not drive) open the URL in the inspection browser and screenshot the injected heading,
+      link, or fake form actually appearing on the page into html-injection-tests; the
+      screenshot is the content-spoofing/phishing proof even when no script runs.
   - summary: Judge HTML injection
     evidence: [html-injection-tests]
     ai_task: >-
