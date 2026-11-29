@@ -25,6 +25,7 @@ from . import evidence as evmod
 from . import targets as tmod
 from .capture_run import _alive, proxy_env
 from .config import Config
+from . import provenance
 
 FOLDER = "_decrypt"
 INPUTS = ["http-root-https", "har-browse", "session-token-samples"]
@@ -134,7 +135,7 @@ def start(cfg: Config, t: tmod.Target, *, base_url: str, candidate: int, label: 
         fh.flush()
         proc = popen(argv, stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
                      env=proxy_env(cfg), start_new_session=True, close_fds=True)
-    st = {"pid": proc.pid, "candidate": candidate, "label": label, "actor": actor,
+    st = {"pid": proc.pid, "inputs": provenance.from_argv(cfg, argv), "candidate": candidate, "label": label, "actor": actor,
           "base_url": base_url, "started": dbmod.utcnow(), "started_ts": time.time()}
     (d / "state.json").write_text(json.dumps(st))
     return st

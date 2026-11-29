@@ -14,5 +14,10 @@
   <a href="{{ url_for('auto_tab', name=target.name) }}" class="{{ 'on' if tab == 'auto' }}">Automatic evidence</a>
   <a href="{{ url_for('tools_tab', name=target.name) }}" class="{{ 'on' if tab == 'tools' }}">Tools</a>
 </nav>
+{% if tab == 'tools' and st is defined and st and st.inputs %}{% set old = outdated_inputs(st.inputs) %}{% if old %}
+<div class="warnbox" id="outdated-inputs"><b>{{ 'This run read' if st.running else 'The last run read' }} an older input:</b>
+  {% for o in old %}<a href="{{ url_for('evidence_page', name=o.owner, eid=o.id) }}">{{ o.id }}</a> v{{ o.used }} (now v{{ o.now }}){% if not loop.last %}, {% endif %}{% endfor %}.
+  {% if not st.running %}Its result does not reflect the newest one; start the probe again to use it.{% endif %}</div>
+{% endif %}{% endif %}
 {% block content %}{% endblock %}
 {% endblock %}

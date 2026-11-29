@@ -52,9 +52,10 @@ class Item:
     caption: str = ""          # image caption, or a title for files and text
     name: str = ""             # original file name (uploads)
     mime: str = ""
+    inputs: dict | None = None  # evidence versions a Tools-tab probe read ({id: {owner, version}}, provenance.py)
 
     def to_dict(self) -> dict:
-        return {k: v for k, v in self.__dict__.items() if v not in ("", None)}
+        return {k: v for k, v in self.__dict__.items() if v not in ("", None, {})}
 
 
 @dataclass
@@ -245,7 +246,7 @@ class Store:
         return prev, [Item(**i.to_dict()) for i in prev.items] if prev else []
 
     def add_images(self, target: tmod.Target, evidence_id: str, images: list[tuple[bytes, str]],
-                   actor: str) -> Version:
+                   actor: str, *, inputs: dict | None = None) -> Version:
         images = [(d, c) for d, c in images if d]
         if not images:
             raise EvidenceError("no image")
@@ -261,7 +262,7 @@ class Store:
             except EvidenceError as e:
                 raise EvidenceError(f"image {i}: {e}") from None
             name = self._next_name(items, ext)
-            items.append(Item("image", name, "", 0, caption=caption.strip()[:300], mime=mime))
+            items.append(Item("image", name, "", 0, caption=caption.strip()[:300], mime=mime, inputs=inputs or None))
             new[name] = data
         return self._write_version(target, evidence_id, source="manual", actor=actor,
                                    summary=f"added {len(images)} image(s)", items=items, prev=prev, new_files=new)
@@ -279,7 +280,9 @@ class Store:
         return self._write_version(target, evidence_id, source="manual", actor=actor,
                                    summary=f"added file {name}", items=items, prev=prev, new_files={rel: data})
 
-    def add_text(self, target: tmod.Target, evidence_id: str, text: str, caption: str, actor: str) -> Version:
+    def add_text(self, target: tmod.Target, evidence_id: str, text: str, caption: str, actor: str, *,
+                 inputs: dict | None = None) -> Version:
+        """Add a text item. `inputs`: the evidence versions it was made from (a Tools-tab probe)."""
         data = text.replace("\r\n", "\n").encode()
         if not data.strip():
             raise EvidenceError("the text is empty")
@@ -287,7 +290,8 @@ class Store:
             raise EvidenceError("the text is larger than 1 MB")
         prev, items = self._base(target, evidence_id)
         rel = self._next_name(items, ".txt")
-        items.append(Item("text", rel, "", 0, caption=caption.strip()[:300], mime="text/plain"))
+        items.append(Item("text", rel, "", 0, caption=caption.strip()[:300], mime="text/plain",
+                          inputs=inputs or None))
         return self._write_version(target, evidence_id, source="manual", actor=actor,
                                    summary="added text", items=items, prev=prev, new_files={rel: data})
 

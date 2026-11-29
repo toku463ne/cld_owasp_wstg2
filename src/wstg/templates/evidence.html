@@ -196,7 +196,11 @@
   {% set url = url_for('evidence_file', name=target.name, eid=ev.id, v=version.version, rel=it.file) %}
   <div class="item" id="item-{{ loop.index }}">
     <div class="item-head"><b>{{ loop.index }}.</b> <span class="chip">{{ it.type }}</span> {{ it.caption }}
-      {% if it.type == 'file' %}<a href="{{ url }}">{{ it.name }}</a> <span class="muted">({{ it.size }} bytes)</span>{% endif %}</div>
+      {% if it.type == 'file' %}<a href="{{ url }}">{{ it.name }}</a> <span class="muted">({{ it.size }} bytes)</span>{% endif %}
+      {% if it.inputs %}{% set old = outdated_inputs(it.inputs) %}
+      {% if old %}<br><span class="chip warn">stale</span> <span class="small">made from {% for o in old %}<a href="{{ url_for('evidence_page', name=o.owner, eid=o.id) }}">{{ o.id }}</a> v{{ o.used }} (now v{{ o.now }}){% if not loop.last %}, {% endif %}{% endfor %}: run the probe again (Tools tab) for a result from the newest one</span>
+      {% else %}<br><span class="muted small">made from {% for k, r in it.inputs | dictsort %}{{ k }} v{{ r.version }}{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}
+      {% endif %}</div>
     {% if it.type == 'image' %}<a href="{{ url }}" target="_blank"><img class="shot" src="{{ url }}" alt="{{ it.caption }}"></a>{% endif %}
     {% if it.type == 'text' and not (can_write and is_latest) %}<pre class="text-item">{{ texts[loop.index0] }}</pre>{% endif %}
     {% if can_write and is_latest %}

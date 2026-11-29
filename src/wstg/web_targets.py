@@ -17,6 +17,7 @@ from . import evidence as evmod
 from . import findings as fmod
 from . import ai_files, ai_review
 from . import runner as rmod
+from . import provenance
 from . import targets as tmod
 from . import users
 from .config import Config
@@ -259,7 +260,8 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
                 rows.append({"ev": e, "owner": owner, "row": have.get(e.id), "used_by": cat.tests_using(e.id),
                              "desc": catmod.render(e.description, values)})
         rows.sort(key=lambda r: (r["owner"] != t.name, r["used_by"][:1], r["ev"].id))
-        return render_template("manual_tab.html", tab="manual", rows=rows)
+        old = {o["evidence"]: o["outdated"] for o in provenance.outdated_results(store, cat, t)}
+        return render_template("manual_tab.html", tab="manual", rows=rows, old_results=old)
 
     @app.get("/t/<name>/auto")
     @login_required
@@ -285,9 +287,10 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
                     if e.kind == "auto" and e.target_type == t.type and e.inputs and e.id in have}
         outdated = {k: v for k, v in outdated.items() if v}
         redo, redo_notes = rmod.stale_plan(cat, store, cfg, t, "full") if outdated else ([], [])
+        old_results = provenance.outdated_results(store, cat, t)
         return render_template("auto_tab.html", tab="auto", evidence=evs, after=after, mutating=mutating,
                                cat=cat, have=have, failed=failed, outdated=outdated,
-                               redo=redo, redo_notes=redo_notes,
+                               redo=redo, redo_notes=redo_notes, old_results=old_results,
                                job=job, items=items, active=active, waiting=waiting,
                                stale=bool(job and rmod.stale(db, cfg, job)),
                                light_count=len(rmod.plan(cat, t, "light")), full_count=len(rmod.plan(cat, t, "full")),

@@ -44,6 +44,7 @@ from . import har as harmod
 from . import catalog as catmod
 from . import db as dbmod
 from . import evidence as evmod
+from . import provenance
 from . import replay as rp
 from . import runner as rmod
 from . import targets as tmod
@@ -235,6 +236,8 @@ def _lines(text: str) -> list[str]:
 
 
 def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store) -> None:
+    # Inputs a probe or its added result read that have a newer version now (provenance.py).
+    app.jinja_env.globals["outdated_inputs"] = lambda inputs: provenance.outdated(store, inputs)
 
     def target_evidence(t: tmod.Target, eid: str) -> catmod.Evidence | None:
         """The manual evidence of this target a replay may be added to (404 when not)."""
@@ -281,8 +284,10 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         captures = tuple(dict.fromkeys(eid for _, eid, _ in crun.ROLES))
         redo, redo_notes = ([], []) if st and st.get("running") else \
             rmod.stale_plan(cat, store, cfg, t, "full", from_ids=captures)
+        old_results = [] if st and st.get("running") else \
+            [o for o in provenance.outdated_results(store, cat, t) if {i["id"] for i in o["outdated"]} & set(captures)]
         return render_template("tool_capture.html", tab="tools", st=st, problem=problem, base_url=base_url,
-                               redo=redo, redo_notes=redo_notes, captures=captures,
+                               redo=redo, redo_notes=redo_notes, captures=captures, old_results=old_results,
                                job_active=rmod.active_job(db, t) is not None,
                                roles=crun.ROLES, role=role, display=crun.display_env(cfg)["DISPLAY"],
                                kill_after=crun.KILL_AFTER)
@@ -405,7 +410,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_decrypt", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"Padding-oracle decrypt: candidate {st.get('candidate')}"
-            v = store.add_text(t, ev.id, drun.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, ev.id, drun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             drun.mark_added(cfg, t)
             flash(f"Added to {ev.id} (version {v.version}).")
         except evmod.EvidenceError as e:
@@ -508,7 +513,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_forge", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"Forge batch: {st.get('label', '')}"
-            v = store.add_text(t, "forge-request-tests", frun.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, "forge-request-tests", frun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             frun.mark_added(cfg, t)
             flash(f"Added to forge-request-tests (version {v.version}).")
         except evmod.EvidenceError as e:
@@ -605,10 +610,10 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_xss", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"Reflected XSS confirm: {st.get('label', '')}"
-            v = store.add_text(t, "xss-reflected-tests", xrun.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, "xss-reflected-tests", xrun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             shots = xrun.screenshots(cfg, t)
             if shots:
-                store.add_images(t, "xss-reflected-tests", shots, g.user["username"])
+                store.add_images(t, "xss-reflected-tests", shots, g.user["username"], inputs=st.get("inputs"))
             xrun.mark_added(cfg, t)
             flash(f"Added to xss-reflected-tests (version {v.version})"
                   + (f" plus {len(shots)} screenshot(s)." if shots else "."))
@@ -713,7 +718,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_inject", name=t.name, pack=pack))
         try:
             caption = request.form.get("caption", "").strip() or f"{pack} injection probe: {st.get('label', '')}"
-            v = store.add_text(t, eid, irun.result_text(cfg, t, pack), caption, g.user["username"])
+            v = store.add_text(t, eid, irun.result_text(cfg, t, pack), caption, g.user["username"], inputs=st.get("inputs"))
             irun.mark_added(cfg, t, pack)
             flash(f"Added to {eid} (version {v.version}).")
         except evmod.EvidenceError as e:
@@ -804,7 +809,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_xxe", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"XML injection / XXE probe: {st.get('label', '')}"
-            v = store.add_text(t, xxerun.EVIDENCE, xxerun.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, xxerun.EVIDENCE, xxerun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             xxerun.mark_added(cfg, t)
             flash(f"Added to {xxerun.EVIDENCE} (version {v.version}).")
         except evmod.EvidenceError as e:
@@ -900,7 +905,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_raw", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"Raw request probe: {st.get('label', '')}"
-            v = store.add_text(t, rawrun.EVIDENCE, rawrun.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, rawrun.EVIDENCE, rawrun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             rawrun.mark_added(cfg, t)
             flash(f"Added to {rawrun.EVIDENCE} (version {v.version}).")
         except evmod.EvidenceError as e:
@@ -987,7 +992,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_host", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"Host header probe: {st.get('label', '')}"
-            v = store.add_text(t, hostrun.EVIDENCE, hostrun.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, hostrun.EVIDENCE, hostrun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             hostrun.mark_added(cfg, t)
             flash(f"Added to {hostrun.EVIDENCE} (version {v.version}).")
         except evmod.EvidenceError as e:
@@ -1076,7 +1081,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_ssrf", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"SSRF probe: {st.get('label', '')}"
-            v = store.add_text(t, ssrfrun.EVIDENCE, ssrfrun.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, ssrfrun.EVIDENCE, ssrfrun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             ssrfrun.mark_added(cfg, t)
             flash(f"Added to {ssrfrun.EVIDENCE} (version {v.version}).")
         except evmod.EvidenceError as e:
@@ -1164,7 +1169,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_errh", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"Error-handling probe: {st.get('label', '')}"
-            v = store.add_text(t, errhrun.EVIDENCE, errhrun.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, errhrun.EVIDENCE, errhrun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             errhrun.mark_added(cfg, t)
             flash(f"Added to {errhrun.EVIDENCE} (version {v.version}).")
         except evmod.EvidenceError as e:
@@ -1252,7 +1257,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_redir", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"Open-redirect probe: {st.get('label', '')}"
-            v = store.add_text(t, redirrun.EVIDENCE, redirrun.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, redirrun.EVIDENCE, redirrun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             redirrun.mark_added(cfg, t)
             flash(f"Added to {redirrun.EVIDENCE} (version {v.version}).")
         except evmod.EvidenceError as e:
@@ -1340,7 +1345,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_domxss", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"DOM-XSS probe: {st.get('label', '')}"
-            v = store.add_text(t, domrun.EVIDENCE, domrun.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, domrun.EVIDENCE, domrun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             domrun.mark_added(cfg, t)
             flash(f"Added to {domrun.EVIDENCE} (version {v.version}).")
         except evmod.EvidenceError as e:
@@ -1428,7 +1433,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_cres", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"Resource-manipulation probe: {st.get('label', '')}"
-            v = store.add_text(t, cresrun.EVIDENCE, cresrun.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, cresrun.EVIDENCE, cresrun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             cresrun.mark_added(cfg, t)
             flash(f"Added to {cresrun.EVIDENCE} (version {v.version}).")
         except evmod.EvidenceError as e:
@@ -1513,7 +1518,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_cors", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"CORS probe: {st.get('label', '')}"
-            v = store.add_text(t, corsrun.EVIDENCE, corsrun.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, corsrun.EVIDENCE, corsrun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             corsrun.mark_added(cfg, t)
             flash(f"Added to {corsrun.EVIDENCE} (version {v.version}).")
         except evmod.EvidenceError as e:
@@ -1599,7 +1604,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_cloud", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"Cloud storage probe: {st.get('label', '')}"
-            v = store.add_text(t, cloudrun.EVIDENCE, cloudrun.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, cloudrun.EVIDENCE, cloudrun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             cloudrun.mark_added(cfg, t)
             flash(f"Added to {cloudrun.EVIDENCE} (version {v.version}).")
         except evmod.EvidenceError as e:
@@ -1684,7 +1689,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_ws", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"WebSocket probe: {st.get('label', '')}"
-            v = store.add_text(t, wsrun.EVIDENCE, wsrun.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, wsrun.EVIDENCE, wsrun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             wsrun.mark_added(cfg, t)
             flash(f"Added to {wsrun.EVIDENCE} (version {v.version}).")
         except evmod.EvidenceError as e:
@@ -1770,7 +1775,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_clickjack", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"Clickjacking probe: {st.get('label', '')}"
-            v = store.add_text(t, cjrun.EVIDENCE, cjrun.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, cjrun.EVIDENCE, cjrun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             cjrun.mark_added(cfg, t)
             flash(f"Added to {cjrun.EVIDENCE} (version {v.version}).")
         except evmod.EvidenceError as e:
@@ -1858,7 +1863,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_busl", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"Validation probe: {st.get('label', '')}"
-            v = store.add_text(t, buslrun.EVIDENCE, buslrun.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, buslrun.EVIDENCE, buslrun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             buslrun.mark_added(cfg, t)
             flash(f"Added to {buslrun.EVIDENCE} (version {v.version}).")
         except evmod.EvidenceError as e:
@@ -1946,7 +1951,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_busl3", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"Integrity probe: {st.get('label', '')}"
-            v = store.add_text(t, busl3run.EVIDENCE, busl3run.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, busl3run.EVIDENCE, busl3run.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             busl3run.mark_added(cfg, t)
             flash(f"Added to {busl3run.EVIDENCE} (version {v.version}).")
         except evmod.EvidenceError as e:
@@ -2041,7 +2046,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_timing", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"Race probe: {st.get('label', '')}"
-            v = store.add_text(t, timingrun.EVIDENCE, timingrun.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, timingrun.EVIDENCE, timingrun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             timingrun.mark_added(cfg, t)
             flash(f"Added to {timingrun.EVIDENCE} (version {v.version}).")
         except evmod.EvidenceError as e:
@@ -2137,7 +2142,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_limit", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"Usage-limit probe: {st.get('label', '')}"
-            v = store.add_text(t, limitrun.EVIDENCE, limitrun.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, limitrun.EVIDENCE, limitrun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             limitrun.mark_added(cfg, t)
             flash(f"Added to {limitrun.EVIDENCE} (version {v.version}).")
         except evmod.EvidenceError as e:
@@ -2233,7 +2238,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_misuse", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"Misuse probe: {st.get('label', '')}"
-            v = store.add_text(t, misuserun.EVIDENCE, misuserun.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, misuserun.EVIDENCE, misuserun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             misuserun.mark_added(cfg, t)
             flash(f"Added to {misuserun.EVIDENCE} (version {v.version}).")
         except evmod.EvidenceError as e:
@@ -2320,7 +2325,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_htmli", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"HTML injection probe: {st.get('label', '')}"
-            v = store.add_text(t, htmlirun.EVIDENCE, htmlirun.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, htmlirun.EVIDENCE, htmlirun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             htmlirun.mark_added(cfg, t)
             flash(f"Added to {htmlirun.EVIDENCE} (version {v.version}).")
         except evmod.EvidenceError as e:
@@ -2407,7 +2412,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             return redirect(url_for("tool_cssi", name=t.name))
         try:
             caption = request.form.get("caption", "").strip() or f"CSS injection probe: {st.get('label', '')}"
-            v = store.add_text(t, cssirun.EVIDENCE, cssirun.result_text(cfg, t), caption, g.user["username"])
+            v = store.add_text(t, cssirun.EVIDENCE, cssirun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
             cssirun.mark_added(cfg, t)
             flash(f"Added to {cssirun.EVIDENCE} (version {v.version}).")
         except evmod.EvidenceError as e:

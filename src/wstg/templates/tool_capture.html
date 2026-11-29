@@ -95,4 +95,12 @@
   {% endif %}
 </div>
 {% endif %}
+{% if old_results %}
+<div class="warnbox" id="stale-results"><b>{{ old_results | length }} Tools-tab probe result(s) were made from an older capture.</b>
+  Run these probes again from the <a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> tab and add the new result:
+  <ul class="small" style="margin:.3em 0">
+    {% for o in old_results %}<li><a href="{{ url_for('evidence_page', name=target.name, eid=o.evidence) }}">{{ o.evidence }}</a>
+      <span class="muted">{{ o.caption }} · made from {% for i in o.outdated %}{{ i.id }} v{{ i.used }} (now v{{ i.now }}){% if not loop.last %}, {% endif %}{% endfor %}</span></li>{% endfor %}
+  </ul></div>
+{% endif %}
 {% endblock %}

@@ -28,7 +28,7 @@
   {% endif %}
 </section>
 
-{% if outdated %}
+{% if outdated or old_results %}
 <section class="overview" id="stale">
   <h3>Stale evidence</h3>
   <p class="muted">These were collected from an older version of an evidence they read (for example a new
@@ -41,6 +41,17 @@
       <span class="chip warn">stale</span> <span class="muted">newer input: {{ ins | join(', ') }}</span></li>
     {% endfor %}
   </ul>
+  {% if old_results %}
+  <p class="muted small">Tools-tab probe results made from an older input (run the probe again from the Tools tab; it is
+    not part of <i>Collect stale again</i>):</p>
+  <ul class="small">
+    {% for o in old_results %}
+    <li><a href="{{ url_for('evidence_page', name=target.name, eid=o.evidence) }}">{{ o.evidence }}</a>
+      <span class="chip warn">stale</span> <span class="muted">{{ o.caption }} · made from
+      {% for i in o.outdated %}{{ i.id }} v{{ i.used }} (now v{{ i.now }}){% if not loop.last %}, {% endif %}{% endfor %}</span></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
   {% for n in redo_notes %}<p class="note warn">Left out: {{ n }}.</p>{% endfor %}
   {% if can_write and redo %}
   <form method="post" class="inline" action="{{ url_for('auto_collect_stale', name=target.name) }}">

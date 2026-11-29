@@ -18,6 +18,7 @@ from . import evidence as evmod
 from . import targets as tmod
 from .capture_run import _alive, proxy_env
 from .config import Config
+from . import provenance
 
 FOLDER = "_redir"
 EVIDENCE = "client-redirect-tests"
@@ -125,7 +126,7 @@ def start(cfg: Config, t: tmod.Target, *, base_url: str, requests: list[int], ac
         fh.flush()
         proc = popen(argv, stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
                      env=proxy_env(cfg), start_new_session=True, close_fds=True)
-    st = {"pid": proc.pid, "requests": requests, "label": label, "actor": actor,
+    st = {"pid": proc.pid, "inputs": provenance.from_argv(cfg, argv), "requests": requests, "label": label, "actor": actor,
           "base_url": base_url, "started": dbmod.utcnow(), "started_ts": time.time()}
     (d / "state.json").write_text(json.dumps(st))
     return st
