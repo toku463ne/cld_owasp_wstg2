@@ -4,7 +4,7 @@ Requirements: [`VISION.md`](../VISION.md). Working rules: [`CLAUDE.md`](../CLAUD
 
 ## Progress
 
-Last updated: 2026-11-08
+Last updated: 2026-11-29
 
 | # | Milestone | Status | Notes |
 |---|---|---|---|
@@ -126,6 +126,15 @@ Last updated: 2026-11-08
 - Tests in `tests/test_web_targets.py` (override to any status on page and index, invalid refused, clear back to auto, tester review persistence and guest read-only, row removal, admin-only, merged/unknown rejected) and `test_header_values_...`; full suite 237 passed.
 - Note: this extends the VISION status set (`-`, started, pass, fail) with `no need` and lets the tester override the computed status, at the owner's explicit request.
 
+### Stale evidence: collect again what read an older input (owner request)
+- Problem: a job collected a dependent again only when its input got a new version in the same job; a new `har-browse` capture (or katana-crawl collected on its own) left reflection-check, entry-points, session-reissue, etc. "collected" and silently based on the old input.
+- Each automatic version now records the input versions it read (meta `inputs`: `{id: {owner, version}}`, `runner.recorded_inputs`). `runner.stale_inputs` reports an input whose newest complete version differs; a version from before this change is compared by date.
+- Migration `0015_job_stale`: `jobs.stale`. `runner.enqueue_stale` / `stale_plan`: every collected automatic evidence with a newer input, plus what reads one of those, in input order; `from_ids` keeps only the dependents of given evidence (`dependents`, transitive). Light mode keeps light-level evidence only (all HAR dependents are full). Mutating evidence needs the owner's agreement (`--agree`); after-capture evidence needs its capture. Never-collected evidence is left to the normal run. In a stale job an item is skipped once it is up to date, so an interrupted run goes on with what is still stale (no `force`).
+- CLI: `wstg collect TARGET --stale [--from ID ...] [--mode light|full] [--agree] [--run]` (default mode full); `wstg capture` prints the command when the new capture makes collected evidence stale.
+- Web: Automatic evidence tab shows a `stale` chip and a "Stale evidence" section with *Collect stale again (N)* (admin, CSRF; heavy ones named in the confirm); Browser capture page offers *Collect dependents again (N)* for har-browse / har-logout / har-timeout; the evidence page's "Depends on" marks an input newer than the one read.
+- Owner's decisions: any new har-browse version (any role) marks all its dependents stale; re-collection is started by a button, never automatically. Not covered yet: Tools-tab probe results (they do not record which HAR they read) - open item.
+- Tests: `tests/test_runner.py` (recorded inputs, stale plan and job with a transitive dependent, resume, date fallback, mutating / waiting capture left out), `tests/test_web_targets.py` (tab, evidence page, capture page, guest refused, job queued).
+
 ### M9 part 2 delivered: browser HAR capture (`wstg capture`)
 - `src/wstg/capture.py` + `wstg capture TARGET [--role NAME] [--url URL] [--headless]`: drives a headful Chromium (Playwright) on the Kali host so the tester logs in and walks the target by hand (no login automation, owner's choice); the session is recorded to a HAR and the context's storage state (cookies, localStorage, sessionStorage) is saved, both stored as a new `har-browse` version via the existing evidence Store (`items/*.har`, read by `wstg-har` and the wired WSTG steps). Replaces the manual "Preserve log → Save all as HAR → upload" steps; login/navigation stay manual.
 - Scope-enforced: an FQDN target only (a domain target is passive); the scope record must be authorized and valid; the start URL's host and port must be in scope. Hosts contacted during the session are recorded and the result reports any out-of-scope hosts (not blocked, so third-party resources still load — the tester is responsible, as with Burp). The HAR and storage state hold real secrets, so they stay in the evidence folder and never enter a finding or the AI prompt (prompt excludes HAR; `wstg-har` prints no values).
@@ -218,6 +227,7 @@ Last updated: 2026-11-08
 - Collection order and long jobs: evidence has an optional `est` (rough expected seconds); a Collect run is planned shortest-`est` first (heavy = slow, light = quick when `est` is unset), with `inputs` dependencies still winning, so quick evidence finishes early and the long scans run last in the background worker while the rest of the run and other work continue. `est` must not exceed `timeout` (catalog-check). `MAX_TIMEOUT` raised to 12 h; `backup-ffuf` est 33000, timeout 36000 (about nine hours under WSTG_PAUSE=1, which used to always fail at the old 4 h cap). `est` set on the long evidence (content-/vhost-/backup-ffuf, katana, ports, entry-points, subdomain-cnames, tls-testssl, traversal-probe).
 
 ### Open items carried forward
+- Tools-tab probe results (`*_run.py`) do not record the har-browse version they read: record it in `state.json` and the added evidence, and show "made from har-browse vN (now vM)" (display only; re-running stays the tester's choice).
 - Check on Kali: katana `-sr -srd` (store responses) and the responses folder layout; gitleaks package and `detect --no-git --redact --report-format json` output fields (RuleID, File, StartLine, Match); the jump host (Ubuntu 24.04) with real whois/traceroute/nmap/sslscan; RDAP for the target's TLD; the proxy options of each tool (openssl, testssl, whatweb, nikto, ffuf, katana, subfinder, wafw00f) behind the real proxy; Kali package names in `catalog/tools.yaml` (katana, padbuster, theharvester); browser clipboard paste into the capture box, the worker with real tools against a lab target (tool options such as katana `-ct`), backup.
 - M1 is complete (all 94 scenarios). Remaining catalog work is refinement against real lab targets, not new categories.
 - Check on Kali: the new light probes against a lab target — `error-probes` (does `%c0%ae%c0%ae/` reach the server cleanly), `cors-probe` (CORS headers on `/` and `/api`), `graphql-introspection` (endpoints and the introspection response), `host-header-probe` (reflection) — and the many manual injection/logic commands.

@@ -120,6 +120,8 @@ uv run wstg tools-check --remote          # tools on the jump host (WSTG_DIRECT_
 uv run wstg worker [--once] [--busy]      # run queued automatic evidence jobs; --busy: exit 0 if a job is running
 uv run wstg collect TARGET [--mode light|full] [--evidence ID [--force]] [--agree] [--run]
                                           # bulk run is read-only recon; --agree is required to collect a mutating evidence
+uv run wstg collect TARGET --stale [--from ID] [--mode light|full] [--agree] [--run]
+                                          # collect again evidence whose input (e.g. har-browse) is newer than the one it read, plus its dependents
 uv run wstg capture TARGET [--role NAME] [--url URL] [--headless] [--stop-file F]
                                           # record a browsing session as a HAR + DOM snapshots after JavaScript (headful Chromium, Playwright)
                                           # web: Tools tab > Browser capture starts it with --stop-file (Stop and save / Discard)

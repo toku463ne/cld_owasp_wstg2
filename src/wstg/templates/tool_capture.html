@@ -76,4 +76,23 @@
 {% if not st.running %}<p class="muted small">Then collect what the capture makes ready:
   <a href="{{ url_for('auto_tab', name=target.name) }}#after-capture">Automatic evidence › Collected after a manual capture</a>.</p>{% endif %}
 {% endif %}
+
+{% if redo or redo_notes %}
+<div class="warnbox" id="stale"><b>{{ redo | length }} collected evidence read an older capture</b>
+  ({{ captures | join(', ') }}){% if redo %}: {{ redo | map(attribute='id') | join(', ') }}{% endif %}.
+  Collect them again so their results match the new capture; earlier versions are kept.
+  {% for n in redo_notes %}<br><span class="small">Left out: {{ n }}.</span>{% endfor %}
+  {% if can_write and redo %}
+  <form method="post" class="inline" action="{{ url_for('auto_collect_stale', name=target.name) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="mode" value="full">
+    {% for c in captures %}<input type="hidden" name="from" value="{{ c }}">{% endfor %}
+    {% set heavy = redo | selectattr('heavy') | map(attribute='id') | list %}
+    <button {{ 'disabled' if job_active or problem }}
+      data-confirm="Collect again {{ redo | length }} evidence: {{ redo | map(attribute='id') | join(', ') }}?{% if heavy %} Heavy: {{ heavy | join(', ') }}.{% endif %}">Collect dependents again ({{ redo | length }})</button>
+  </form>
+  {% if job_active %}<span class="muted small">A job is running for this target (<a href="{{ url_for('auto_tab', name=target.name) }}">Automatic evidence</a>).</span>{% endif %}
+  {% endif %}
+</div>
+{% endif %}
 {% endblock %}

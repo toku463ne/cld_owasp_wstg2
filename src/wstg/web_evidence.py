@@ -38,9 +38,11 @@ def _placeholders(store: evmod.Store, t: tmod.Target) -> dict[str, str]:
 
 def input_rows(store: evmod.Store, cat: catmod.Catalog, t: tmod.Target, ev: catmod.Evidence) -> list[dict]:
     """The evidence an automatic collection reads (`inputs`), each with its owner target,
-    newest complete version, and whether its newest collection failed - so the page can
+    newest complete version, whether it is newer than the one this evidence read, and
+    whether its newest collection failed - so the page can
     say which one to collect (or capture) again, with a link."""
     rows = []
+    newer = set(rmod.stale_inputs(store, cat, t, ev))
     for iid in ev.inputs:
         iev = cat.evidence.get(iid)
         if not iev:
@@ -49,7 +51,7 @@ def input_rows(store: evmod.Store, cat: catmod.Catalog, t: tmod.Target, ev: catm
         ot = tmod.get(store.db, owner) if owner else None
         latest = store.load(owner, iid) if owner else None
         hist = store.history(ot, iid) if ot else []
-        rows.append({"ev": iev, "owner": owner, "latest": latest,
+        rows.append({"ev": iev, "owner": owner, "latest": latest, "newer": iid in newer,
                      "failed": bool(hist and hist[0]["status"] == "failed"),
                      "files": [it.name or it.caption or it.file for it in latest.items][:12] if latest else [],
                      "more": max(0, len(latest.items) - 12) if latest else 0})

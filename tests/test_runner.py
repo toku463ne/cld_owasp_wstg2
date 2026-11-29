@@ -413,3 +413,106 @@ def test_recover_stale_heartbeat(cfg, db, site):
     with db.tx() as conn:
         conn.execute("UPDATE jobs SET heartbeat_at = '2000-01-01T00:00:00Z' WHERE id = ?", (job,))
     assert r.recover() == [job]
+
+
+# ---- stale evidence: an input got a newer version after the evidence was collected ----
+
+def _har(store, site, name="user-20260101-1200.har"):
+    return store.add_file(site, "har-browse", b'{"log": {"entries": []}}', name, "", "test")
+
+
+def _stale_job(r, site, store, mode="full", **kw):
+    job, evs, notes = rmod.enqueue_stale(r.db, r.cat, store, r.cfg, site, mode, "test", **kw)
+    assert r.claim() == job
+    r.run_job(job)
+    return {i["evidence_id"]: i for i in rmod.job_items(r.db, job)}, notes
+
+
+def test_collect_records_input_versions_and_stale_job_collects_dependents(cfg, db, site):
+    har = catmod.Evidence(id="har-browse", title="HAR", target_type="fqdn", kind="manual")
+    reads = ev("reads-har", [PY, "-c", "print('x')", "{ev:har-browse}"], level="full", inputs=("har-browse",))
+    second = ev("reads-reads", [PY, "-c", "print('y')", "{ev:reads-har}"], level="full", inputs=("reads-har",))
+    other = ev("other", [PY, "-c", "print('z')"], level="full")
+    r, store = make(cfg, db, har, reads, second, other)
+    _har(store, site)
+    items = run(r, site, "full")
+    assert {k: v["status"] for k, v in items.items()} == {"other": "complete", "reads-har": "complete",
+                                                          "reads-reads": "complete"}
+    v = store.load(site.name, "reads-har")
+    assert v.meta["inputs"] == {"har-browse": {"owner": site.name, "version": 1}}
+    assert store.load(site.name, "reads-reads").meta["inputs"]["reads-har"]["version"] == 1
+    assert rmod.stale_inputs(store, r.cat, site, reads) == []
+    with pytest.raises(rmod.RunError, match="no stale evidence"):
+        rmod.enqueue_stale(db, r.cat, store, cfg, site, "full", "test")
+    # a new capture: reads-har is stale; reads-reads goes stale once reads-har is collected again
+    _har(store, site, "user-20260102-1200.har")
+    assert rmod.stale_inputs(store, r.cat, site, reads) == ["har-browse"]
+    assert rmod.stale_inputs(store, r.cat, site, second) == []
+    plan, _ = rmod.stale_plan(r.cat, store, cfg, site, "full", from_ids=("har-browse",))
+    assert [e.id for e in plan] == ["reads-har", "reads-reads"]           # other is not a dependent
+    items, _ = _stale_job(r, site, store, from_ids=("har-browse",))
+    assert items["reads-har"]["status"] == "complete" and "newer than the one it read" in items["reads-har"]["message"]
+    assert items["reads-reads"]["status"] == "complete" and "updated in this job" in items["reads-reads"]["message"]
+    assert store.load(site.name, "reads-har").meta["inputs"]["har-browse"]["version"] == 2
+    assert store.load(site.name, "reads-har").version == 2 and store.load(site.name, "other").version == 1
+    assert rmod.stale_inputs(store, r.cat, site, reads) == [] and rmod.stale_inputs(store, r.cat, site, second) == []
+    # light mode keeps light-level evidence only
+    _har(store, site, "user-20260103-1200.har")
+    assert rmod.stale_plan(r.cat, store, cfg, site, "light")[0] == []
+
+
+def test_interrupted_stale_job_goes_on_with_what_is_still_stale(cfg, db, site):
+    har = catmod.Evidence(id="har-browse", title="HAR", target_type="fqdn", kind="manual")
+    a = ev("a", [PY, "-c", "print('a')", "{ev:har-browse}"], level="full", inputs=("har-browse",), est=1)
+    b = ev("b", [PY, "-c", "print('b')", "{ev:har-browse}"], level="full", inputs=("har-browse",), est=2)
+    r, store = make(cfg, db, har, a, b)
+    _har(store, site)
+    run(r, site, "full")
+    _har(store, site, "user-20260102-1200.har")
+    # a was collected again before the job stopped; the next stale job runs b only
+    job, evs, _ = rmod.enqueue_stale(db, r.cat, store, cfg, site, "full", "test")
+    assert [e.id for e in evs] == ["a", "b"]
+    r.collect(site, a)
+    rmod.cancel(db, job, "test")
+    assert [e.id for e in rmod.stale_plan(r.cat, store, cfg, site, "full")[0]] == ["b"]
+    # an item that is up to date by the time a stale job reaches it is skipped
+    with db.tx() as conn:
+        conn.execute("UPDATE jobs SET status = 'cancelled' WHERE id = ?", (job,))
+    job, _, _ = rmod.enqueue_stale(db, r.cat, store, cfg, site, "full", "test")
+    with db.tx() as conn:
+        conn.execute("INSERT INTO job_items (job_id, seq, evidence_id, status) VALUES (?, 0, 'a', 'pending')", (job,))
+    r.claim(); r.run_job(job)
+    st = {i["evidence_id"]: i["status"] for i in rmod.job_items(db, job)}
+    assert st == {"a": "skipped", "b": "complete"}
+
+
+def test_version_without_recorded_inputs_is_compared_by_date(cfg, db, site):
+    har = catmod.Evidence(id="har-browse", title="HAR", target_type="fqdn", kind="manual")
+    reads = ev("reads-har", [PY, "-c", "print('x')"], level="full", inputs=("har-browse",))
+    r, store = make(cfg, db, har, reads)
+    tmp = store.begin(site, "reads-har")
+    (tmp / "out.txt").write_text("old\n")
+    v = store.commit(site, "reads-har", tmp, source="auto", actor="test", summary="old",
+                     items=[evmod.Item(type="text", file="out.txt", sha256="", size=0)])
+    assert "inputs" not in v.meta
+    assert rmod.stale_inputs(store, r.cat, site, reads) == []          # no input collected
+    meta = v.path / "meta.json"
+    import json
+    d = json.loads(meta.read_text()); d["created_at"] = "2000-01-01T00:00:00Z"; meta.write_text(json.dumps(d))
+    _har(store, site)
+    assert rmod.stale_inputs(store, r.cat, site, reads) == ["har-browse"]
+
+
+def test_stale_plan_leaves_out_mutating_and_waiting_captures(cfg, db, site):
+    har = catmod.Evidence(id="har-browse", title="HAR", target_type="fqdn", kind="manual")
+    mut = ev("mut", [PY, "-c", "print('m')"], level="full", inputs=("har-browse",), mutating=True)
+    login = ev("needs-login", [PY, "-c", "print('l')"], level="full", inputs=("har-browse",), after_capture="login")
+    r, store = make(cfg, db, har, mut, login)
+    _har(store, site, "user-20260101-1200.har")
+    for e in (mut, login):
+        r.collect(site, e)
+    _har(store, site, "anon-20260102-1200.har")
+    # still a logged-in capture: needs-login is ready; mut needs the owner's agreement
+    plan, notes = rmod.stale_plan(r.cat, store, cfg, site, "full")
+    assert [e.id for e in plan] == ["needs-login"] and any("mut is stale but may change" in n for n in notes)
+    assert [e.id for e in rmod.stale_plan(r.cat, store, cfg, site, "full", agreed=True)[0]] == ["mut", "needs-login"]

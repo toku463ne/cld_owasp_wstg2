@@ -175,6 +175,7 @@
       <td><a href="{{ url_for('evidence_page', name=r.owner, eid=r.ev.id) }}">{{ r.ev.title }}</a> <code class="muted">{{ r.ev.id }}</code></td>
       <td>{{ r.ev.kind }}</td>
       <td class="nowrap">{% if r.latest %}v{{ r.latest.version }} · {{ r.latest.created_at }}{% else %}<b>not collected</b>{% endif %}
+        {% if r.newer %}<br><span class="chip warn">stale</span> <b>newer than the version this evidence read</b>: collect this again{% endif %}
         {% if r.failed %}<br><b>newest collection failed</b>{% endif %}</td>
       <td class="small">{% for n in r.files %}{{ n }}{% if not loop.last %}<br>{% endif %}{% endfor %}{% if r.more %}<br><span class="muted">and {{ r.more }} more</span>{% endif %}{% if not r.files %}<span class="muted">-</span>{% endif %}</td>
     </tr>

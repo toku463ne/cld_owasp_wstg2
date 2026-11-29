@@ -322,3 +322,37 @@ def test_evidence_page_shows_the_owner_question(admin_client, db, cfg):
     p = admin_client.get("/t/www.example.com/evidence/test-accounts").get_data(as_text=True)
     assert "Ask the system owner" in p and "one dedicated test account per role" in p
     assert "ask owner" in admin_client.get("/t/www.example.com/manual").get_data(as_text=True)
+
+
+def test_stale_evidence_is_shown_and_collected_again(admin_client, guest_client, db, cfg):
+    from wstg import evidence as evmod
+    from wstg import runner as rmod
+    t = tm.create(db, cfg, "www.example.com", "fqdn")
+    tm.update_scope(db, t, allowed_hosts="www.example.com", allowed_ports="80,443",
+                    base_url="https://www.example.com", authorization_ref="Contract 2026-001",
+                    valid_from="2000-01-01", valid_until="2099-12-31", actor="test")
+    store = evmod.Store(cfg, db)
+    har = b'{"log": {"entries": []}}'
+    store.add_file(t, "har-browse", har, "user-20260101-1200.har", "", "test")
+    tmp = store.begin(t, "reflection-check")
+    (tmp / "out.txt").write_text("x\n")
+    store.commit(t, "reflection-check", tmp, source="auto", actor="test", summary="collected",
+                 items=[evmod.Item(type="text", file="out.txt", sha256="", size=0)],
+                 extra_meta={"inputs": {"har-browse": {"owner": t.name, "version": 1}}})
+    assert "Stale evidence" not in admin_client.get("/t/www.example.com/auto").get_data(as_text=True)
+    store.add_file(t, "har-browse", har, "user-20260102-1200.har", "", "test")      # a new capture
+    page = admin_client.get("/t/www.example.com/auto").get_data(as_text=True)
+    assert "Stale evidence" in page and "Collect stale again (1)" in page
+    assert "newer than the version this evidence read" in \
+        admin_client.get("/t/www.example.com/evidence/reflection-check").get_data(as_text=True)
+    cap = admin_client.get("/t/www.example.com/tools/capture").get_data(as_text=True)
+    assert "read an older capture" in cap and "Collect dependents again (1)" in cap
+    assert "/auto/collect-stale" not in guest_client.get("/t/www.example.com/auto").get_data(as_text=True)
+    assert post(guest_client, "/t/www.example.com/auto/collect-stale", mode="full").status_code == 403
+    assert rmod.last_job(db, t) is None
+    client_post = admin_client.post("/t/www.example.com/auto/collect-stale",
+                                    data={"csrf": csrf_of(admin_client), "mode": "full", "from": "har-browse"})
+    assert client_post.status_code == 302
+    job = rmod.last_job(db, t)
+    assert job["stale"] == 1 and [i["evidence_id"] for i in rmod.job_items(db, job["id"])] == ["reflection-check"]
+    assert "stale evidence again" in admin_client.get("/t/www.example.com/auto").get_data(as_text=True)

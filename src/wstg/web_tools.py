@@ -45,6 +45,7 @@ from . import catalog as catmod
 from . import db as dbmod
 from . import evidence as evmod
 from . import replay as rp
+from . import runner as rmod
 from . import targets as tmod
 from . import xss_run as xrun
 from . import xxe_run as xxerun
@@ -276,7 +277,13 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             except tmod.TargetError as e:
                 problem = str(e)
         role = request.args.get("role", "user")
+        # Collected evidence that read an older capture: offer to collect it again.
+        captures = tuple(dict.fromkeys(eid for _, eid, _ in crun.ROLES))
+        redo, redo_notes = ([], []) if st and st.get("running") else \
+            rmod.stale_plan(cat, store, cfg, t, "full", from_ids=captures)
         return render_template("tool_capture.html", tab="tools", st=st, problem=problem, base_url=base_url,
+                               redo=redo, redo_notes=redo_notes, captures=captures,
+                               job_active=rmod.active_job(db, t) is not None,
                                roles=crun.ROLES, role=role, display=crun.display_env(cfg)["DISPLAY"],
                                kill_after=crun.KILL_AFTER)
 

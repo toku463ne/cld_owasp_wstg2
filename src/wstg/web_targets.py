@@ -280,8 +280,14 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         items = rmod.job_items(db, job["id"]) if job else []
         active = bool(job and job["status"] in rmod.ACTIVE)
         waiting = bool(job and job["status"] == "queued")
+        # Collected evidence that read an older version of one of its inputs.
+        outdated = {e.id: rmod.stale_inputs(store, cat, t, e) for e in cat.evidence.values()
+                    if e.kind == "auto" and e.target_type == t.type and e.inputs and e.id in have}
+        outdated = {k: v for k, v in outdated.items() if v}
+        redo, redo_notes = rmod.stale_plan(cat, store, cfg, t, "full") if outdated else ([], [])
         return render_template("auto_tab.html", tab="auto", evidence=evs, after=after, mutating=mutating,
-                               cat=cat, have=have, failed=failed,
+                               cat=cat, have=have, failed=failed, outdated=outdated,
+                               redo=redo, redo_notes=redo_notes,
                                job=job, items=items, active=active, waiting=waiting,
                                stale=bool(job and rmod.stale(db, cfg, job)),
                                light_count=len(rmod.plan(cat, t, "light")), full_count=len(rmod.plan(cat, t, "full")),
@@ -294,6 +300,20 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         try:
             job = rmod.enqueue(db, cat, t, request.form.get("mode", "light"), g.user["username"])
             flash(f"Job {job} queued. Evidence that is already collected is skipped.")
+        except rmod.RunError as e:
+            flash(str(e))
+        return redirect(url_for("auto_tab", name=t.name))
+
+    @app.post("/t/<name>/auto/collect-stale")
+    @admin_required
+    def auto_collect_stale(name: str):
+        t = load_target(name)
+        from_ids = tuple(i for i in request.form.getlist("from") if i)
+        try:
+            job, evs, notes = rmod.enqueue_stale(db, cat, store, cfg, t, request.form.get("mode", "full"),
+                                                 g.user["username"], from_ids=from_ids)
+            flash(f"Job {job} queued: collect again {', '.join(e.id for e in evs)} (earlier versions are kept)."
+                  + (" Left out: " + "; ".join(notes) + "." if notes else ""))
         except rmod.RunError as e:
             flash(str(e))
         return redirect(url_for("auto_tab", name=t.name))

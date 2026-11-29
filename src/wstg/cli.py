@@ -228,12 +228,24 @@ def cmd_collect(args) -> int:
     t = tmod.get(r.db, args.target)
     if not t:
         raise config.ConfigError(f"no such target: {args.target}")
+    if args.stale and (args.evidence or args.force):
+        raise config.ConfigError("--stale collects every stale evidence; it does not take --evidence or --force")
+    if args.from_ids and not args.stale:
+        raise config.ConfigError("--from needs --stale")
     try:
-        job = rmod.enqueue(r.db, r.cat, t, args.mode, actor="cli", evidence_id=args.evidence or "",
-                           force=args.force, agreed=args.agree, cfg=r.cfg)
+        if args.stale:
+            mode = args.mode or "full"
+            job, evs, notes = rmod.enqueue_stale(r.db, r.cat, r.store, r.cfg, t, mode, actor="cli",
+                                                 from_ids=tuple(args.from_ids or ()), agreed=args.agree)
+            print(f"queued job {job} (stale, {mode}) for {t.name}: {', '.join(e.id for e in evs)}")
+            for n in notes:
+                print(f"  left out: {n}")
+        else:
+            job = rmod.enqueue(r.db, r.cat, t, args.mode or "light", actor="cli", evidence_id=args.evidence or "",
+                               force=args.force, agreed=args.agree, cfg=r.cfg)
+            print(f"queued job {job} ({args.evidence or args.mode or 'light'}) for {t.name}")
     except rmod.RunError as e:
         raise config.ConfigError(str(e)) from None
-    print(f"queued job {job} ({args.evidence or args.mode}) for {t.name}")
     if args.run:
         r.recover()                     # leaves a job of a live worker alone
         if r.claim(job) is None:        # the worker took it first
@@ -281,6 +293,11 @@ def cmd_capture(args) -> int:
         print("  automatic evidence that this capture makes ready (collect it now):")
         for e in waiting:
             print(f"    uv run wstg collect {t.name} --evidence {e.id} --force --run")
+    stale, _ = rmod.stale_plan(r.cat, r.store, r.cfg, t, "full", from_ids=(res["evidence"],))
+    if stale:
+        print(f"  {len(stale)} collected evidence read an older {res['evidence']}: "
+              + ", ".join(e.id for e in stale))
+        print(f"    uv run wstg collect {t.name} --stale --from {res['evidence']} --run")
     return 0
 
 
@@ -425,9 +442,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("collect", help="queue automatic evidence collection for a target")
     s.add_argument("target")
-    s.add_argument("--mode", choices=("light", "full"), default="light")
+    s.add_argument("--mode", choices=("light", "full"), default=None,
+                   help="light (default) or full; with --stale the default is full")
     s.add_argument("--run", action="store_true", help="run it now in this process (no worker needed)")
     s.add_argument("--evidence", help="collect only this evidence ID")
+    s.add_argument("--stale", action="store_true",
+                   help="collect again the evidence whose input (har-browse, katana-crawl, ...) has a newer version "
+                        "than the one it read, and what depends on it; up-to-date evidence is skipped")
+    s.add_argument("--from", dest="from_ids", action="append", metavar="ID",
+                   help="with --stale: only what depends on this evidence (repeatable), e.g. --from har-browse")
     s.add_argument("--force", action="store_true", help="with --evidence: collect again even if collected")
     s.add_argument("--agree", action="store_true",
                    help="confirm the owner's agreement; required for a mutating evidence (may change the target)")

@@ -28,9 +28,35 @@
   {% endif %}
 </section>
 
+{% if outdated %}
+<section class="overview" id="stale">
+  <h3>Stale evidence</h3>
+  <p class="muted">These were collected from an older version of an evidence they read (for example a new
+    <code>har-browse</code> capture, or <code>katana-crawl</code> collected again). Their results may not match the
+    current input. <i>Collect stale again</i> collects them, and what reads them, from the newest inputs; earlier
+    versions are kept, and an interrupted run goes on with the ones still stale.</p>
+  <ul class="small">
+    {% for eid, ins in outdated.items() %}
+    <li><a href="{{ url_for('evidence_page', name=target.name, eid=eid) }}">{{ eid }}</a>
+      <span class="chip warn">stale</span> <span class="muted">newer input: {{ ins | join(', ') }}</span></li>
+    {% endfor %}
+  </ul>
+  {% for n in redo_notes %}<p class="note warn">Left out: {{ n }}.</p>{% endfor %}
+  {% if can_write and redo %}
+  <form method="post" class="inline" action="{{ url_for('auto_collect_stale', name=target.name) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="mode" value="full">
+    {% set heavy = redo | selectattr('heavy') | map(attribute='id') | list %}
+    <button {{ 'disabled' if active or scope_problems }}
+      data-confirm="Collect again {{ redo | length }} evidence: {{ redo | map(attribute='id') | join(', ') }}?{% if heavy %} Heavy: {{ heavy | join(', ') }}.{% endif %}">Collect stale again ({{ redo | length }})</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
 {% if job %}
 <section class="overview">
-  <h3>Job {{ job.id }} · {% if job.evidence_id %}{{ job.evidence_id }}{% if job.force %} (again){% endif %}{% else %}{{ job.mode }}{% endif %} · <span class="status s-{{ 'pass' if job.status == 'done' else ('started' if job.status in ('queued', 'running', 'cancelling') else 'fail') }}">{{ job.status }}</span></h3>
+  <h3>Job {{ job.id }} · {% if job.evidence_id %}{{ job.evidence_id }}{% if job.force %} (again){% endif %}{% elif job.stale %}stale evidence again{% else %}{{ job.mode }}{% endif %} · <span class="status s-{{ 'pass' if job.status == 'done' else ('started' if job.status in ('queued', 'running', 'cancelling') else 'fail') }}">{{ job.status }}</span></h3>
   <p class="muted">Queued {{ job.created_at }} by {{ job.created_by }}{% if job.started_at %} · started {{ job.started_at }}{% endif %}{% if job.finished_at %} · finished {{ job.finished_at }}{% endif %}{% if active %} · this page refreshes every 5 s{% endif %}</p>
   {% if waiting %}<div class="warnbox">Waiting for the worker. If this does not start, check <code>systemctl --user status wstg2-worker</code>.</div>{% endif %}
   {% if stale %}<div class="warnbox">No heartbeat from the worker recently. It may have stopped; restart it (<code>systemctl --user restart wstg2-worker</code>) and collect again.</div>{% endif %}
@@ -63,7 +89,7 @@
     <td><a href="{{ url_for('evidence_page', name=target.name, eid=e.id) }}"><b>{{ e.title }}</b></a><br><code class="muted">{{ e.id }}</code></td>
     <td class="nowrap">{{ e.level }}{% if e.heavy %} <span class="chip warn">heavy</span>{% endif %}{% if e.passive %} <span class="chip">passive</span>{% endif %}</td>
     <td><code class="small">{{ e.argv | reject('in', ['{proxy_args}', '{pause_args}']) | join(' ') }}</code>{% if e.load_note %}<div class="note">{{ e.load_note }}</div>{% endif %}</td>
-    <td class="nowrap">{% if have.get(e.id) %}{{ have[e.id].created_at }}<br><span class="muted">v{{ have[e.id].version }}</span>
+    <td class="nowrap">{% if have.get(e.id) %}{{ have[e.id].created_at }}<br><span class="muted">v{{ have[e.id].version }}</span>{% if outdated.get(e.id) %} <a href="#stale" class="chip warn" title="newer input: {{ outdated[e.id] | join(', ') }}">stale</a>{% endif %}
       {% elif failed.get(e.id) %}<a href="{{ url_for('evidence_page', name=target.name, eid=e.id) }}#failed-log"><span class="status s-fail">failed</span></a><br><span class="muted small">{{ failed[e.id].summary }}</span>
       {% else %}<span class="muted">not collected</span>{% endif %}</td>
     <td>{{ test_links(cat.tests_using(e.id), target) }}</td>
@@ -94,7 +120,7 @@
       → <a href="{{ url_for('evidence_page', name=target.name, eid=a.capture) }}">{{ a.capture }}</a><br>
       {% if a.status[0] %}<span class="status s-pass">ready</span>{% else %}<span class="status s-none">waiting</span>{% endif %}
       <span class="muted small">{{ a.status[1] }}</span></td>
-    <td class="nowrap">{% if have.get(e.id) %}{{ have[e.id].created_at }}<br><span class="muted">v{{ have[e.id].version }}</span>
+    <td class="nowrap">{% if have.get(e.id) %}{{ have[e.id].created_at }}<br><span class="muted">v{{ have[e.id].version }}</span>{% if outdated.get(e.id) %} <a href="#stale" class="chip warn" title="newer input: {{ outdated[e.id] | join(', ') }}">stale</a>{% endif %}
       {% elif failed.get(e.id) %}<a href="{{ url_for('evidence_page', name=target.name, eid=e.id) }}#failed-log"><span class="status s-fail">failed</span></a><br><span class="muted small">{{ failed[e.id].summary }}</span>
       {% else %}<span class="muted">not collected</span>{% endif %}</td>
     <td>{{ test_links(cat.tests_using(e.id), target) }}</td>
@@ -123,7 +149,7 @@
       <span class="chip warn">may change target</span></td>
     <td class="nowrap">{{ e.level }}{% if e.heavy %} <span class="chip warn">heavy</span>{% endif %}</td>
     <td><code class="small">{{ e.argv | reject('in', ['{proxy_args}', '{pause_args}']) | join(' ') }}</code>{% if e.load_note %}<div class="note">{{ e.load_note }}</div>{% endif %}</td>
-    <td class="nowrap">{% if have.get(e.id) %}{{ have[e.id].created_at }}<br><span class="muted">v{{ have[e.id].version }}</span>
+    <td class="nowrap">{% if have.get(e.id) %}{{ have[e.id].created_at }}<br><span class="muted">v{{ have[e.id].version }}</span>{% if outdated.get(e.id) %} <a href="#stale" class="chip warn" title="newer input: {{ outdated[e.id] | join(', ') }}">stale</a>{% endif %}
       {% elif failed.get(e.id) %}<a href="{{ url_for('evidence_page', name=target.name, eid=e.id) }}#failed-log"><span class="status s-fail">failed</span></a><br><span class="muted small">{{ failed[e.id].summary }}</span>
       {% else %}<span class="muted">not collected</span>{% endif %}</td>
     <td>{{ test_links(cat.tests_using(e.id), target) }}</td>

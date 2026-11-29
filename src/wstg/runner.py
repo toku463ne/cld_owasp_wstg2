@@ -22,6 +22,10 @@
   newest complete version folder, or a path that does not exist when it was never
   collected). A job orders it after its inputs, and collects it again when one of
   its inputs got a new version in the same job (its old version is then stale).
+  Each version records the input versions it read (meta `inputs`), so an input
+  updated later (a new har-browse capture, katana-crawl collected again) marks it
+  stale (`stale_inputs`); a stale job (`enqueue_stale`, `wstg collect --stale`)
+  collects those again, with what depends on them, and skips what is up to date.
 - One worker process (`wstg worker`) runs jobs one at a time. It marks jobs left
   running by a dead worker as interrupted: on start and while idle. A job counts as
   dead only when its worker process on this host is gone or its heartbeat is older
@@ -206,6 +210,97 @@ def input_paths(cfg: Config, target: tmod.Target, ev: catmod.Evidence,
     return out
 
 
+_VERSION_DIR_RE = re.compile(r"v(\d{4,})")
+
+
+def recorded_inputs(target: tmod.Target, ev: catmod.Evidence, cat: catmod.Catalog,
+                    ev_paths: dict[str, str]) -> dict[str, dict]:
+    """{input id: {owner, version}} of the input versions a collection reads (meta `inputs`).
+    An input not collected at that time is left out."""
+    out = {}
+    for i in ev.inputs:
+        src = cat.evidence.get(i)
+        owner = tmod.evidence_owner(target, src.target_type) if src else None
+        m = _VERSION_DIR_RE.fullmatch(Path(ev_paths.get(i, "")).name)
+        if owner and m and Path(ev_paths[i]).is_dir():
+            out[i] = {"owner": owner, "version": int(m.group(1))}
+    return out
+
+
+def stale_inputs(store: evmod.Store, cat: catmod.Catalog, target: tmod.Target, ev: catmod.Evidence,
+                 version: evmod.Version | None = None) -> list[str]:
+    """The inputs of `ev` that have a newer complete version than the one its newest
+    complete version (or `version`) read. A version from before input versions were
+    recorded is compared by date. An input that is not collected now is never newer."""
+    v = version or store.load(target.name, ev.id)
+    if v is None or not ev.inputs:
+        return []
+    rec = v.meta.get("inputs")
+    out = []
+    for i in ev.inputs:
+        src = cat.evidence.get(i)
+        owner = tmod.evidence_owner(target, src.target_type) if src else None
+        cur = store.load(owner, i) if owner else None
+        if cur is None:
+            continue
+        if isinstance(rec, dict):
+            r = rec.get(i) or {}
+            if r.get("version") != cur.version or r.get("owner") != owner:
+                out.append(i)
+        elif cur.created_at > v.created_at:
+            out.append(i)
+    return out
+
+
+def dependents(evidence: dict[str, catmod.Evidence], roots) -> set[str]:
+    """Every evidence that reads one of `roots`, directly or through other evidence."""
+    out: set[str] = set()
+    todo = set(roots)
+    while todo:
+        new = {e.id for e in evidence.values() if set(e.inputs) & todo and e.id not in out}
+        out |= new
+        todo = new
+    return out
+
+
+def stale_plan(cat: catmod.Catalog, store: evmod.Store, cfg: Config, target: tmod.Target, mode: str = "full",
+               *, from_ids=(), agreed: bool = False) -> tuple[list[catmod.Evidence], list[str]]:
+    """(evidence to collect again, notes on what is left out) for a stale job: every
+    collected automatic evidence with a newer input, plus what reads one of those (it
+    goes stale once its input is collected again). `from_ids` keeps only what depends on
+    them (har-browse after a new capture). Light mode keeps light-level evidence only.
+    Mutating evidence needs `agreed`; after-capture evidence needs its capture."""
+    if mode not in MODES:
+        raise RunError(f"mode must be one of {', '.join(MODES)}")
+    evs = [e for e in cat.evidence.values()
+           if e.kind == "auto" and e.target_type == target.type and e.inputs]
+    if from_ids:
+        keep = dependents(cat.evidence, from_ids)
+        evs = [e for e in evs if e.id in keep]
+    if mode == "light":
+        evs = [e for e in evs if e.level == "light"]
+    picked: list[catmod.Evidence] = []
+    ids: set[str] = set()
+    notes: list[str] = []
+    for e in catmod.order_by_inputs(sorted(evs, key=est_seconds), cat.evidence):
+        if store.load(target.name, e.id) is None:
+            continue                  # never collected: the Light/Full run (or its own button) collects it
+        why = stale_inputs(store, cat, target, e)
+        if not why and not set(e.inputs) & ids:
+            continue
+        if e.mutating and not agreed:
+            notes.append(f"{e.id} is stale but may change the target: collect it with the owner's agreement")
+            continue
+        if e.after_capture:
+            ready, note = capture_status(cfg, target, e)
+            if not ready:
+                notes.append(f"{e.id} is stale but {note}")
+                continue
+        picked.append(e)
+        ids.add(e.id)
+    return picked, notes
+
+
 def active_job(db: dbmod.Database, target: tmod.Target) -> dict | None:
     return db.one(f"SELECT * FROM jobs WHERE target_id = ? AND status IN ({','.join('?' * len(ACTIVE))})"
                   " ORDER BY id DESC", (target.id, *ACTIVE))
@@ -264,20 +359,41 @@ def enqueue(db: dbmod.Database, cat: catmod.Catalog, target: tmod.Target, mode: 
         force = False
     if not evs:
         raise RunError(f"no automatic evidence for {target.type} targets in {mode} mode")
+    return _insert_job(db, target, mode, actor, evs, evidence_id=evidence_id, force=force)
+
+
+def enqueue_stale(db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store, cfg: Config,
+                  target: tmod.Target, mode: str, actor: str, *, from_ids=(),
+                  agreed: bool = False) -> tuple[int, list[catmod.Evidence], list[str]]:
+    """Queue a stale job (see `stale_plan`): (job id, its evidence, notes on what is left out)."""
+    problems = tmod.scope_problems(tmod.get_scope(db, target))
+    if problems:
+        raise RunError(f"set the scope record of {target.name} first: {'; '.join(problems)}")
+    for i in from_ids:
+        if i not in cat.evidence:
+            raise RunError(f"{i} is not in the catalog")
+    evs, notes = stale_plan(cat, store, cfg, target, mode, from_ids=from_ids, agreed=agreed)
+    if not evs:
+        raise RunError("no stale evidence to collect again" + (f" ({'; '.join(notes)})" if notes else ""))
+    return _insert_job(db, target, mode, actor, evs, stale=True), evs, notes
+
+
+def _insert_job(db: dbmod.Database, target: tmod.Target, mode: str, actor: str, evs: list[catmod.Evidence],
+                *, evidence_id: str = "", force: bool = False, stale: bool = False) -> int:
     with db.tx() as conn:
         busy = conn.execute(
             f"SELECT id FROM jobs WHERE target_id = ? AND status IN ({','.join('?' * len(ACTIVE))})",
             (target.id, *ACTIVE)).fetchone()
         if busy:
             raise RunError(f"job {busy[0]} for {target.name} is still active")
-        cur = conn.execute("INSERT INTO jobs (target_id, mode, status, created_at, created_by, evidence_id, force)"
-                           " VALUES (?,?,?,?,?,?,?)",
-                           (target.id, mode, "queued", dbmod.utcnow(), actor, evidence_id, int(force)))
+        cur = conn.execute("INSERT INTO jobs (target_id, mode, status, created_at, created_by, evidence_id, force,"
+                           " stale) VALUES (?,?,?,?,?,?,?,?)",
+                           (target.id, mode, "queued", dbmod.utcnow(), actor, evidence_id, int(force), int(stale)))
         job_id = cur.lastrowid
         conn.executemany("INSERT INTO job_items (job_id, seq, evidence_id, status) VALUES (?,?,?,'pending')",
                          [(job_id, i, e.id) for i, e in enumerate(evs, 1)])
         db.audit(conn, actor, "job.enqueue", target=target.name, job=job_id, mode=mode, items=len(evs),
-                 evidence=evidence_id or None, force=force or None)
+                 evidence=evidence_id or None, force=force or None, stale=stale or None)
     return job_id
 
 
@@ -489,7 +605,8 @@ class Runner:
             extra_meta={"argv": rec_argv, "exit_code": exit_code, "started_at": started, "duration_s": duration,
                         "tool": tool, "job_id": job_id, "proxy": bool(proxy), "via": via,
                         "pause": self.cfg.pause if ev.pause_args else 0,
-                        "message": message, "files": {"command.txt": {}}})
+                        "message": message, "files": {"command.txt": {}},
+                        "inputs": recorded_inputs(target, ev, self.cat, ev_paths)})
         if status == "complete" and "resume" in values:
             shutil.rmtree(resume, ignore_errors=True)
         if cancelled:
@@ -515,7 +632,8 @@ class Runner:
             else:
                 latest = self.store.load(target.name, ev.id)
                 stale = sorted(set(ev.inputs) & fresh)
-                if latest and not job["force"] and not stale:
+                newer = stale_inputs(self.store, self.cat, target, ev, latest) if latest and job["stale"] else []
+                if latest and not job["force"] and not stale and not newer:
                     out = Outcome("skipped", f"already collected (v{latest.version})", latest.version)
                 else:
                     self._set_item(job_id, item["seq"], "running", started=True)
@@ -526,6 +644,9 @@ class Runner:
                     if latest and stale and not job["force"]:
                         out.message = (out.message + "; " if out.message else "") + \
                             f"collected again: input {', '.join(stale)} was updated in this job"
+                    elif latest and newer and not job["force"]:
+                        out.message = (out.message + "; " if out.message else "") + \
+                            f"collected again: input {', '.join(newer)} is newer than the one it read"
             if out.status == "complete":
                 fresh.add(item["evidence_id"])
             self._set_item(job_id, item["seq"], "cancelled" if out.status == "stopped" else out.status,
