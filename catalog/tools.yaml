@@ -82,7 +82,7 @@ tools:
     note: this project's console script (uv sync installs it); CSS-injection probe - inject CSS into GET params and form fields and report injected/escaped/not-in-style by style context (WSTG-CLNT-05)
   - name: wstg-pmsg
     install: none
-    note: this project's console script (uv sync installs it); postMessage safety analyser - flags message receivers with no origin check and senders with targetOrigin "*" in the collected scripts, reads local files only (WSTG-CLNT-11)
+    note: this project's console script (uv sync installs it); postMessage safety analyser - reads the HAR/DOM capture and flags message receivers with no origin check and senders with targetOrigin "*" (default, local files only); `wstg-pmsg confirm` frames each page on a foreign origin and posts a marker to confirm an UNCHECKED receiver in a headless browser (WSTG-CLNT-11)
   - name: wstg-cres
     install: none
     note: this project's console script (uv sync installs it); client-side resource-manipulation probe - drives an attacker resource marker into fragment/params in a headless browser and flags when the page loads it (WSTG-CLNT-06)

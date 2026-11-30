@@ -18,20 +18,22 @@ steps:
     command: >-
       grep -rhnoiE "(addEventListener\(['\"]message|onmessage|postMessage\()" {ev:site-assets}/site 2>/dev/null | sort -u | head -40
       || echo "no postMessage usage in the collected scripts"
-  - summary: Check origin validation and targetOrigin (auto analyser + manual confirm)
-    auto_run: true
-    evidence: [site-assets, web-messaging-tests]
-    command: wstg-pmsg {ev:site-assets}/site
+  - summary: Check origin validation and targetOrigin (auto analyser + browser confirm)
+    evidence: [har-browse, web-messaging-tests]
     operation: >-
-      Automatic: `wstg-pmsg` reads the collected scripts and inline HTML handlers and marks
-      each message receiver UNCHECKED (no visible `event.origin` validation in the handler -
-      a fail candidate) or checks-origin, and each `postMessage` sender wildcard
-      (targetOrigin "*") or specific-target. It is a static heuristic over source text: a
-      handler that validates the origin in a helper it cannot see, or a target origin built
-      in a variable, is flagged for you to read. MANUAL: for a flagged receiver, confirm by
-      sending a message from another origin and seeing whether it is accepted / acted on
-      (DOM write, eval, sensitive action), and check that a wildcard sender is not leaking
-      sensitive data. Record the confirmation in web-messaging-tests.
+      Automatic: web-messaging-tests is collected by `wstg-pmsg` from the browser capture
+      (har-browse) once the capture is saved, and again when a newer capture makes it stale.
+      It reads the HAR JS/HTML response bodies and the DOM snapshots (where messaging loaded
+      after login shows) and marks each message receiver UNCHECKED (no visible `event.origin`
+      validation in the handler - a fail candidate) or checks-origin, and each `postMessage`
+      sender wildcard (targetOrigin "*") or specific-target. It is a static heuristic over
+      source text: an origin check in a helper it cannot see, or a target origin built in a
+      variable, is flagged for you to read. CONFIRM an UNCHECKED receiver: Tools > postMessage
+      confirm (`wstg-pmsg confirm`) frames each crawled page on a foreign (opaque null) origin
+      and posts a marker message, reporting ACCEPTED when the marker reaches a DOM/eval sink -
+      a receiver acted on an attacker-origin message without checking the origin - and adds
+      the result to web-messaging-tests (needs the owner's agreement; it sends a foreign-origin
+      message). A wildcard sender that leaks sensitive data stays a manual read.
   - summary: Judge web messaging
     evidence: [web-messaging-tests]
     ai_task: >-

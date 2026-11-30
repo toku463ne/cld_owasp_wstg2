@@ -136,11 +136,28 @@ evidence:
   - id: web-messaging-tests
     title: Web messaging (postMessage) tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: light
+    passive: true
+    after_capture: login
+    inputs: [har-browse]
     description: >-
-      Per message receiver (addEventListener('message')) found in the JavaScript: whether
-      it verifies event.origin before acting on the data (DOM write, eval, sensitive
-      action), and whether any sender uses targetOrigin "*" with sensitive data.
+      Read from the browser capture (har-browse); it sends nothing to the target (a local
+      analysis: contacts no host). wstg-pmsg reads the HAR JS/HTML response bodies and the
+      DOM snapshots of the capture (where messaging loaded after login shows) and, per
+      occurrence, marks each message receiver (addEventListener('message') / onmessage)
+      UNCHECKED when no visible event.origin check appears in the handler window, else
+      checks-origin; and each postMessage sender wildcard (targetOrigin "*") or
+      specific-target. It is a static heuristic over source text: an origin check in a helper
+      it cannot see, or a target origin built in a variable, is flagged for a human. Confirm
+      an UNCHECKED receiver from a foreign origin with Tools > postMessage confirm (it adds
+      its result here); a wildcard sender leaking sensitive data stays a manual read.
+    argv: [wstg-pmsg, "{ev:har-browse}"]
+    est: 5
+    timeout: 120
+    load_note: >-
+      Reads the capture only (no request is sent). Needs a har-browse capture of the main
+      flows, so that pages which use postMessage were opened.
 
   - id: browser-storage-tests
     title: Browser storage tests

@@ -64,6 +64,7 @@ from . import misuse_run as misuserun
 from . import htmli_run as htmlirun
 from . import cssi_run as cssirun
 from . import cres_run as cresrun
+from . import pmsg_run as pmsgrun
 from . import cors_run as corsrun
 from . import cloud_run as cloudrun
 from . import ws_run as wsrun
@@ -228,6 +229,13 @@ TOOLS = [
                 "frame = clickjackable, and a browser also catches frame-ancestors and JS frame-busting) or "
                 "framing-denied, saving the PoC. Loads pages read-only and changes nothing. Whether a FRAMED page is "
                 "state-changing stays the manual judge."},
+    {"endpoint": "tool_pmsg", "title": "postMessage confirm",
+     "summary": "Confirm a flagged postMessage receiver in a real browser (WSTG-CLNT-11 step 2): for each crawled page "
+                "it frames the target on a foreign (opaque null) origin and posts a unique marker message in a few "
+                "common shapes; ACCEPTED when the marker reaches a DOM/eval sink (a receiver acted on an "
+                "attacker-origin message without checking event.origin). The marker is harmless and it reuses the "
+                "captured session; sending a foreign-origin message is an active probe, so run it by agreement. The "
+                "static view is the web-messaging-tests evidence (wstg-pmsg over the capture)."},
 ]
 
 
@@ -1439,6 +1447,94 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         except evmod.EvidenceError as e:
             flash(f"Not added: {e}")
         return redirect(url_for("evidence_page", name=t.name, eid=cresrun.EVIDENCE))
+
+    def pmsg_base(t: tmod.Target):
+        if t.type != "fqdn":
+            return "", "postMessage confirmation needs an FQDN target"
+        try:
+            scope = tmod.get_scope(db, t)
+            base_url = scope.base_url or f"https://{t.name}"
+            probs = tmod.scope_problems(scope)
+            if probs:
+                return base_url, "the scope record does not allow it yet: " + "; ".join(probs)
+            tmod.check_command(t, scope, [base_url + "/"], passive=False)
+            return base_url, ""
+        except (tmod.TargetError, tmod.ScopeError) as e:
+            return "", str(e)
+
+    def pmsg_context(t: tmod.Target) -> dict:
+        base_url, problem = pmsg_base(t)
+        cands, list_error = [], ""
+        has_src = bool(_ev_latest(t, "katana-crawl"))
+        if base_url and has_src:
+            try:
+                cands = pmsgrun.candidates(cfg, t, base_url)
+            except pmsgrun.PmsgRunError as e:
+                list_error = str(e)
+        return {"tab": "tools", "problem": problem, "base_url": base_url, "cands": cands,
+                "list_error": list_error, "has_src": has_src,
+                "st": pmsgrun.status(cfg, t), "pause": cfg.pause, "kill_after": pmsgrun.KILL_AFTER,
+                "confirm_ev": cat.evidence.get(pmsgrun.EVIDENCE)}
+
+    @app.get("/t/<name>/tools/pmsg")
+    @login_required
+    def tool_pmsg(name: str):
+        t = load_target(name)
+        return render_template("tool_pmsg.html", **pmsg_context(t))
+
+    @app.post("/t/<name>/tools/pmsg/start")
+    @admin_required
+    def tool_pmsg_start(name: str):
+        t = load_target(name)
+        f = request.form
+        ctx = pmsg_context(t)
+        try:
+            if ctx["problem"]:
+                raise pmsgrun.PmsgRunError(ctx["problem"])
+            if not ctx["cands"]:
+                raise pmsgrun.PmsgRunError("no page found; collect katana-crawl first")
+            if f.get("agree") != "1":
+                raise pmsgrun.PmsgRunError("tick the box to confirm the owner agreed (it sends a foreign-origin message)")
+            pmsgrun.start(cfg, t, base_url=ctx["base_url"], requests=[], actor=g.user["username"],
+                          discard=f.get("discard") == "1")
+            with db.tx() as conn:
+                db.audit(conn, g.user["username"], "tool.pmsg.start", target=t.name, count=len(ctx["cands"]))
+            flash("postMessage confirm started; the page refreshes while it runs.")
+        except (pmsgrun.PmsgRunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
+            flash(f"Not started: {e}")
+        return redirect(url_for("tool_pmsg", name=t.name))
+
+    @app.post("/t/<name>/tools/pmsg/stop")
+    @admin_required
+    def tool_pmsg_stop(name: str):
+        t = load_target(name)
+        try:
+            if request.form.get("how") == "kill":
+                pmsgrun.kill(cfg, t)
+            else:
+                pmsgrun.request_stop(cfg, t)
+        except (pmsgrun.PmsgRunError, OSError) as e:
+            flash(str(e))
+        return redirect(url_for("tool_pmsg", name=t.name))
+
+    @app.post("/t/<name>/tools/pmsg/add")
+    @login_required
+    def tool_pmsg_add(name: str):
+        t = load_target(name)
+        if not users.can_write(g.user):
+            abort(403)
+        st = pmsgrun.status(cfg, t)
+        if not st or st.get("running") or not st.get("finished"):
+            flash("No finished postMessage confirm to add.")
+            return redirect(url_for("tool_pmsg", name=t.name))
+        try:
+            caption = request.form.get("caption", "").strip() or f"postMessage confirm: {st.get('label', '')}"
+            v = store.add_text(t, pmsgrun.EVIDENCE, pmsgrun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
+            pmsgrun.mark_added(cfg, t)
+            flash(f"Added to {pmsgrun.EVIDENCE} (version {v.version}).")
+        except evmod.EvidenceError as e:
+            flash(f"Not added: {e}")
+        return redirect(url_for("evidence_page", name=t.name, eid=pmsgrun.EVIDENCE))
 
     def cors_base(t: tmod.Target):
         if t.type != "fqdn":
