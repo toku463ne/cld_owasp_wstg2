@@ -192,7 +192,7 @@ def test_incubated_tests_points_to_the_auto_probe(admin_client, web_site):
 
 def test_incubated_probe_is_auto_and_collectable(admin_client, web_site):
     page = admin_client.get("/t/www.example.com/evidence/incubated-probe").get_data(as_text=True)
-    assert "wstg-har" in page and "Needs a manual capture first" in page
+    assert "wstg-har" in page and "Needs the shared browser capture" in page
 
 
 def test_pack_selector_lists_all(admin_client, cfg, web_site):

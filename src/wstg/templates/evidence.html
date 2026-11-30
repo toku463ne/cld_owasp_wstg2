@@ -149,10 +149,14 @@
   trace on the capture). Record <b>here</b> only the fire points a capture cannot observe &mdash; a batch/cron job, a
   generated PDF/CSV, an email, a webhook, or an external system &mdash; by triggering that later process and watching
   whether the stored value is executed or misused.</div>{% endif %}
-{% if capture %}<div class="{{ 'okbox' if capture[0] else 'warnbox' }}"><b>Needs a manual capture first</b> (not part of the Light/Full run):
+{% if capture %}<div class="{{ 'okbox' if capture[0] else 'warnbox' }}">
+  {% if capture[0] %}<b>Reads the shared browser capture</b> ({{ capture_ev }}) &mdash; no separate capture for this test.
+  Collected automatically from it; recapture only to refresh.{% else %}<b>Needs the shared browser capture</b> (one
+  <a href="{{ url_for('evidence_page', name=target.name, eid=capture_ev) }}">{{ capture_ev }}</a> walk feeds every test
+  that reads it; not part of the Light/Full run). Do it once, following <b>While you walk</b> on the capture page:
   <a href="{{ url_for('tool_capture', name=target.name, role=capture_role) }}">Start capture ({{ capture_role }})</a>
-  or <code>uv run wstg capture {{ target.name }} --role {{ capture_role }}</code> on the tool's host, stored in
-  <a href="{{ url_for('evidence_page', name=target.name, eid=capture_ev) }}">{{ capture_ev }}</a>. {{ capture[1] }}.</div>{% endif %}
+  or <code>uv run wstg capture {{ target.name }} --role {{ capture_role }}</code> on the tool's host.{% endif %}
+  {{ capture[1] }}.</div>{% endif %}
 <p>{{ description | desctext }}</p>
 {% if ev.kind == 'auto' %}<p><code>{{ ev.argv | reject('in', ['{proxy_args}', '{pause_args}']) | join(' ') }}</code></p>
 {% if ev.proxy_args %}<p class="muted small">With WSTG_HTTP_PROXY set, adds <code>{{ ev.proxy_args | join(' ') }}</code>.</p>{% endif %}

@@ -151,7 +151,7 @@ def test_auto_tab_lists_capture_dependent_evidence_apart(admin_client, store, si
     assert "ready: har-logout has the logout capture" in after
     assert 'href="/t/www.example.com/evidence/har-timeout"' in after
     page = admin_client.get("/t/www.example.com/evidence/session-timeout").get_data(as_text=True)
-    assert "Needs a manual capture first" in page
+    assert "Needs the shared browser capture" in page
 
 
 def test_sess09_reuses_cookie_attributes_and_measured_timeouts(admin_client, store, site):

@@ -19,6 +19,17 @@
       the CSRF and malformed-input error checks, and the entry-point inventory.</li>
     <li><b>Use every search box, filter and form</b> (while logged in too), so their parameters are captured for the
       reflected-XSS and parameter-pollution checks.</li>
+    <li><b>Open every embedded or pop-up component and let it load and interact</b>: an iframe widget (payment, chat,
+      map, embedded report / dashboard, embedded video), a new-window or pop-up flow (SSO / OAuth / social login), and
+      any Flash / SWF object. Feeds the cross-document messaging
+      (<a href="{{ url_for('wstg_page', name=target.name, test_id='WSTG-CLNT-11') }}">postMessage, WSTG-CLNT-11</a>),
+      cross-site flashing (<a href="{{ url_for('wstg_page', name=target.name, test_id='WSTG-CLNT-08') }}">WSTG-CLNT-08</a>),
+      WebSocket and CORS checks &mdash; messaging and sockets only show when the component actually runs.</li>
+    <li><b>Open the screens that load data in the background</b> (dashboards, lists, search results, notifications,
+      account / profile data) so their <b>JSON / JS responses are recorded while logged in</b>, and use any endpoint
+      with a <code>?callback=</code> / <code>?jsonp=</code> parameter. Feeds the cross-site script inclusion check
+      (<a href="{{ url_for('wstg_page', name=target.name, test_id='WSTG-CLNT-13') }}">XSSI, WSTG-CLNT-13</a>), which
+      classifies the authenticated JS/JSON responses &mdash; an endpoint not opened while logged in is not seen.</li>
     <li>Into each field that is <b>stored and shown later</b> (profile name, comment, post, message, address) type a
       distinct marker like <code>wstg01&lt;"'&gt;</code> (<code>wstg</code>, a few letters or digits, then
       <code>&lt; " '</code>), save it, then open every page that displays it &mdash; including any
