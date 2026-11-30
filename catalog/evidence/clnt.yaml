@@ -30,7 +30,16 @@ evidence:
   - id: dom-xss-tests
     title: DOM-based XSS / JavaScript execution tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-domxss, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+           --har, "{ev:har-browse}", --all, --agree, "{proxy_args}", "{pause_args}"]
+    proxy_args: [--proxy, "{proxy_url}"]
+    pause_args: [--pause, "{pause}"]
+    est: 180
+    timeout: 1200
+    load_note: Drives marker payloads from the URL fragment and query params into a sink in a headless browser; GET only, nothing is changed - agree the test window with the owner.
     description: >-
       Per source-to-sink path found in the client JavaScript (location.hash, query,
       document.referrer, postMessage into innerHTML, document.write, eval, setTimeout,
@@ -41,7 +50,17 @@ evidence:
   - id: html-injection-tests
     title: HTML injection tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
+    mutating: true
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-htmli, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+           --har, "{ev:har-browse}", --all, --agree, --confirm, "{proxy_args}", "{pause_args}"]
+    proxy_args: [--proxy, "{proxy_url}"]
+    pause_args: [--pause, "{pause}"]
+    est: 180
+    timeout: 1200
+    load_note: Injects real markup into each GET param and crawled POST form field a WAF may flag, and confirms interpreted cases in a headless browser; agree the test window with the owner.
     description: >-
       One line per input tested, from the commands in WSTG-CLNT-03. For each: the input
       (URL parameter or form field) and page, the tags sent (for example `<h1>clnt3mark</h1>`,
@@ -72,7 +91,16 @@ evidence:
   - id: css-injection-tests
     title: CSS injection tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
+    mutating: true
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-cssi, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+           --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
+    pause_args: [--pause, "{pause}"]
+    est: 120
+    timeout: 900
+    load_note: Sends CSS-injection payloads (style break-out, style-block rule, attribute-selector exfil) into reflected inputs a WAF may flag; agree the test window with the owner.
     description: >-
       Per input reflected into a style attribute or <style>, the CSS injected (a closing
       brace plus a rule, an attribute selector with a background request) and whether it
@@ -81,7 +109,16 @@ evidence:
   - id: resource-manipulation-tests
     title: Client-side resource manipulation tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-cres, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+           --har, "{ev:har-browse}", --all, --agree, "{proxy_args}", "{pause_args}"]
+    proxy_args: [--proxy, "{proxy_url}"]
+    pause_args: [--pause, "{pause}"]
+    est: 180
+    timeout: 1200
+    load_note: Drives an attacker resource marker from the fragment and query params in a headless browser; the marker host does not resolve, so nothing loads off-site - agree the test window with the owner.
     description: >-
       Per place where JavaScript builds a resource URL (script/img/iframe src, fetch/XHR
       target) from user-controlled data: whether an external or malicious location can be
@@ -134,7 +171,16 @@ evidence:
   - id: clickjacking-tests
     title: Clickjacking tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-clickjack, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+           --har, "{ev:har-browse}", --all, "{proxy_args}", "{pause_args}"]
+    proxy_args: [--proxy, "{proxy_url}"]
+    pause_args: [--pause, "{pause}"]
+    est: 120
+    timeout: 900
+    load_note: Frames each crawled page in a headless browser from a cross-origin PoC to catch frame-ancestors and JS frame-busting; nothing is changed - agree the test window with the owner.
     description: >-
       A proof-of-concept HTML page that frames a state-changing screen, and whether the
       screen is displayed and operable inside the frame. Record which sensitive screens
@@ -143,7 +189,15 @@ evidence:
   - id: websocket-tests
     title: WebSocket tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
+    inputs: [site-assets, har-browse]
+    argv: [wstg-ws, --base, "{base_url}/", --assets, "{ev:site-assets}/site",
+           --har, "{ev:har-browse}", --all, "{pause_args}"]
+    pause_args: [--pause, "{pause}"]
+    est: 60
+    timeout: 600
+    load_note: Drives the ws(s):// handshake with a forged Origin via a raw socket; sends no message, nothing is changed - agree the test window with the owner.
     description: >-
       Per WebSocket endpoint (DevTools Network/WS): whether it uses wss://, whether the
       handshake checks Origin and authenticates, and whether messages are authorised and

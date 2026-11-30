@@ -25,7 +25,9 @@ steps:
     evidence: [clickjacking-tests]
     operation: >-
       Step 2 lists each HTML page from the HAR and marks it "framing denied" or "FRAMEABLE"
-      from the headers. Automated confirmation: Tools > Clickjacking probe (`wstg-clickjack`)
+      from the headers. Automated confirmation, collected in one run under Automatic evidence ›
+      Active probes (one owner agreement runs every self-driving probe together) or on its own
+      at Tools > Clickjacking probe (`wstg-clickjack`): it
       builds a cross-origin PoC that frames each crawled page in a real headless browser and
       reports FRAMED (the target rendered inside the frame - clickjackable) or framing-denied;
       a browser also enforces CSP frame-ancestors and catches JS frame-busting that the header

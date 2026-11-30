@@ -26,7 +26,8 @@ steps:
   - summary: Inject HTML markers into each input and check whether they are interpreted (Tools button)
     evidence: [html-injection-tests, reflection-check]
     operation: >-
-      Automated by agreement (mutating): Tools > HTML injection probe (`wstg-htmli`). It
+      Collected in one run under Automatic evidence › Active probes (one owner agreement;
+      mutating), or on its own at Tools > HTML injection probe (`wstg-htmli`). It
       injects real markup - a heading `<h1>clnt3mark</h1>`, an attribute break-out
       `"><h1>clnt3mark</h1>`, and a content-spoofing fake link - into each GET parameter and
       each POST form field found in the crawl/HAR, and per input reports interpreted (the

@@ -21,7 +21,9 @@ steps:
   - summary: Inspect the handshake and message authorization (Tools button + manual)
     evidence: [websocket-tests]
     operation: >-
-      Automated: Tools > WebSocket probe (`wstg-ws`) takes each ws(s):// endpoint on the host
+      Collected in one run under Automatic evidence › Active probes (one owner agreement runs
+      every self-driving probe together), or on its own at Tools > WebSocket probe
+      (`wstg-ws`), which takes each ws(s):// endpoint on the host
       from the collected scripts and drives the handshake, reporting insecure-transport (plain
       ws://), no-origin-check (the server returns 101 to a forged Origin - cross-site WebSocket
       hijacking when the session is cookie-based), and handshake-no-auth (accepted with no

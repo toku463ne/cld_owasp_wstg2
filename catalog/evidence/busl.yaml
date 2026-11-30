@@ -8,8 +8,16 @@ evidence:
   - id: logic-validation-tests
     title: Business-logic data validation tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
     mutating: true
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-busl, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+           --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
+    pause_args: [--pause, "{pause}"]
+    est: 120
+    timeout: 900
+    load_note: Submits each crawled form valid, then with one field violating its client constraint; mutating - agree the test window with the owner.
     description: >-
       Per business value (amount, quantity, date, state), the out-of-range values sent
       with client validation bypassed (negative, zero, excessive, past date, inconsistent

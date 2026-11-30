@@ -85,12 +85,26 @@ inputs, so `provenance.outdated_results` covers them (auto recon evidence keeps 
 `runner.stale_inputs`). Tests updated/added; `catalog-check` clean (136 evidence: 70 auto);
 full suite green.
 
-Deferred to Phase 2 (verify headless Chromium under the systemd worker first): the
-Playwright/browser probes (`dom-xss-tests`, `html-injection-tests`, `css-injection-tests`,
-`resource-manipulation-tests`, `clickjacking-tests`, `websocket-tests`, `logic-validation-tests`
-and the reflected-XSS / XSSI / postMessage confirms). Also deferred: `format-string-tests`
-(two packs, needs one evidence per pack) and `cloud-storage-tests` (needs a `--urls` file
-input from the cloud-storage-ownership evidence).
+Phase 2 (browser/headless probes) delivered: reclassified `dom-xss-tests` (`wstg-domxss`),
+`html-injection-tests` (`wstg-htmli`, +`--confirm`), `css-injection-tests` (`wstg-cssi`),
+`resource-manipulation-tests` (`wstg-cres`), `clickjacking-tests` (`wstg-clickjack`),
+`websocket-tests` (`wstg-ws`, inputs `site-assets`/`har-browse`) and `logic-validation-tests`
+(`wstg-busl`) to `kind: auto, level: active`, plus the reflected-XSS confirm `xss-reflected-tests`
+(`wstg-reflect confirm`, inputs `reflection-check`/`har-browse`). `html`/`css`/`logic` keep
+`mutating: true`; the GET-only browser markers do not. `proxy_args` added where the probe
+accepts `--proxy` (domxss, htmli, cres, clickjack, reflect). Each owning WSTG step
+(CLNT-01/02/03/05/06/09/10, BUSL-01, INPV-01) now points at Active probes. The probes launch
+headless Chromium (Playwright), so - like the other real tools - they are **to be verified
+running headless under the systemd worker on Kali**; the Tools-tab path is already exercised
+by the `*_run.py` tests. catalog-check clean (136 evidence: 78 auto); full suite green (937).
+
+Still on the Tools tab / manual (by design): `web-messaging-tests` and `xssi-tests` are already
+`after_capture` auto (their static view); their confirm adds to the same evidence id, so they
+are not a separate active-batch evidence. `format-string-tests` stays manual (two packs -
+`fmt-leak`/`fmt-crash` - map to one id, and `--pack` takes a single pack; `fmt-crash` may crash
+the component, unsuitable for an unattended batch). `cloud-storage-tests` stays manual (needs a
+`--urls` file and `--allow-host` list built from the cloud-storage-ownership evidence and the
+scope, not a plain argv).
 
 ### M0 delivered
 - uv project (`src/wstg/`), Python 3.12, Flask + waitress, pytest.

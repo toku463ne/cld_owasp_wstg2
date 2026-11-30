@@ -313,17 +313,34 @@ def test_repository_catalog_marks_the_only_mutating_auto():
     assert auto_mut_non_active == ["http-methods-write"]
     # The self-driving active probes moved from manual to auto, level active (one agreement
     # runs them together). A sample is now auto + active; mutating where it changes state.
-    for eid in ("sqli-tests", "command-injection-tests", "xml-injection-tests", "ssrf-tests"):
+    for eid in ("sqli-tests", "command-injection-tests", "xml-injection-tests", "ssrf-tests",
+                "html-injection-tests", "css-injection-tests", "logic-validation-tests"):
         assert c.evidence[eid].kind == "auto" and c.evidence[eid].level == "active", eid
         assert c.evidence[eid].mutating, eid
-    for eid in ("cors-tests", "client-redirect-tests", "raw-request-tests"):
+    # Browser probes that drive GET-only payloads are active but not mutating.
+    for eid in ("cors-tests", "client-redirect-tests", "raw-request-tests", "dom-xss-tests",
+                "resource-manipulation-tests", "clickjacking-tests", "websocket-tests",
+                "xss-reflected-tests"):
         assert c.evidence[eid].kind == "auto" and c.evidence[eid].level == "active", eid
+        assert not c.evidence[eid].mutating, eid
     # a good sample of manual change-tests are still flagged mutating
     for eid in ("xss-stored-tests", "upload-malicious-tests", "lockout-tests"):
         assert c.evidence[eid].kind == "manual" and c.evidence[eid].mutating, eid
     # pure recon/inspection manual evidence is not flagged
     for eid in ("page-source-review", "crypto-review", "har-browse"):
         assert not c.evidence[eid].mutating, eid
+
+
+def test_active_probes_are_self_driving_auto_with_an_agreement_note():
+    c = catalog.load()
+    active = [e for e in c.evidence.values() if e.level == "active"]
+    assert active, "the Active probes tier should not be empty"
+    for e in active:
+        # Each runs itself (an argv the worker executes) and warns that it needs agreement.
+        assert e.kind == "auto" and not e.passive and not e.after_capture, e.id
+        assert e.argv and e.load_note, e.id
+        # It drives itself from a crawl / capture it reads as input.
+        assert e.inputs, e.id
 
 
 def test_mutating_auto_needs_note_and_not_passive(tmp_path):

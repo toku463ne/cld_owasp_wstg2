@@ -51,7 +51,16 @@ evidence:
   - id: xss-reflected-tests
     title: Reflected XSS tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
+    inputs: [reflection-check, har-browse]
+    argv: [wstg-reflect, confirm, --base, "{base_url}/", --reflect, "{ev:reflection-check}",
+           --har, "{ev:har-browse}", --all, --agree, "{proxy_args}", "{pause_args}"]
+    proxy_args: [--proxy, "{proxy_url}"]
+    pause_args: [--pause, "{pause}"]
+    est: 120
+    timeout: 900
+    load_note: Sends a harmless sentinel XSS payload in a headless browser, reusing the captured session, to confirm whether a reflected parameter executes; agree the test window with the owner.
     description: >-
       Optional (WSTG-INPV-01 step 4): for a parameter reflection-check marks
       REFLECTED-UNENCODED, the result of confirming it in a browser. Tools > Reflected XSS

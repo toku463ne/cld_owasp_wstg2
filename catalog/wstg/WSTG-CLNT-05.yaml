@@ -21,7 +21,8 @@ steps:
   - summary: Inject CSS and test exfiltration (Tools button + manual PoC)
     evidence: [css-injection-tests]
     operation: >-
-      Automated by agreement (mutating): Tools > CSS injection probe (`wstg-cssi`). For each
+      Collected in one run under Automatic evidence › Active probes (one owner agreement;
+      mutating), or on its own at Tools > CSS injection probe (`wstg-cssi`). For each
       GET parameter and each POST form field found in the crawl/HAR it sends a style-attribute
       break-out (`red;background:url(//cssmark.test/MARK)`), a style-block rule
       (`}#MARKx{...}`), and an attribute-selector exfil rule, and reports per input injected

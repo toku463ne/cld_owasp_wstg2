@@ -22,7 +22,9 @@ steps:
   - summary: Drive a payload from a source into a sink in the browser (Tools button)
     evidence: [dom-xss-tests]
     operation: >-
-      Automated by agreement: Tools > DOM-XSS probe (`wstg-domxss`). For each page the crawl
+      Collected in one run under Automatic evidence › Active probes (one owner agreement runs
+      every self-driving probe together), or on its own at Tools > DOM-XSS probe
+      (`wstg-domxss`). For each page the crawl
       found it drives a marker payload from a client-side source - the URL fragment (`#…`)
       and each query parameter - into a sink in a real headless browser (reusing the captured
       session), and reports SUSPECTED-dom-xss when the payload executes (a window flag set by

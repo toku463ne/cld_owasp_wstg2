@@ -21,7 +21,9 @@ steps:
   - summary: Trace input into a JS execution sink (Tools button; breakpoints if needed)
     evidence: [dom-xss-tests]
     operation: >-
-      Automated by agreement: Tools > DOM-XSS probe (`wstg-domxss`) drives a marker payload
+      Collected in one run under Automatic evidence › Active probes (one owner agreement runs
+      every self-driving probe together), or on its own at Tools > DOM-XSS probe
+      (`wstg-domxss`), which drives a marker payload
       from the URL fragment and each query parameter into a sink in a real headless browser
       and reports SUSPECTED-dom-xss when it executes (eval/Function/javascript: and
       innerHTML/write sinks that consume those sources fire the marker). STILL MANUAL: using

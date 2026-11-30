@@ -21,7 +21,8 @@ steps:
   - summary: Send out-of-range values with client validation bypassed (Tools button)
     evidence: [logic-validation-tests]
     operation: >-
-      Automated by agreement (mutating): Tools > Validation probe (`wstg-busl`). It reads the
+      Collected in one run under Automatic evidence › Active probes (one owner agreement;
+      mutating), or on its own at Tools > Validation probe (`wstg-busl`). It reads the
       client constraints on each crawled form (a number input's min/max, a maxlength, a
       required flag, a typed input), submits the form once with valid values (the baseline),
       then once per field with a value that breaks that constraint (below min, above max,
