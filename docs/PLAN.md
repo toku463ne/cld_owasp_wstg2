@@ -19,7 +19,7 @@ Last updated: 2026-11-30
 | M8 | Deployment | **Done** (checked on Kali) | `scripts/setup-kali.sh`, nginx :8083, user services, backup, test tools from `catalog/tools.yaml` |
 | M9 | More automation | **In progress** (part 1 HAR analysis, part 2 HAR capture) | `src/wstg/har.py` (`wstg-har`), `src/wstg/capture.py` (`wstg capture`), wired into SESS-02/04/05, ATHN-01, CRYP-03 |
 
-### Accuracy review against the Tokumaru book (owner request): sections A, B and C delivered
+### Accuracy review against the Tokumaru book (owner request): sections A-D delivered
 Reviewed `book/tokumaru.txt` (徳丸本; a copyrighted reference, git-ignored, never committed)
 against all 94 scenarios and the active probes. Findings and the full proposal are in
 [`docs/accuracy-review-tokumaru.md`](accuracy-review-tokumaru.md): the catalog is already
@@ -47,8 +47,12 @@ Section C (criteria text only) is implemented: ATHN-03 (per-name lockout does no
 reverse brute force / spray / credential stuffing / joe accounts), ATHZ-03/04 (role or
 reference in a POST hidden field or cookie; menu-hiding is not authz; role x function
 matrix) and SESS-02 (Secure = cookie integrity, fixation even for cookie-only sessions).
-Open item: proposal section D (deep-read §4.14-4.17: deserialization/XXE, race/cache,
-Web API/CORS/JSON-hijacking, postMessage).
+Section D (deep-read §4.14-4.17 against the Kindle screenshots) is done; the probes already
+cover the automated parts, so the additions are text only: INPV-07 (php://filter XXE variant
++ disallow-doctype-decl/libxml/JSON defence), INPV-01 (JSON-as-text/html XSS: application/json
++ nosniff + escape < > via JSON_HEX_*), CLNT-04 (client-side fragment -> location.href
+redirect; a ^https?:// scheme check still allows an external host). No code change needed.
+The accuracy review against the Tokumaru book (sections A-D) is complete.
 
 ### M0 delivered
 - uv project (`src/wstg/`), Python 3.12, Flask + waitress, pytest.

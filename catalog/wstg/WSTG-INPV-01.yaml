@@ -12,6 +12,7 @@ fail: >-
 notes:
   - This scenario checks the basic defence (output encoding plus browser-side headers) with a harmless marker; it does not try filter bypasses.
   - A partial WAF block is mitigation, not a fix.
+  - "A JSON/API response is an XSS sink when served as text/html (or sniffed without nosniff): set application/json, send X-Content-Type-Options nosniff, and escape < > in the JSON (json_encode JSON_HEX_TAG/AMP/APOS/QUOT)."
 finding_kinds: [reflected-xss]
 steps:
   - summary: List parameters and form fields that may be reflected

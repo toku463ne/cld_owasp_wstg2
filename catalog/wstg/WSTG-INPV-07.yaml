@@ -12,6 +12,7 @@ fail: >-
 notes:
   - SOAP, SAML, and file uploads (docx, svg) are XML entry points too.
   - Prove an entity resolves (for example by reading a documentation file); do not exfiltrate real secrets.
+  - Defence is to forbid DTDs/external entities (Java disallow-doctype-decl, PHP libxml >= 2.9) or to use JSON with a Content-Type check instead of XML.
 finding_kinds: [xml-injection, xxe]
 steps:
   - summary: Find XML entry points (content type, extensions, SOAP)
@@ -35,10 +36,12 @@ steps:
       entity, so external-entity processing is on (no real file is read). If the response just
       echoes the value, the result is inconclusive-echo. Results go to xml-injection-tests.
       NOT automated (do by hand, record in the same evidence): out-of-band XXE (an `http://`
-      entity to a host you control, to prove blind SSRF/XXE) and upload-borne XML (docx, svg,
-      SAML) - these need an OOB listener or a crafted upload. A parameter that only names a
-      server-side file (not XML content) is also a path-traversal / SSRF surface - see
-      WSTG-ATHZ-01 (traversal) and WSTG-INPV-19 (SSRF). The judge (step 3) decides.
+      entity to a host you control, to prove blind SSRF/XXE); the PHP filter wrapper
+      (`php://filter/read=convert.base64-encode/resource=...`), which returns even
+      non-well-formed content base64-encoded; and upload-borne XML (docx, svg, SAML) - these
+      need an OOB listener or a crafted upload. A parameter that only names a server-side
+      file (not XML content) is also a path-traversal / SSRF surface - see WSTG-ATHZ-01
+      (traversal) and WSTG-INPV-19 (SSRF). The judge (step 3) decides.
     load_note: The probe sends active XML payloads (a WAF may flag them); agree the test window with the owner before running it.
   - summary: Judge XML injection and XXE
     evidence: [xml-injection-tests]

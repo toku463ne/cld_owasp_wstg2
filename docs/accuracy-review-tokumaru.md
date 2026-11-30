@@ -174,16 +174,23 @@ HTTP), enabling fixation even for a cookie-only session, cross-linking SESS-03.
 
 ---
 
-## D. Lower confidence — flagged for a closer read (not yet deep-read)
+## D. Deep read of §4.14–4.17 (against the Kindle screenshots) — DONE
 
-These book sections were only skimmed; before proposing changes they need the same close read as A–C:
-
-- **§4.15 race condition / cache-from-shared-resource** → BUSL-04 (we have `timing.py`).
-- **§4.16 Web API** — JSON escape, JSON-direct-view XSS, JSONP, **JSON hijacking**, CORS validation flaws
-  → CLNT-07 (`cors.py`), CLNT-13 (`xssi`), APIT-01.
-- **§4.17 client-side** — Web Storage misuse, **postMessage** origin checks, DOM open redirect
-  → CLNT-11 (`pmsg.py`), CLNT-12, CLNT-01/02 (`domxss.py`).
-- **§4.14 eval / insecure deserialization / XXE** → INPV-11, INPV-07 (`xxe.py`).
+Read the original screenshots for §4.14 (structured data: eval/deserialization/XXE), §4.15
+(race/cache), §4.16 (Web API: JSON/JSONP/CORS/response headers) and §4.17 (client-side:
+postMessage, Web Storage, DOM open redirect). The probes already cover the automated parts
+(`inject.py` eval, `xxe.py`, `timing.py` race, `cors.py`, `xssi`, `pmsg.py`, `domxss.py`);
+CORS reflected-origin+creds/null/wildcard, postMessage origin/targetOrigin, and Web Storage
+token storage are all already precise. Added (text only):
+- **INPV-07 (XXE)**: the `php://filter/read=convert.base64-encode/resource=...` wrapper
+  (returns non-well-formed content base64) as a manual variant; defence note (Java
+  disallow-doctype-decl, PHP libxml >= 2.9, or JSON + Content-Type check).
+- **INPV-01**: a JSON/API response is an XSS sink when served as text/html or sniffed without
+  nosniff — fix is application/json + nosniff + escaping < > in the JSON (JSON_HEX_TAG etc.).
+- **CLNT-04**: the client-side fragment (#...) → location.href redirect, and that a scheme
+  check (^https?://) blocks a javascript DOM-XSS but still allows an external host.
+No code change was warranted; the deserialization, race, cache, CORS, postMessage and
+Web-Storage conditions are already covered by the existing probes and criteria.
 
 ---
 

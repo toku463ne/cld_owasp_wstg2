@@ -8,6 +8,7 @@ fail: >-
   A value such as ?next=//evil.example sends the browser to an external site.
 notes:
   - Post-login redirect is the typical entry point.
+  - "The redirect may be client-side: a URL fragment (#...) read into location.href. A scheme check (^https?://) blocks a javascript DOM-XSS but still allows an external host, so the target must be host-allow-listed or relative."
 finding_kinds: [client-open-redirect]
 steps:
   - summary: Find redirect-controlling parameters
