@@ -6,8 +6,9 @@ pass: >-
   Commands run without a shell, or arguments are validated against an allow-list, so
   separators have no effect.
 fail: >-
-  A separator (; | && $() backticks) runs an injected command, shown by output, timing,
-  or an out-of-band callback.
+  A separator (; | & && || $() backticks newline) runs an injected command, or a value
+  that starts with "-" injects a command-line option (argument injection), shown by
+  output, timing, or an out-of-band callback.
 notes:
   - Never use destructive commands; prove with id/whoami or a delay only.
   - A successful case is RCE; report it at the highest priority.
@@ -24,11 +25,14 @@ steps:
     operation: >-
       Automated by agreement: Tools > Injection probe, pack "OS command injection probe
       (time-based)". Into each parameter it appends a harmless delay command behind several
-      separators (`; sleep 5`, `| sleep 5`, `$(sleep 5)`, backtick, `& timeout /t 5`,
+      separators and chains (`; sleep 5`, `| sleep 5`, `&& sleep 5`, `|| sleep 5`,
+      `$(sleep 5)`, backtick, a bare newline + `sleep 5`, `& timeout /t 5`,
       `; ping -c 5 127.0.0.1`) and reports SUSPECTED-time when the response is markedly
       slower twice, into command-injection-tests. Only the time-based (blind) channel is
-      automated; an in-band `; id` that echoes output, and an out-of-band callback
-      (`; nslookup <your-host>`), still need a manual check. The judge (step 3) decides.
+      automated; an in-band `; id` that echoes output, an out-of-band callback
+      (`; nslookup <your-host>`), and argument injection (a value starting with `-` that
+      injects an option into the invoked command, which `--` would stop) still need a
+      manual check. The judge (step 3) decides.
   - summary: Judge OS command injection
     evidence: [command-injection-tests]
     ai_task: >-

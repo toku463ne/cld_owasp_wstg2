@@ -9,7 +9,7 @@ puts an external marker host into each such input and reports where it comes bac
   anywhere else in the body   -> reflected (confirm the client-side navigation in a browser)
 
 It tries the usual bypass shapes for each input (//marker, https://marker, https:marker,
-/\marker, an encoded //marker) with a benign non-resolving marker host, so nothing actually
+/\marker, \marker, \\marker, an encoded //marker) with a benign non-resolving marker host, so nothing actually
 navigates off-site. It does NOT follow redirects (it reads the Location), reuses the
 request's captured session, and contacts only the host of --base. Sending crafted values is
 an active probe, so the send path needs --agree. The per-WSTG judge decides; a target that
@@ -46,6 +46,8 @@ _PAYLOADS = [
     f"https://{MARKER}/",
     f"https:{MARKER}",
     f"/\\{MARKER}",
+    f"\\{MARKER}",            # bare backslash: browsers fold \ to / (Tokumaru 4.7)
+    f"\\\\{MARKER}",          # double backslash, treated like //
     f"/%2f%2f{MARKER}",
     f"////{MARKER}/",
 ]

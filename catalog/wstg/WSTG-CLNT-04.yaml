@@ -22,14 +22,17 @@ steps:
       Automated by agreement: Tools > Open-redirect probe (`wstg-redir`). For each
       redirect-controlling input the crawl and HAR found it puts an external marker host in
       the value with the usual bypass shapes (`//marker`, `https://marker`, `https:marker`,
-      `/\marker`, an encoded `//marker`) and reports SUSPECTED-open-redirect when the marker
-      comes back in a Location header, a meta refresh, or a JS navigation sink
-      (location/assign/replace/window.open). It does not follow redirects and the marker does
-      not resolve, so nothing navigates off-site. A value reflected into the body but not
-      clearly in a redirect sink is reported as `reflected` - confirm the client-side
-      navigation in a browser (and judge OAuth-token or phishing impact). Results go to
-      client-redirect-tests. The judge (step 3) decides; an allow-listed or relative target
-      is a pass.
+      `/\marker`, `\marker`, `\\marker`, an encoded `//marker`) and reports
+      SUSPECTED-open-redirect when the marker comes back in a Location header, a meta
+      refresh, or a JS navigation sink (location/assign/replace/window.open). It does not
+      follow redirects and the marker does not resolve, so nothing navigates off-site. A
+      value reflected into the body but not clearly in a redirect sink is reported as
+      `reflected` - confirm the client-side navigation in a browser (and judge OAuth-token
+      or phishing impact). If the target is checked against an allow-list, also try by hand
+      a host that contains or ends with an allowed domain (`allowed.example.evil.test`,
+      `evil.test/allowed.example`), which a substring or suffix check lets through. Results
+      go to client-redirect-tests. The judge (step 3) decides; an allow-listed or relative
+      target is a pass.
     load_note: Sends crafted redirect values a WAF may flag; the marker host does not resolve, so nothing navigates off-site. Agree the test window with the owner.
   - summary: Judge client-side URL redirect
     evidence: [client-redirect-tests]

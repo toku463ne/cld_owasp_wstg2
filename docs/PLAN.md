@@ -19,6 +19,24 @@ Last updated: 2026-11-30
 | M8 | Deployment | **Done** (checked on Kali) | `scripts/setup-kali.sh`, nginx :8083, user services, backup, test tools from `catalog/tools.yaml` |
 | M9 | More automation | **In progress** (part 1 HAR analysis, part 2 HAR capture) | `src/wstg/har.py` (`wstg-har`), `src/wstg/capture.py` (`wstg capture`), wired into SESS-02/04/05, ATHN-01, CRYP-03 |
 
+### Accuracy review against the Tokumaru book (owner request): section A delivered
+Reviewed `book/tokumaru.txt` (徳丸本; a copyrighted reference, git-ignored, never committed)
+against all 94 scenarios and the active probes. Findings and the full proposal are in
+[`docs/accuracy-review-tokumaru.md`](accuracy-review-tokumaru.md): the catalog is already
+mature, so the book yields targeted refinements, not a rewrite. Section A (high-confidence,
+small) is implemented:
+- `inject.py` `cmd` pack (WSTG-INPV-12): added `&& sleep 5`, `|| sleep 5`, and a bare-newline
+  payload; argument/option injection (leading `-`, stopped by `--`) noted as a manual check.
+- `inject.py` `crlf` pack (WSTG-INPV-15): now tries CRLF, LF-only, CR-only and a header
+  continuation line, and names the shape in SUSPECTED-crlf.
+- `openredir.py` (WSTG-CLNT-04): added bare `\marker` and `\\marker` bypass shapes; the
+  whitelist substring/suffix bypass is noted as a manual sub-step.
+- `traversal.py` (WSTG-ATHZ-01): added an overlong-UTF-8 `../` payload (`%c0%ae%c0%af`).
+- Criteria/steps updated for INPV-12, INPV-15, CLNT-04, ATHZ-01. 926 tests pass.
+Open items: proposal sections B (XSS contexts + charset, upload, mail), C (criteria text:
+ATHN-03 attack variants, ATHZ role matrix, SESS-02/03 cookie integrity) and D (deep-read
+§4.14-4.17: deserialization/XXE, race/cache, Web API/CORS/JSON-hijacking, postMessage).
+
 ### M0 delivered
 - uv project (`src/wstg/`), Python 3.12, Flask + waitress, pytest.
 - Config from `WSTG_CONFIG` outside the repo; refuses config, evidence, or DB paths inside the repo (symlinks resolved).

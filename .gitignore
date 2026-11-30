@@ -7,3 +7,6 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# Reference book OCR (copyrighted; must not be committed)
+book/

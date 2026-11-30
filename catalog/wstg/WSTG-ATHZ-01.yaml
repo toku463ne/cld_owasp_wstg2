@@ -8,8 +8,8 @@ pass: >-
   reference outside the intended directory is refused.
 fail: >-
   A traversal sequence (../, ..\\), an absolute path, an encoded variant (%2e%2e%2f,
-  double-encoded %252e, ....//), or a trailing extension or null byte reads an
-  out-of-scope file, or an include parameter executes an arbitrary file.
+  double-encoded %252e, overlong UTF-8 %c0%ae%c0%af, ....//), or a trailing extension or
+  null byte reads an out-of-scope file, or an include parameter executes an arbitrary file.
 notes:
   - Record only that an out-of-scope file could be read; keep the content of any sensitive file to the minimum needed to prove it, as a path reference.
   - Use documentation paths only as a proof target where possible; do not pull real secrets out of the system.

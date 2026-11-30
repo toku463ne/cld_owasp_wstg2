@@ -32,8 +32,10 @@ steps:
     evidence: [http-smuggling-tests]
     operation: >-
       Response splitting is automated by agreement: Tools > Injection probe, pack "HTTP
-      response splitting probe (CRLF)". Into each parameter it appends a CRLF and a test
-      header and reports SUSPECTED-crlf when that header appears in the response, into
+      response splitting probe (CRLF)". Into each parameter it appends a test header behind
+      several line-break shapes - full CRLF, LF alone, CR alone (a server may strip only
+      "\r\n" and miss a lone 0x0A/0x0D), and a header continuation line - and reports
+      SUSPECTED-crlf, naming the shape, when that header appears in the response, into
       http-smuggling-tests. Request smuggling is not automated: separately send requests
       with conflicting Content-Length and Transfer-Encoding and compare the front-end and
       back-end responses for a discrepancy, by hand. The judge (step 3) decides.

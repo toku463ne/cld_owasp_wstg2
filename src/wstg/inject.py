@@ -121,7 +121,12 @@ PACKS: dict[str, Pack] = {
         boolean_pairs=[("*", "ZZnoSuchValueZZ")]),
     "cmd": Pack(
         "cmd", "OS command injection probe (time-based)", "WSTG-INPV-12", ["time"],
-        time_payloads=["; sleep 5", "| sleep 5", "& sleep 5", "$(sleep 5)", "`sleep 5`",
+        # Separators (;|&), command chaining (&& ||), a sub-shell / backticks, and a bare
+        # newline - a newline alone runs the next command in a shell (Tokumaru 4.11). Option
+        # injection (a value starting with '-', fixed with a '--' separator) is a distinct
+        # vector but has no generic timing signal, so it is judged by hand in INPV-12.
+        time_payloads=["; sleep 5", "| sleep 5", "& sleep 5", "&& sleep 5", "|| sleep 5",
+                       "$(sleep 5)", "`sleep 5`", "\nsleep 5",
                        "; ping -c 5 127.0.0.1", "& timeout /t 5"]),
     "ssi": Pack(
         "ssi", "Server-side includes probe", "WSTG-INPV-08", ["ssi"],
@@ -291,11 +296,23 @@ def probe(r: Req, name: str, pack: Pack, pause: float = 0, should_stop=lambda: F
 
     if "crlf" in pack.checks and pack.crlf:
         token = "wstg" + secrets.token_hex(3)
-        a = inject_one(r, name, f"\r\nX-Wstg-Inject: {token}")
-        sent += 1
-        if a.status is not None and any(token in (n or "") or token in (v or "") for n, v in a.headers):
-            return Finding(r, name, "SUSPECTED-crlf",
-                           f"CRLF payload injected a response header carrying {token}", sent)
+        # Try several line-break shapes: full CRLF, LF alone and CR alone (some servers
+        # strip only "\r\n" and miss a lone 0x0A/0x0D), and a header continuation line (a
+        # leading space folds onto the previous header) - each a known splitting bypass
+        # (Tokumaru 4.7). Report the first shape the server passes through.
+        shapes = [("CRLF", f"\r\nX-Wstg-Inject: {token}"),
+                  ("LF-only", f"\nX-Wstg-Inject: {token}"),
+                  ("CR-only", f"\rX-Wstg-Inject: {token}"),
+                  ("continuation", f"\r\n X-Wstg-Inject: {token}")]
+        for shape, suffix in shapes:
+            if should_stop():
+                break
+            wait()
+            a = inject_one(r, name, suffix)
+            sent += 1
+            if a.status is not None and any(token in (n or "") or token in (v or "") for n, v in a.headers):
+                return Finding(r, name, "SUSPECTED-crlf",
+                               f"{shape} payload injected a response header carrying {token}", sent)
 
     if "leak" in pack.checks and pack.fmt_leak:
         # Read-only: a unique marker followed by pointer/hex specifiers. If the component
