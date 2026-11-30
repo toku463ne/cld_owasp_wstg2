@@ -12,6 +12,7 @@ fail: >-
 notes:
   - Judge the authenticated session cookie; do not confuse it with CSRF or tracking cookies, which may have different needs. Report per cookie name.
   - The __Host- and __Secure- prefixes imply Secure and a tight scope; note whether they are used where appropriate.
+  - Secure also protects cookie integrity, not just secrecy: without it a network attacker can set the cookie over plain HTTP and it is then used on HTTPS, which enables session fixation even for a cookie-only session (see WSTG-SESS-03).
 finding_kinds: [cookie-without-secure, cookie-missing-httponly, cookie-weak-samesite, cookie-scope-broad]
 steps:
   - summary: Check the attributes of each anonymous Set-Cookie

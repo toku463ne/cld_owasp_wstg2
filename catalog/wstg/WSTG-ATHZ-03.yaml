@@ -13,6 +13,7 @@ fail: >-
 notes:
   - Record horizontal (another user) and vertical (a higher role) escalation separately; it makes the report clearer.
   - A JWT whose signature is not verified, or that accepts alg=none, is a common vertical escalation; check the token handling.
+  - A privilege flag may ride a POST hidden field or a cookie (usertype=admin), not just a query parameter; hiding a menu is not an authorization check, so also reach admin-only pages by guessing their name or a remembered URL. Judge against a role x function matrix.
 finding_kinds: [privilege-escalation]
 steps:
   - summary: Find values that carry a role or privilege (candidates)
@@ -26,7 +27,8 @@ steps:
     evidence: [privilege-escalation-tests]
     operation: >-
       With a low-privilege test account, change a value that marks the role or privilege
-      (a parameter, a cookie, or a JWT claim such as role or isAdmin, and check whether the
+      (a query parameter, a POST hidden field, a cookie, or a JWT claim such as role or
+      isAdmin, and check whether the
       JWT signature is verified or alg=none is accepted) to an administrator value and
       replay the request. Record each attempt in privilege-escalation-tests.
   - summary: Call higher-privilege functions and skip ownership checks (manual)

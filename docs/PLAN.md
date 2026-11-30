@@ -19,7 +19,7 @@ Last updated: 2026-11-30
 | M8 | Deployment | **Done** (checked on Kali) | `scripts/setup-kali.sh`, nginx :8083, user services, backup, test tools from `catalog/tools.yaml` |
 | M9 | More automation | **In progress** (part 1 HAR analysis, part 2 HAR capture) | `src/wstg/har.py` (`wstg-har`), `src/wstg/capture.py` (`wstg capture`), wired into SESS-02/04/05, ATHN-01, CRYP-03 |
 
-### Accuracy review against the Tokumaru book (owner request): sections A and B delivered
+### Accuracy review against the Tokumaru book (owner request): sections A, B and C delivered
 Reviewed `book/tokumaru.txt` (徳丸本; a copyrighted reference, git-ignored, never committed)
 against all 94 scenarios and the active probes. Findings and the full proposal are in
 [`docs/accuracy-review-tokumaru.md`](accuracy-review-tokumaru.md): the catalog is already
@@ -43,8 +43,11 @@ Section B (medium; XSS contexts, charset, upload, mail) is implemented:
 - Criteria/steps updated for INPV-01 (contexts + charset), BUSL-08/09 (double extension,
   served-as-HTML download, SVG/PDF-FormCalc specimens, store-outside-web-root pass) and
   INPV-10 (exact CRLF/body/MIME payloads + mail()/mb_send_mail 5th-arg → OS-command note).
-Open items: proposal sections C (criteria text: ATHN-03 attack variants, ATHZ role matrix,
-SESS-02/03 cookie integrity) and D (deep-read §4.14-4.17: deserialization/XXE, race/cache,
+Section C (criteria text only) is implemented: ATHN-03 (per-name lockout does not stop
+reverse brute force / spray / credential stuffing / joe accounts), ATHZ-03/04 (role or
+reference in a POST hidden field or cookie; menu-hiding is not authz; role x function
+matrix) and SESS-02 (Secure = cookie integrity, fixation even for cookie-only sessions).
+Open item: proposal section D (deep-read §4.14-4.17: deserialization/XXE, race/cache,
 Web API/CORS/JSON-hijacking, postMessage).
 
 ### M0 delivered

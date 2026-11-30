@@ -14,6 +14,7 @@ fail: >-
 notes:
   - This test deliberately locks an account. Use a dedicated test account only, never a real or shared one, and start with a few attempts.
   - Record the release condition (time or administrator) and whether the limit is per user name or per IP; a CAPTCHA that cannot be automated is also a valid control to record.
+  - Per-user-name lockout does not stop reverse brute force (one password, many names), password spray, credential stuffing, or joe accounts (name == password); those need a password policy, login-failure-rate monitoring, or 2FA.
 finding_kinds: [weak-lockout]
 steps:
   - summary: Note the login points to test and any protection already visible
@@ -45,4 +46,5 @@ steps:
       guessing is possible, or when an alternative channel skips the limit; note separately
       if the lockout is so easily triggered on an attacker-controlled key that it enables
       denial of service; pass when a limit applies and has a sensible release; "-" when
-      lockout-tests is missing.
+      lockout-tests is missing. Note that per-name lockout alone does not cover reverse
+      brute force, password spray, credential stuffing, or joe accounts.

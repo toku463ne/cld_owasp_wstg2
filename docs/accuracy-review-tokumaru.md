@@ -130,7 +130,14 @@ Shift_JIS lead-byte reflection payload stays a manual check (non-UTF-8 pages onl
 
 ---
 
-## C. Guidance / judgment (criteria & step text, no probe)
+## C. Guidance / judgment (criteria & step text, no probe) — DONE
+
+Implemented (text only): ATHN-03 now notes that per-name lockout does not stop reverse
+brute force / spray / credential stuffing / joe accounts (note + judge); ATHZ-03/04 note
+that a role or object reference may ride a POST hidden field or cookie, that hiding a menu
+is not an authz check (reach admin pages by name-guessing), and to judge against a
+role x function matrix; SESS-02 notes Secure protects cookie integrity (overwrite over
+HTTP), enabling fixation even for a cookie-only session, cross-linking SESS-03.
 
 ### C1. ATHN-03 lockout — name the attacks simple lockout does NOT stop
 - **Book** §5.1.2. Per-ID lockout stops classic brute force/dictionary but **not**: reverse brute force

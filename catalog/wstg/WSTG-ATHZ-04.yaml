@@ -11,7 +11,7 @@ fail: >-
   read, update, or delete their data, through any method or representation.
 notes:
   - Test update and delete references too, not only reads, and keep it between dedicated test accounts; never touch real data.
-  - Check that the ownership check is consistent across methods (GET, POST, JSON body, multipart) and representations.
+  - Check that the ownership check is consistent across methods (GET, POST, JSON body, multipart) and representations; the reference may also ride a POST hidden field or a cookie, not just the URL or query.
 finding_kinds: [insecure-direct-object-reference]
 steps:
   - summary: Find object-reference parameters and path segments (candidates)
