@@ -26,7 +26,7 @@ mutating: it needs --agree, stays out of the read-only recon run, and ramps only
 No-active-defence is not automatically a fail - passive logging may still catch it; the
 per-WSTG judge reads this together with monitoring-answer.
 
-    wstg-misuse --base URL [--har DIR] (--list | --request N) [--burst N] [--bot-ua]
+    wstg-misuse --base URL [--har DIR] (--list | --request N [--request M ...]) [--burst N] [--bot-ua]
                 [--pause S] [--agree] [--stop-file F]
 """
 from __future__ import annotations
@@ -154,7 +154,9 @@ def run(args) -> int:
             print("\n(no request in har-browse: collect a capture first)")
         return 0
 
-    if not 1 <= (args.request or 0) <= len(reqs):
+    chosen = args.request if isinstance(args.request, list) else [args.request] if args.request else []
+    chosen = list(dict.fromkeys(chosen))
+    if not chosen or any(not 1 <= (n or 0) <= len(reqs) for n in chosen):
         print(f"--request must be 1..{len(reqs)} (run --list)", file=sys.stderr)
         return 2
     burst = max(2, min(args.burst, MAX_BURST))
@@ -164,8 +166,31 @@ def run(args) -> int:
         return 2
 
     stop = Path(args.stop_file) if args.stop_file else None
-    r = reqs[args.request - 1]
-    path = harmod._template(urlsplit(r.url).path) or "/"
+    verdicts: list[tuple[int, str, str]] = []
+    for k, n in enumerate(chosen):
+        if stop and stop.is_file():
+            print(f"\n# stopped: {len(chosen) - k} selected request(s) not probed.")
+            break
+        if len(chosen) > 1:
+            print(f"\n{'=' * 8} request #{n} ({k + 1}/{len(chosen)}) {'=' * 8}", flush=True)
+        r = reqs[n - 1]
+        path = harmod._template(urlsplit(r.url).path) or "/"
+        verdicts.append((n, f"{r.method} {path}", _probe_one(args, base, r, path, burst, stop)))
+        if args.pause and k + 1 < len(chosen):
+            time.sleep(args.pause)
+
+    if len(chosen) > 1 and verdicts:
+        print(f"\n# summary: {len(verdicts)} request(s) probed")
+        for n, label, v in verdicts:
+            print(f"    #{n} {label} : {v}")
+    if verdicts and all(v == "no-answer" for _, _, v in verdicts):
+        return 4
+    return 0
+
+
+def _probe_one(args, base: str, r, path: str, burst: int, stop: Path | None) -> str:
+    """Probe one captured request; print its lines and verdict; return the verdict name
+    (or "no-answer")."""
     print(f"# misuse probe on {urlsplit(base).hostname}: {r.method} {path} (role {r.role or 'anonymous'}), "
           f"a burst of {burst} rapid requests" + (f"; ~{args.pause}s apart" if args.pause else "") + ".")
     print("# looking for a client-observable defence (429/503, Retry-After, a 403 block, a challenge page, "
@@ -193,7 +218,8 @@ def run(args) -> int:
 
     if not answered and onset is None:
         print("\nno request got an answer; check the scope and the capture.", file=sys.stderr)
-        return 4
+        print("\n# verdict: no-answer - no request got an answer")
+        return "no-answer"
 
     if onset:
         verdict = ("active-defence-observed", f"a defensive response appeared at request #{onset[0]} "
@@ -203,6 +229,7 @@ def run(args) -> int:
                    "challenge/drop; no client-observable rate limit or block. Passive logging may still catch it "
                    "(see monitoring-answer) - that is not visible here.")
     print(f"\n# verdict: {verdict[0]} - {verdict[1]}")
+    result = verdict[0]
 
     if args.bot_ua:
         print("# bot-UA check: one request as a browser vs one as an obvious scanner User-Agent.", flush=True)
@@ -215,9 +242,11 @@ def run(args) -> int:
         nd = defence_signal(normal.status, normal.status is not None, normal)
         sd = defence_signal(normal.status, True, scanner)
         if sd and not nd:
+            result += " + bot-defence-observed"
             print(f"\n# verdict: bot-defence-observed - the scanner User-Agent was met with {sd} "
                   "while the browser was not; the app treats an obvious bot differently.")
         elif _sig(normal) == _sig(scanner) and _sig(normal) is not None:
+            result += " + SUSPECTED-no-bot-defence"
             print("\n# verdict: SUSPECTED-no-bot-defence - the scanner User-Agent got the same response as a "
                   "browser; no User-Agent-based bot defence observed.")
         else:
@@ -226,7 +255,7 @@ def run(args) -> int:
     print("# Record it in misuse-defense-tests, and keep the owner's monitoring/alerting answer in "
           "monitoring-answer. The judge (step 2) reads both; no active defence alone is not a fail if passive "
           "detection fired.")
-    return 0
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -234,7 +263,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--base", required=True, help="base URL (the only host contacted)")
     ap.add_argument("--har", help="har-browse evidence folder (the captured request and its session)")
     ap.add_argument("--list", action="store_true", help="list candidate requests, send nothing")
-    ap.add_argument("--request", type=int, metavar="N", help="1-based request to burst (see --list)")
+    ap.add_argument("--request", type=int, metavar="N", action="append",
+                    help="1-based request to burst (see --list); repeat the option to probe several in turn")
     ap.add_argument("--burst", type=int, default=DEFAULT_BURST,
                     help=f"requests to send rapidly (2..{MAX_BURST}, default {DEFAULT_BURST})")
     ap.add_argument("--bot-ua", action="store_true", help="also compare a browser vs a scanner User-Agent")

@@ -33,8 +33,8 @@ steps:
     evidence: [process-timing-tests]
     operation: >-
       Automated by agreement (mutating): Tools > Race probe (`wstg-timing race`). In a
-      time-dependent function (booking, stock, coupon, withdrawal), it takes one captured
-      state-changing request and fires several identical copies concurrently (a barrier
+      time-dependent function (booking, stock, coupon, withdrawal), it takes the captured
+      state-changing requests you tick and, for each in turn, fires several identical copies concurrently (a barrier
       releases them at once), groups the answers by status/size/body-hash, and reports
       SUSPECTED-double-apply when more than one concurrent request succeeded - a one-time
       guard that is not atomic - vs single-success when only one did. It reuses the captured

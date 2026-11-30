@@ -55,10 +55,12 @@ def _base_args(cfg: Config, t: tmod.Target, base_url: str) -> list[str]:
     return argv
 
 
-def command(cfg: Config, t: tmod.Target, base_url: str, request: int, burst: int,
+def command(cfg: Config, t: tmod.Target, base_url: str, requests: list[int], burst: int,
             bot_ua: bool, stop_file: Path) -> list[str]:
-    argv = _base_args(cfg, t, base_url) + ["--request", str(request), "--burst", str(burst),
-                                           "--agree", "--stop-file", str(stop_file)]
+    argv = _base_args(cfg, t, base_url)
+    for n in requests:
+        argv += ["--request", str(n)]
+    argv += ["--burst", str(burst), "--agree", "--stop-file", str(stop_file)]
     if bot_ua:
         argv.append("--bot-ua")
     if cfg.pause:
@@ -106,7 +108,7 @@ def mark_added(cfg: Config, t: tmod.Target) -> None:
     (folder(cfg, t) / "added").write_text(dbmod.utcnow())
 
 
-def start(cfg: Config, t: tmod.Target, *, base_url: str, request: int, burst: int,
+def start(cfg: Config, t: tmod.Target, *, base_url: str, requests: list[int], burst: int,
           bot_ua: bool, actor: str, discard: bool = False, popen=subprocess.Popen) -> dict:
     cur = status(cfg, t)
     if cur and cur["running"]:
@@ -114,20 +116,23 @@ def start(cfg: Config, t: tmod.Target, *, base_url: str, request: int, burst: in
     if cur and cur.get("finished") and not cur.get("added") and not discard:
         raise MisuseRunError(f"the previous result is not saved yet. Add it to {EVIDENCE} first, "
                              "or tick 'discard the previous result' to overwrite it.")
+    if not requests:
+        raise MisuseRunError("pick at least one request")
     burst = max(2, min(burst, MAX_BURST))
     d = folder(cfg, t)
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
     (d / "stop").unlink(missing_ok=True)
     (d / "added").unlink(missing_ok=True)
     log = d / "misuse.log"
-    argv = command(cfg, t, base_url, request, burst, bot_ua, d / "stop")
-    label = f"request #{request} x{burst}" + (" +bot-ua" if bot_ua else "")
+    argv = command(cfg, t, base_url, requests, burst, bot_ua, d / "stop")
+    label = (f"request #{requests[0]}" if len(requests) == 1
+             else f"{len(requests)} requests (#{', #'.join(map(str, requests))})") + f" x{burst}" + (" +bot-ua" if bot_ua else "")
     with open(log, "w") as fh:
         fh.write(f"# started {dbmod.utcnow()} by {actor}: {label}\n")
         fh.flush()
         proc = popen(argv, stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
                      env=proxy_env(cfg), start_new_session=True, close_fds=True)
-    st = {"pid": proc.pid, "inputs": provenance.from_argv(cfg, argv), "request": request, "burst": burst, "bot_ua": bot_ua,
+    st = {"pid": proc.pid, "inputs": provenance.from_argv(cfg, argv), "requests": requests, "burst": burst, "bot_ua": bot_ua,
           "label": label, "actor": actor, "base_url": base_url,
           "started": dbmod.utcnow(), "started_ts": time.time()}
     (d / "state.json").write_text(json.dumps(st))

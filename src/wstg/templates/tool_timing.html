@@ -2,9 +2,9 @@
 {% block head_extra %}{% if st and st.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block content %}
 <h3><a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> › Race probe</h3>
-<p class="muted">WSTG-BUSL-04 step 2 (the timing-window / race half). It takes one state-changing request from the
-  logged-in <a href="{{ url_for('evidence_page', name=target.name, eid='har-browse') }}">capture</a> and fires several
-  identical copies <b>concurrently</b> (a barrier releases them at once), then groups the answers by status, size, and
+<p class="muted">WSTG-BUSL-04 step 2 (the timing-window / race half). It takes the state-changing requests you tick from the
+  logged-in <a href="{{ url_for('evidence_page', name=target.name, eid='har-browse') }}">capture</a> and, for each one in
+  turn, fires several identical copies <b>concurrently</b> (a barrier releases them at once), then groups the answers by status, size, and
   a body hash and reports <b>SUSPECTED-double-apply</b> when more than one concurrent request succeeded &mdash; a
   one-time guard (redeem a coupon, withdraw, book the last seat) that is not atomic. It reuses the captured session and
   contacts only this host. <b>A race actually performs the action</b>, several times at once, so this evidence is
@@ -43,20 +43,23 @@
 {% if cands %}
 <form method="post" class="stack" action="{{ url_for('tool_timing_start', name=target.name) }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <p class="muted small">Pick the one-time state-changing request to race:</p>
+  <p class="muted small">Tick the one-time state-changing requests to race (at least one). They are raced one after
+    another &mdash; one concurrent burst per request, never two requests at once &mdash; and Stop skips the rest.</p>
+  <p><button type="button" data-toggle="request" data-state="on">Check all</button>
+    <button type="button" data-toggle="request" data-state="off">Uncheck all</button></p>
   <table class="index">
-    <tr><th></th><th>Request</th><th>Params</th></tr>
+    <tr><th></th><th>#</th><th>Request</th><th>Params</th></tr>
     {% for c in cands %}
-    <tr><td><input type="radio" name="request" value="{{ c.n }}"{% if loop.first %} checked{% endif %}></td>
-      <td class="nowrap"><code>{{ c.path }}</code></td><td class="small">{{ c.params }}</td></tr>
+    <tr><td><input type="checkbox" name="request" value="{{ c.n }}" id="r-{{ c.n }}"></td><td>{{ c.n }}</td>
+      <td class="nowrap"><label for="r-{{ c.n }}"><code>{{ c.path }}</code></label></td><td class="small">{{ c.params }}</td></tr>
     {% endfor %}
   </table>
-  <label>Concurrent copies <input type="number" name="count" value="{{ default_count }}" min="2" max="{{ max_count }}" style="width:5em"></label>
+  <label>Concurrent copies per request <input type="number" name="count" value="{{ default_count }}" min="2" max="{{ max_count }}" style="width:5em"></label>
   {% if st and st.finished and not st.added %}
   <label><input type="checkbox" name="discard" value="1"> Discard the previous (unsaved) result and start a new one.</label>
   {% endif %}
   <label><input type="checkbox" name="agree" value="1"> The owner agreed; this is test data that can be rolled back.</label>
-  <div><button>Race the selected request</button></div>
+  <div><button>Race the selected requests</button></div>
 </form>
 {% else %}
 <div class="warnbox">No state-changing request found in the capture.</div>

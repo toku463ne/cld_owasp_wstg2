@@ -31,8 +31,8 @@ REAL = limitrun.command
 def sleeper(monkeypatch):
     seen = []
 
-    def command(cfg, t, base_url, request, repeat, reset_session, stop_file):
-        seen.append(REAL(cfg, t, base_url, request, repeat, reset_session, stop_file))
+    def command(cfg, t, base_url, requests, repeat, reset_session, stop_file):
+        seen.append(REAL(cfg, t, base_url, requests, repeat, reset_session, stop_file))
         return ["sleep", "30"]
     monkeypatch.setattr(limitrun, "command", command)
     return seen
@@ -45,10 +45,10 @@ def post(client, path, **data):
 
 def test_command_builds(cfg, web_site):
     d = limitrun.folder(cfg, web_site)
-    argv = limitrun.command(cfg, web_site, "https://www.example.com", 3, 10, True, d / "stop")
+    argv = limitrun.command(cfg, web_site, "https://www.example.com", [3, 4], 10, True, d / "stop")
     assert "--agree" in argv and "--reset-session" in argv
     assert "--request" in argv and "3" in argv and "--repeat" in argv and "10" in argv
-    argv2 = limitrun.command(cfg, web_site, "https://www.example.com", 1, 5, False, d / "stop")
+    argv2 = limitrun.command(cfg, web_site, "https://www.example.com", [1, 4], 5, False, d / "stop")
     assert "--reset-session" not in argv2
 
 
@@ -68,14 +68,20 @@ def test_web_start_needs_candidates(admin_client, cfg, web_site, sleeper):
 def test_web_start_runs(admin_client, cfg, web_site, sleeper, monkeypatch):
     (tm.evidence_dir(cfg, web_site) / "har-browse" / "latest").mkdir(parents=True)
     monkeypatch.setattr(limitrun, "candidates",
-                        lambda *a, **k: [{"n": 1, "path": "POST /vote", "params": "params=poll"}])
+                        lambda *a, **k: [{"n": 1, "path": "POST /vote", "params": "params=poll"},
+                                         {"n": 3, "path": "POST /redeem", "params": "params=code"}])
     post(admin_client, "/t/www.example.com/tools/limit/start", request="1", repeat="5")   # no agree -> refused
     assert not sleeper
     post(admin_client, "/t/www.example.com/tools/limit/start", agree="1", request="2", repeat="5")  # bad request
     assert not sleeper
-    r = post(admin_client, "/t/www.example.com/tools/limit/start", agree="1", request="1", repeat="7", reset="1")
+    post(admin_client, "/t/www.example.com/tools/limit/start", agree="1", repeat="5")  # none ticked
+    assert not sleeper
+    r = admin_client.post("/t/www.example.com/tools/limit/start", data={"csrf": csrf_of(admin_client), "agree": "1",
+                          "request": ["1", "3"], "repeat": "7", "reset": "1"})
     assert r.status_code == 302
     try:
+        assert sleeper[0].count("--request") == 2
+        assert "2 requests" in limitrun.status(cfg, web_site)["label"]
         assert "--repeat" in sleeper[0] and "7" in sleeper[0] and "--reset-session" in sleeper[0]
         page = admin_client.get("/t/www.example.com/tools/limit").get_data(as_text=True)
         assert "running" in page and ">Stop</button>" in page
@@ -105,9 +111,9 @@ def test_start_refuses_unsaved_result(cfg, web_site):
     (d / "limit.log").write_text("# started\n# verdict: limit-observed\n")
     assert limitrun.status(cfg, web_site)["finished"]
     with pytest.raises(limitrun.LimitRunError, match="not saved"):
-        limitrun.start(cfg, web_site, base_url="https://www.example.com", request=1, repeat=5,
+        limitrun.start(cfg, web_site, base_url="https://www.example.com", requests=[1], repeat=5,
                        reset_session=False, actor="a")
-    limitrun.start(cfg, web_site, base_url="https://www.example.com", request=1, repeat=5,
+    limitrun.start(cfg, web_site, base_url="https://www.example.com", requests=[1], repeat=5,
                    reset_session=False, actor="a", discard=True)
     limitrun.kill(cfg, web_site)
 
@@ -121,7 +127,7 @@ def test_start_passes_proxy_env(cfg, web_site):
         def __init__(self, argv, **kw):
             seen["env"] = kw.get("env")
             self.pid = 424242
-    limitrun.start(paced, web_site, base_url="https://www.example.com", request=1, repeat=5,
+    limitrun.start(paced, web_site, base_url="https://www.example.com", requests=[1], repeat=5,
                    reset_session=False, actor="a", popen=FakePopen)
     assert seen["env"]["http_proxy"] == "http://127.0.0.1:3128"
 

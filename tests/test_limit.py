@@ -5,6 +5,7 @@ import argparse
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -191,3 +192,45 @@ def test_bodies_not_printed(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "applied-ok-xyz" not in out        # response body never printed
     assert "200, " in out                       # per-use status/size is printed
+
+
+def _add_entry(har_dir, url):
+    p = next((Path(har_dir) / "items").glob("*.har"))
+    doc = json.loads(p.read_text())
+    e = json.loads(json.dumps(doc["log"]["entries"][0]))
+    e["request"]["url"] = url
+    doc["log"]["entries"].append(e)
+    p.write_text(json.dumps(doc))
+
+
+def test_several_requests_in_turn(tmp_path, capsys):
+    srv, base = _serve(NoLimitApp)
+    har = _har(tmp_path, base)
+    _add_entry(har, base + "/vote2")
+    try:
+        rc = limit.run(_args(base, har, request=[1, 2], repeat=3))
+    finally:
+        srv.shutdown()
+    out = capsys.readouterr().out
+    assert rc == 0 and out.count("# verdict: SUSPECTED-no-limit") == 2
+    assert "# summary: 2 request(s) probed" in out and "#2 " in out
+
+
+def test_stop_file_skips_the_rest(tmp_path, capsys, monkeypatch):
+    srv, base = _serve(NoLimitApp)
+    har = _har(tmp_path, base)
+    _add_entry(har, base + "/vote2")
+    stop = tmp_path / "stop"
+    real = limit._probe_one
+
+    def once(*a, **k):
+        res = real(*a, **k)
+        stop.write_text("stop")
+        return res
+    monkeypatch.setattr(limit, "_probe_one", once)
+    try:
+        rc = limit.run(_args(base, har, request=[1, 2], repeat=3, stop_file=str(stop)))
+    finally:
+        srv.shutdown()
+    out = capsys.readouterr().out
+    assert rc == 0 and "1 selected request(s) not probed" in out

@@ -31,8 +31,8 @@ REAL = misuserun.command
 def sleeper(monkeypatch):
     seen = []
 
-    def command(cfg, t, base_url, request, burst, bot_ua, stop_file):
-        seen.append(REAL(cfg, t, base_url, request, burst, bot_ua, stop_file))
+    def command(cfg, t, base_url, requests, burst, bot_ua, stop_file):
+        seen.append(REAL(cfg, t, base_url, requests, burst, bot_ua, stop_file))
         return ["sleep", "30"]
     monkeypatch.setattr(misuserun, "command", command)
     return seen
@@ -45,10 +45,10 @@ def post(client, path, **data):
 
 def test_command_builds(cfg, web_site):
     d = misuserun.folder(cfg, web_site)
-    argv = misuserun.command(cfg, web_site, "https://www.example.com", 2, 40, True, d / "stop")
+    argv = misuserun.command(cfg, web_site, "https://www.example.com", [2, 4], 40, True, d / "stop")
     assert "--agree" in argv and "--bot-ua" in argv
     assert "--request" in argv and "2" in argv and "--burst" in argv and "40" in argv
-    assert "--bot-ua" not in misuserun.command(cfg, web_site, "https://www.example.com", 1, 30, False, d / "stop")
+    assert "--bot-ua" not in misuserun.command(cfg, web_site, "https://www.example.com", [1, 4], 30, False, d / "stop")
 
 
 def test_web_page_and_guards(admin_client, guest_client, cfg, web_site):
@@ -67,14 +67,20 @@ def test_web_start_needs_candidates(admin_client, cfg, web_site, sleeper):
 def test_web_start_runs(admin_client, cfg, web_site, sleeper, monkeypatch):
     (tm.evidence_dir(cfg, web_site) / "har-browse" / "latest").mkdir(parents=True)
     monkeypatch.setattr(misuserun, "candidates",
-                        lambda *a, **k: [{"n": 1, "path": "GET /dashboard", "params": "params=-"}])
+                        lambda *a, **k: [{"n": 1, "path": "GET /dashboard", "params": "params=-"},
+                                         {"n": 3, "path": "GET /search", "params": "params=q"}])
     post(admin_client, "/t/www.example.com/tools/misuse/start", request="1", burst="10")   # no agree -> refused
     assert not sleeper
     post(admin_client, "/t/www.example.com/tools/misuse/start", agree="1", request="2", burst="10")  # bad request
     assert not sleeper
-    r = post(admin_client, "/t/www.example.com/tools/misuse/start", agree="1", request="1", burst="25", bot_ua="1")
+    post(admin_client, "/t/www.example.com/tools/misuse/start", agree="1", burst="5")  # none ticked
+    assert not sleeper
+    r = admin_client.post("/t/www.example.com/tools/misuse/start", data={"csrf": csrf_of(admin_client), "agree": "1",
+                          "request": ["1", "3"], "burst": "25", "bot_ua": "1"})
     assert r.status_code == 302
     try:
+        assert sleeper[0].count("--request") == 2
+        assert "2 requests" in misuserun.status(cfg, web_site)["label"]
         assert "--burst" in sleeper[0] and "25" in sleeper[0] and "--bot-ua" in sleeper[0]
         page = admin_client.get("/t/www.example.com/tools/misuse").get_data(as_text=True)
         assert "running" in page and ">Stop</button>" in page
@@ -104,9 +110,9 @@ def test_start_refuses_unsaved_result(cfg, web_site):
     (d / "misuse.log").write_text("# started\n# verdict: active-defence-observed\n")
     assert misuserun.status(cfg, web_site)["finished"]
     with pytest.raises(misuserun.MisuseRunError, match="not saved"):
-        misuserun.start(cfg, web_site, base_url="https://www.example.com", request=1, burst=10,
+        misuserun.start(cfg, web_site, base_url="https://www.example.com", requests=[1], burst=10,
                         bot_ua=False, actor="a")
-    misuserun.start(cfg, web_site, base_url="https://www.example.com", request=1, burst=10,
+    misuserun.start(cfg, web_site, base_url="https://www.example.com", requests=[1], burst=10,
                     bot_ua=False, actor="a", discard=True)
     misuserun.kill(cfg, web_site)
 
@@ -120,7 +126,7 @@ def test_start_passes_proxy_env(cfg, web_site):
         def __init__(self, argv, **kw):
             seen["env"] = kw.get("env")
             self.pid = 424242
-    misuserun.start(paced, web_site, base_url="https://www.example.com", request=1, burst=10,
+    misuserun.start(paced, web_site, base_url="https://www.example.com", requests=[1], burst=10,
                     bot_ua=False, actor="a", popen=FakePopen)
     assert seen["env"]["http_proxy"] == "http://127.0.0.1:3128"
 

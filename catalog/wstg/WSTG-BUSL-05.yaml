@@ -24,7 +24,7 @@ steps:
     evidence: [function-limit-tests]
     operation: >-
       Automated by agreement (mutating): Tools > Usage-limit probe (`wstg-limit`). It takes
-      the request from step 1 and sends it the same way several times in a row, watching the
+      the request(s) from step 1 you tick and sends each, in turn, the same way several times in a row, watching the
       response signature (status/size/body-hash, bodies not printed): when every response
       matches the first it reports SUSPECTED-no-limit (nothing stopped the repetition), and
       when the response changes at use #k the server looks like it started refusing there.

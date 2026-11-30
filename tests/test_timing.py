@@ -237,6 +237,42 @@ def test_race_request_out_of_range(tmp_path, capsys):
     assert rc == 2 and "--request must be" in capsys.readouterr().err
 
 
+def test_race_several_requests_in_turn(tmp_path, capsys):
+    srv, base = _serve(DoubleApplyApp)
+    try:
+        rc = timing.run_race(_race_args(base, _har(tmp_path, base), request=[1, 1], count=4))
+    finally:
+        srv.shutdown()
+    out = capsys.readouterr().out
+    assert rc == 0 and out.count("# verdict:") == 1          # duplicates collapse to one burst
+
+
+def test_race_stop_file_between_requests(tmp_path, capsys, monkeypatch):
+    srv, base = _serve(DoubleApplyApp)
+    stop = tmp_path / "stop"
+    real = timing._race_one
+
+    def once(*a, **k):
+        stop.write_text("stop")
+        return real(*a, **k)
+    har = _har(tmp_path, base)
+    import json as _j
+    p = tmp_path / "har-browse" / "items" / "001-user-20260101.har"
+    doc = _j.loads(p.read_text())
+    e2 = _j.loads(_j.dumps(doc["log"]["entries"][0]))
+    e2["request"]["url"] = base + "/order/place"
+    doc["log"]["entries"].append(e2)
+    p.write_text(_j.dumps(doc))
+    monkeypatch.setattr(timing, "_race_one", once)
+    try:
+        rc = timing.run_race(_race_args(base, har, request=[1, 2], count=3, stop_file=str(stop)))
+    finally:
+        srv.shutdown()
+    out = capsys.readouterr().out
+    assert rc == 0 and out.count("# verdict:") == 1
+    assert "1 selected request(s) not raced" in out and "# summary: 1 request(s) raced" in out
+
+
 def test_race_does_not_print_bodies(tmp_path, capsys):
     srv, base = _serve(DoubleApplyApp)
     try:

@@ -1,7 +1,8 @@
 """Start and stop a background `wstg-timing race` probe from the web (Tools tab > Race
 probe, WSTG-BUSL-04 step 2). A race fires concurrent copies of one captured state-changing
 request and actually performs the action, so it runs only by agreement, as a background
-process. One run per target at a time.
+process. Several requests can be selected; they are raced in turn (one burst per request).
+One run per target at a time.
 
 State lives in `<evidence root>/<target>/_timing/`: state.json, timing.log, stop, added.
 """
@@ -55,9 +56,12 @@ def _base_args(cfg: Config, t: tmod.Target, base_url: str) -> list[str]:
     return argv
 
 
-def command(cfg: Config, t: tmod.Target, base_url: str, request: int, count: int, stop_file: Path) -> list[str]:
-    return _base_args(cfg, t, base_url) + ["--request", str(request), "--count", str(count),
-                                           "--agree", "--stop-file", str(stop_file)]
+def command(cfg: Config, t: tmod.Target, base_url: str, requests: list[int], count: int,
+            stop_file: Path) -> list[str]:
+    argv = _base_args(cfg, t, base_url)
+    for n in requests:
+        argv += ["--request", str(n)]
+    return argv + ["--count", str(count), "--agree", "--stop-file", str(stop_file)]
 
 
 def candidates(cfg: Config, t: tmod.Target, base_url: str) -> list[dict]:
@@ -100,7 +104,7 @@ def mark_added(cfg: Config, t: tmod.Target) -> None:
     (folder(cfg, t) / "added").write_text(dbmod.utcnow())
 
 
-def start(cfg: Config, t: tmod.Target, *, base_url: str, request: int, count: int, actor: str,
+def start(cfg: Config, t: tmod.Target, *, base_url: str, requests: list[int], count: int, actor: str,
           discard: bool = False, popen=subprocess.Popen) -> dict:
     cur = status(cfg, t)
     if cur and cur["running"]:
@@ -108,20 +112,23 @@ def start(cfg: Config, t: tmod.Target, *, base_url: str, request: int, count: in
     if cur and cur.get("finished") and not cur.get("added") and not discard:
         raise TimingRunError(f"the previous result is not saved yet. Add it to {EVIDENCE} first, "
                              "or tick 'discard the previous result' to overwrite it.")
+    if not requests:
+        raise TimingRunError("pick at least one request to race")
     count = max(2, min(count, MAX_COUNT))
     d = folder(cfg, t)
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
     (d / "stop").unlink(missing_ok=True)
     (d / "added").unlink(missing_ok=True)
     log = d / "timing.log"
-    argv = command(cfg, t, base_url, request, count, d / "stop")
-    label = f"request #{request} x{count}"
+    argv = command(cfg, t, base_url, requests, count, d / "stop")
+    label = (f"request #{requests[0]}" if len(requests) == 1
+             else f"{len(requests)} requests (#{', #'.join(map(str, requests))})") + f" x{count}"
     with open(log, "w") as fh:
         fh.write(f"# started {dbmod.utcnow()} by {actor}: {label}\n")
         fh.flush()
         proc = popen(argv, stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
                      env=proxy_env(cfg), start_new_session=True, close_fds=True)
-    st = {"pid": proc.pid, "inputs": provenance.from_argv(cfg, argv), "request": request, "count": count, "label": label, "actor": actor,
+    st = {"pid": proc.pid, "inputs": provenance.from_argv(cfg, argv), "requests": requests, "count": count, "label": label, "actor": actor,
           "base_url": base_url, "started": dbmod.utcnow(), "started_ts": time.time()}
     (d / "state.json").write_text(json.dumps(st))
     return st

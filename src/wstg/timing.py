@@ -27,7 +27,11 @@ request succeeded - a one-time guard that is not atomic. It actually performs th
 so it needs --agree and test data that can be rolled back; the per-WSTG judge confirms the
 business effect. Bodies are never printed (they may hold data).
 
-    wstg-timing race --base URL [--har DIR] (--list | --request N) [--count C] [--agree] [--stop-file F]
+    wstg-timing race --base URL [--har DIR] (--list | --request N [--request M ...]) [--count C]
+                     [--agree] [--stop-file F]
+
+Several --request values race each chosen request in turn (one concurrent burst per
+request, never two requests at once); the stop file is checked before each burst.
 """
 from __future__ import annotations
 
@@ -261,7 +265,9 @@ def run_race(args) -> int:
             print("\n(no state-changing request in har-browse: collect a logged-in capture first)")
         return 0
 
-    if not 1 <= (args.request or 0) <= len(reqs):
+    chosen = args.request if isinstance(args.request, list) else [args.request] if args.request else []
+    chosen = list(dict.fromkeys(chosen))
+    if not chosen or any(not 1 <= (n or 0) <= len(reqs) for n in chosen):
         print(f"--request must be 1..{len(reqs)} (run --list)", file=sys.stderr)
         return 2
     count = max(2, min(args.count, MAX_RACE_COUNT))
@@ -269,12 +275,31 @@ def run_race(args) -> int:
         print("a race fires concurrent state-changing requests and actually performs the action; "
               "pass --agree to confirm the owner agreed and the data can be rolled back", file=sys.stderr)
         return 2
-    if args.stop_file and Path(args.stop_file).is_file():
-        print("# stop file present before firing; nothing sent.")
-        return 0
 
-    r = reqs[args.request - 1]
-    path = harmod._template(urlsplit(r.url).path) or "/"
+    verdicts: list[tuple[int, str, str]] = []
+    for i, n in enumerate(chosen):
+        if args.stop_file and Path(args.stop_file).is_file():
+            print("# stop file present before firing; nothing sent." if i == 0 else
+                  f"\n# stopped: {len(chosen) - i} selected request(s) not raced.")
+            break
+        if len(chosen) > 1:
+            print(f"\n{'=' * 8} request #{n} ({i + 1}/{len(chosen)}) {'=' * 8}")
+        r = reqs[n - 1]
+        path = harmod._template(urlsplit(r.url).path) or "/"
+        verdicts.append((n, f"{r.method} {path}", _race_one(base, r, path, count)))
+
+    if len(chosen) > 1 and verdicts:
+        print(f"\n# summary: {len(verdicts)} request(s) raced, {count} concurrent copies each")
+        for n, label, v in verdicts:
+            print(f"    #{n} {label} : {v}")
+    if verdicts and all(v == "no-answer" for _, _, v in verdicts):
+        return 4
+    return 0
+
+
+def _race_one(base: str, r, path: str, count: int) -> str:
+    """Race one captured request; print its groups and verdict; return the verdict name
+    (or "no-answer")."""
     print(f"# timing-window / race on {urlsplit(base).hostname}: {r.method} {path} "
           f"(role {r.role or 'anonymous'}), {count} identical requests fired concurrently.")
     print("# a correct one-time guard lets ONE succeed and rejects the rest; several successes "
@@ -286,7 +311,8 @@ def run_race(args) -> int:
         errs = {a.error for _, _, a in results if a.status is None}
         print(f"\nno request got an answer ({'; '.join(sorted(e for e in errs if e)) or 'unknown'}); "
               "check the scope and the capture.", file=sys.stderr)
-        return 4
+        print("\n# verdict: no-answer - no concurrent request got an answer")
+        return "no-answer"
 
     t_send0 = min(t0 for t0, _, _ in answered)
     send_window = (max(t0 for t0, _, _ in answered) - t_send0) * 1000
@@ -319,7 +345,8 @@ def run_race(args) -> int:
     print(f"\n# verdict: {verdict[0]} - {verdict[1]}")
     print("# Record it in process-timing-tests. Bodies are not printed (they may hold data); "
           "the status/size/hash groups tell successes from rejections.")
-    return 0
+    return verdict[0]
+
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -343,7 +370,8 @@ def main(argv: list[str] | None = None) -> int:
     rc.add_argument("--base", required=True, help="base URL (the only host contacted)")
     rc.add_argument("--har", help="har-browse evidence folder (the captured request and its session)")
     rc.add_argument("--list", action="store_true", help="list candidate state-changing requests, send nothing")
-    rc.add_argument("--request", type=int, metavar="N", help="1-based request to race (see --list)")
+    rc.add_argument("--request", type=int, metavar="N", action="append",
+                    help="1-based request to race (see --list); repeat to race several in turn")
     rc.add_argument("--count", type=int, default=DEFAULT_RACE_COUNT,
                     help=f"concurrent copies to fire (2..{MAX_RACE_COUNT}, default {DEFAULT_RACE_COUNT})")
     rc.add_argument("--stop-file", help="do not fire if this file exists")

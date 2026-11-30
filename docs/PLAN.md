@@ -4,7 +4,7 @@ Requirements: [`VISION.md`](../VISION.md). Working rules: [`CLAUDE.md`](../CLAUD
 
 ## Progress
 
-Last updated: 2026-11-29
+Last updated: 2026-11-30
 
 | # | Milestone | Status | Notes |
 |---|---|---|---|
@@ -134,6 +134,7 @@ Last updated: 2026-11-29
 - Web: Automatic evidence tab shows a `stale` chip and a "Stale evidence" section with *Collect stale again (N)* (admin, CSRF; heavy ones named in the confirm); Browser capture page offers *Collect dependents again (N)* for har-browse / har-logout / har-timeout; the evidence page's "Depends on" marks an input newer than the one read.
 - Owner's decisions: any new har-browse version (any role) marks all its dependents stale; re-collection is started by a button, never automatically.
 - Tools-tab probe results (part D): `src/wstg/provenance.py`. Each `*_run.start` records in its state.json the evidence versions its argv reads (`from_argv`: resolved `<target>/<evidence>/vNNNN` folders, so har-browse, katana-crawl, reflection-check, ...); the Add button stores them on the added item (`Item.inputs`, also on the XSS screenshots). Display only, re-running stays the tester's choice: the tool page warns "The last run read an older input: har-browse v1 (now v2)"; the evidence page marks each such item stale or "made from ... vN"; the Manual evidence tab shows a `stale` chip; the Automatic evidence tab's Stale evidence section and the Browser capture page list the evidence whose newest probe result (last item with recorded inputs) came from an older input. Results added before this change carry no record and are not flagged. Tests: `tests/test_provenance.py`.
+- Race probe (WSTG-BUSL-04 step 2), Usage-limit probe (BUSL-05 step 2), and Misuse probe (BUSL-07 step 1) now take several requests, owner request: each Tools page lists the capture's state-changing requests with checkboxes (Check all / Uncheck all, like the other request-picking tools) instead of radio buttons; at least one must be ticked (no "all by default", since a race performs the action). `--request N` of `wstg-timing race`, `wstg-limit`, and `wstg-misuse` is repeatable; the chosen requests are probed one after another (for the race, one concurrent burst each, never two requests at once), the stop file is checked before each, and a summary lists each request's verdict. Exit 4 only when no request got any answer. The web start routes share `_chosen_requests` (refuses an unlisted value). Tests: multi-request and stop-between-requests cases in `tests/test_timing.py`, `tests/test_limit.py`, `tests/test_misuse.py`; multi-select in the three `*_run` tests.
 - Tests: `tests/test_runner.py` (recorded inputs, stale plan and job with a transitive dependent, resume, date fallback, mutating / waiting capture left out), `tests/test_web_targets.py` (tab, evidence page, capture page, guest refused, job queued).
 
 ### M9 part 2 delivered: browser HAR capture (`wstg capture`)

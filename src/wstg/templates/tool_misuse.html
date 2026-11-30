@@ -2,7 +2,7 @@
 {% block head_extra %}{% if st and st.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block content %}
 <h3><a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> › Misuse probe</h3>
-<p class="muted">WSTG-BUSL-07 step 1 (the active-defence half). It takes one request from the logged-in
+<p class="muted">WSTG-BUSL-07 step 1 (the active-defence half). It takes the requests you tick from the logged-in
   <a href="{{ url_for('evidence_page', name=target.name, eid='har-browse') }}">capture</a> and sends a rapid burst of
   it, watching for the first request where a <b>client-observable defence</b> appears &mdash; a 429/503, a Retry-After
   header, a 403 block, a captcha / "unusual traffic" / Cloudflare-style challenge page, or a dropped connection &mdash;
@@ -46,21 +46,24 @@
 {% if cands %}
 <form method="post" class="stack" action="{{ url_for('tool_misuse_start', name=target.name) }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <p class="muted small">Pick the request to burst (a safe, idempotent GET is least disruptive):</p>
+  <p class="muted small">Tick the requests to burst (at least one; a safe, idempotent GET is least disruptive).
+    They are burst one after another, and Stop skips the rest.</p>
+  <p><button type="button" data-toggle="request" data-state="on">Check all</button>
+    <button type="button" data-toggle="request" data-state="off">Uncheck all</button></p>
   <table class="index">
-    <tr><th></th><th>Request</th><th>Params</th></tr>
+    <tr><th></th><th>#</th><th>Request</th><th>Params</th></tr>
     {% for c in cands %}
-    <tr><td><input type="radio" name="request" value="{{ c.n }}"{% if loop.first %} checked{% endif %}></td>
-      <td class="nowrap"><code>{{ c.path }}</code></td><td class="small">{{ c.params }}</td></tr>
+    <tr><td><input type="checkbox" name="request" value="{{ c.n }}" id="r-{{ c.n }}"></td><td>{{ c.n }}</td>
+      <td class="nowrap"><label for="r-{{ c.n }}"><code>{{ c.path }}</code></label></td><td class="small">{{ c.params }}</td></tr>
     {% endfor %}
   </table>
-  <label>Burst size <input type="number" name="burst" value="{{ default_burst }}" min="2" max="{{ max_burst }}" style="width:5em"></label>
+  <label>Burst size per request <input type="number" name="burst" value="{{ default_burst }}" min="2" max="{{ max_burst }}" style="width:5em"></label>
   <label><input type="checkbox" name="bot_ua" value="1"> Also compare a browser vs a scanner User-Agent.</label>
   {% if st and st.finished and not st.added %}
   <label><input type="checkbox" name="discard" value="1"> Discard the previous (unsaved) result and start a new one.</label>
   {% endif %}
   <label><input type="checkbox" name="agree" value="1"> The owner agreed and the target can bear this burst.</label>
-  <div><button>Probe the selected request</button></div>
+  <div><button>Probe the selected requests</button></div>
 </form>
 {% else %}
 <div class="warnbox">No request found in the capture.</div>

@@ -1958,6 +1958,14 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             flash(f"Not added: {e}")
         return redirect(url_for("evidence_page", name=t.name, eid=busl3run.EVIDENCE))
 
+    def _chosen_requests(f, cands: list[dict]) -> list[int]:
+        """The ticked request numbers (Race / Usage-limit / Misuse probes); empty when none is
+        ticked or any ticked value is not one of the listed candidates."""
+        valid = {c["n"] for c in cands}
+        raw = set(f.getlist("request"))
+        chosen = sorted({int(x) for x in raw if x.isdigit() and int(x) in valid})
+        return chosen if len(chosen) == len(raw) else []
+
     def timing_base(t: tmod.Target):
         if t.type != "fqdn":
             return "", "race probing needs an FQDN target"
@@ -2006,16 +2014,17 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             if f.get("agree") != "1":
                 raise timingrun.TimingRunError("tick the box to confirm the owner agreed (a race performs the action)")
             try:
-                req_n = int(f.get("request") or 0)
                 count = int(f.get("count") or timingrun.DEFAULT_COUNT)
             except ValueError:
-                raise timingrun.TimingRunError("pick a request and a numeric count")
-            if not any(c["n"] == req_n for c in ctx["cands"]):
-                raise timingrun.TimingRunError("pick one of the listed requests")
-            timingrun.start(cfg, t, base_url=ctx["base_url"], request=req_n, count=count,
+                raise timingrun.TimingRunError("the count must be a number")
+            chosen = _chosen_requests(f, ctx["cands"])
+            if not chosen:
+                raise timingrun.TimingRunError("tick one or more of the listed requests")
+            timingrun.start(cfg, t, base_url=ctx["base_url"], requests=chosen, count=count,
                             actor=g.user["username"], discard=f.get("discard") == "1")
             with db.tx() as conn:
-                db.audit(conn, g.user["username"], "tool.timing.start", target=t.name, count=count)
+                db.audit(conn, g.user["username"], "tool.timing.start", target=t.name, count=count,
+                         requests=",".join(map(str, chosen)))
             flash("Race probe started; the page refreshes while it runs.")
         except (timingrun.TimingRunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
             flash(f"Not started: {e}")
@@ -2101,17 +2110,18 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             if f.get("agree") != "1":
                 raise limitrun.LimitRunError("tick the box to confirm the owner agreed (repeating performs the action)")
             try:
-                req_n = int(f.get("request") or 0)
                 repeat = int(f.get("repeat") or limitrun.DEFAULT_REPEAT)
             except ValueError:
-                raise limitrun.LimitRunError("pick a request and a numeric repeat count")
-            if not any(c["n"] == req_n for c in ctx["cands"]):
-                raise limitrun.LimitRunError("pick one of the listed requests")
-            limitrun.start(cfg, t, base_url=ctx["base_url"], request=req_n, repeat=repeat,
+                raise limitrun.LimitRunError("the repeat count must be a number")
+            chosen = _chosen_requests(f, ctx["cands"])
+            if not chosen:
+                raise limitrun.LimitRunError("tick one or more of the listed requests")
+            limitrun.start(cfg, t, base_url=ctx["base_url"], requests=chosen, repeat=repeat,
                            reset_session=f.get("reset") == "1", actor=g.user["username"],
                            discard=f.get("discard") == "1")
             with db.tx() as conn:
-                db.audit(conn, g.user["username"], "tool.limit.start", target=t.name, count=repeat)
+                db.audit(conn, g.user["username"], "tool.limit.start", target=t.name, count=repeat,
+                         requests=",".join(map(str, chosen)))
             flash("Usage-limit probe started; the page refreshes while it runs.")
         except (limitrun.LimitRunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
             flash(f"Not started: {e}")
@@ -2197,17 +2207,18 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             if f.get("agree") != "1":
                 raise misuserun.MisuseRunError("tick the box to confirm the owner agreed (a burst is a load test)")
             try:
-                req_n = int(f.get("request") or 0)
                 burst = int(f.get("burst") or misuserun.DEFAULT_BURST)
             except ValueError:
-                raise misuserun.MisuseRunError("pick a request and a numeric burst size")
-            if not any(c["n"] == req_n for c in ctx["cands"]):
-                raise misuserun.MisuseRunError("pick one of the listed requests")
-            misuserun.start(cfg, t, base_url=ctx["base_url"], request=req_n, burst=burst,
+                raise misuserun.MisuseRunError("the burst size must be a number")
+            chosen = _chosen_requests(f, ctx["cands"])
+            if not chosen:
+                raise misuserun.MisuseRunError("tick one or more of the listed requests")
+            misuserun.start(cfg, t, base_url=ctx["base_url"], requests=chosen, burst=burst,
                             bot_ua=f.get("bot_ua") == "1", actor=g.user["username"],
                             discard=f.get("discard") == "1")
             with db.tx() as conn:
-                db.audit(conn, g.user["username"], "tool.misuse.start", target=t.name, count=burst)
+                db.audit(conn, g.user["username"], "tool.misuse.start", target=t.name, count=burst,
+                         requests=",".join(map(str, chosen)))
             flash("Misuse probe started; the page refreshes while it runs.")
         except (misuserun.MisuseRunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
             flash(f"Not started: {e}")

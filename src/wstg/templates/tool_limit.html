@@ -2,8 +2,8 @@
 {% block head_extra %}{% if st and st.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block content %}
 <h3><a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> › Usage-limit probe</h3>
-<p class="muted">WSTG-BUSL-05 step 2. It takes one state-changing request from the logged-in
-  <a href="{{ url_for('evidence_page', name=target.name, eid='har-browse') }}">capture</a> and sends it the same way
+<p class="muted">WSTG-BUSL-05 step 2. It takes the state-changing requests you tick from the logged-in
+  <a href="{{ url_for('evidence_page', name=target.name, eid='har-browse') }}">capture</a> and sends each one, in turn, the same way
   several times in a row, watching the response signature (status, size, a body hash &mdash; the body is never
   printed). If every response matches the first it reports <b>SUSPECTED-no-limit</b> (nothing stopped the repetition);
   if the response changes at use #k the server looks like it started refusing there. With <b>reset the session</b>
@@ -45,21 +45,24 @@
 {% if cands %}
 <form method="post" class="stack" action="{{ url_for('tool_limit_start', name=target.name) }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <p class="muted small">Pick the limited function's request to repeat:</p>
+  <p class="muted small">Tick the limited functions' requests to repeat (at least one). They are probed one after
+    another, and Stop skips the rest.</p>
+  <p><button type="button" data-toggle="request" data-state="on">Check all</button>
+    <button type="button" data-toggle="request" data-state="off">Uncheck all</button></p>
   <table class="index">
-    <tr><th></th><th>Request</th><th>Params</th></tr>
+    <tr><th></th><th>#</th><th>Request</th><th>Params</th></tr>
     {% for c in cands %}
-    <tr><td><input type="radio" name="request" value="{{ c.n }}"{% if loop.first %} checked{% endif %}></td>
-      <td class="nowrap"><code>{{ c.path }}</code></td><td class="small">{{ c.params }}</td></tr>
+    <tr><td><input type="checkbox" name="request" value="{{ c.n }}" id="r-{{ c.n }}"></td><td>{{ c.n }}</td>
+      <td class="nowrap"><label for="r-{{ c.n }}"><code>{{ c.path }}</code></label></td><td class="small">{{ c.params }}</td></tr>
     {% endfor %}
   </table>
-  <label>Repeat count <input type="number" name="repeat" value="{{ default_repeat }}" min="2" max="{{ max_repeat }}" style="width:5em"></label>
+  <label>Repeat count per request <input type="number" name="repeat" value="{{ default_repeat }}" min="2" max="{{ max_repeat }}" style="width:5em"></label>
   <label><input type="checkbox" name="reset" value="1"> Also test the session-reset bypass (resend with the cookie removed).</label>
   {% if st and st.finished and not st.added %}
   <label><input type="checkbox" name="discard" value="1"> Discard the previous (unsaved) result and start a new one.</label>
   {% endif %}
   <label><input type="checkbox" name="agree" value="1"> The owner agreed; this is test data that can be rolled back.</label>
-  <div><button>Probe the selected request</button></div>
+  <div><button>Probe the selected requests</button></div>
 </form>
 {% else %}
 <div class="warnbox">No state-changing request found in the capture.</div>

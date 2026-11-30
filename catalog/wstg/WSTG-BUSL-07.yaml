@@ -14,8 +14,8 @@ steps:
     evidence: [misuse-defense-tests, monitoring-answer]
     operation: >-
       Two halves. ACTIVE, client-observable defence - automated by agreement (mutating):
-      Tools > Misuse probe (`wstg-misuse`). It sends a rapid burst of one captured request
-      and reports the request where a defence appeared (a 429/503, a Retry-After header, a
+      Tools > Misuse probe (`wstg-misuse`). It sends a rapid burst of each captured request you tick
+      (one after another) and reports the request where a defence appeared (a 429/503, a Retry-After header, a
       403 block, a captcha / "unusual traffic" / Cloudflare-style challenge page, or a
       dropped connection) or SUSPECTED-no-active-defence when none did, and with the bot
       option compares a browser vs a scanner User-Agent. It reuses the captured session and

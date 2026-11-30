@@ -31,8 +31,8 @@ REAL = timingrun.command
 def sleeper(monkeypatch):
     seen = []
 
-    def command(cfg, t, base_url, request, count, stop_file):
-        seen.append(REAL(cfg, t, base_url, request, count, stop_file))
+    def command(cfg, t, base_url, requests, count, stop_file):
+        seen.append(REAL(cfg, t, base_url, requests, count, stop_file))
         return ["sleep", "30"]
     monkeypatch.setattr(timingrun, "command", command)
     return seen
@@ -45,9 +45,10 @@ def post(client, path, **data):
 
 def test_command_builds(cfg, web_site):
     d = timingrun.folder(cfg, web_site)
-    argv = timingrun.command(cfg, web_site, "https://www.example.com", 2, 12, d / "stop")
+    argv = timingrun.command(cfg, web_site, "https://www.example.com", [2, 5], 12, d / "stop")
     assert "race" in argv and "--agree" in argv
-    assert "--request" in argv and "2" in argv and "--count" in argv and "12" in argv
+    assert argv.count("--request") == 2 and "2" in argv and "5" in argv
+    assert "--count" in argv and "12" in argv
 
 
 def test_web_page_and_guards(admin_client, guest_client, cfg, web_site):
@@ -66,15 +67,21 @@ def test_web_start_needs_candidates(admin_client, cfg, web_site, sleeper):
 def test_web_start_runs(admin_client, cfg, web_site, sleeper, monkeypatch):
     (tm.evidence_dir(cfg, web_site) / "har-browse" / "latest").mkdir(parents=True)
     monkeypatch.setattr(timingrun, "candidates",
-                        lambda *a, **k: [{"n": 1, "path": "POST /coupon/redeem", "params": "params=code"}])
+                        lambda *a, **k: [{"n": 1, "path": "POST /coupon/redeem", "params": "params=code"},
+                                         {"n": 3, "path": "POST /cart/pay", "params": "params=id"}])
     post(admin_client, "/t/www.example.com/tools/timing/start", request="1", count="5")   # no agree -> refused
     assert not sleeper
-    post(admin_client, "/t/www.example.com/tools/timing/start", agree="1", request="2", count="5")  # bad request
+    post(admin_client, "/t/www.example.com/tools/timing/start", agree="1", request="2", count="5")  # not listed
     assert not sleeper
-    r = post(admin_client, "/t/www.example.com/tools/timing/start", agree="1", request="1", count="8")
+    post(admin_client, "/t/www.example.com/tools/timing/start", agree="1", count="5")  # none ticked
+    assert not sleeper
+    data = {"csrf": csrf_of(admin_client), "agree": "1", "request": ["1", "3"], "count": "8"}
+    r = admin_client.post("/t/www.example.com/tools/timing/start", data=data)
     assert r.status_code == 302
     try:
         assert "--count" in sleeper[0] and "8" in sleeper[0]
+        assert sleeper[0].count("--request") == 2
+        assert "2 requests" in timingrun.status(cfg, web_site)["label"]
         page = admin_client.get("/t/www.example.com/tools/timing").get_data(as_text=True)
         assert "running" in page and ">Stop</button>" in page
         post(admin_client, "/t/www.example.com/tools/timing/stop", how="stop")
@@ -103,8 +110,8 @@ def test_start_refuses_unsaved_result(cfg, web_site):
     (d / "timing.log").write_text("# started\n# verdict: single-success\n")
     assert timingrun.status(cfg, web_site)["finished"]
     with pytest.raises(timingrun.TimingRunError, match="not saved"):
-        timingrun.start(cfg, web_site, base_url="https://www.example.com", request=1, count=5, actor="a")
-    timingrun.start(cfg, web_site, base_url="https://www.example.com", request=1, count=5, actor="a", discard=True)
+        timingrun.start(cfg, web_site, base_url="https://www.example.com", requests=[1], count=5, actor="a")
+    timingrun.start(cfg, web_site, base_url="https://www.example.com", requests=[1], count=5, actor="a", discard=True)
     timingrun.kill(cfg, web_site)
 
 
@@ -117,7 +124,7 @@ def test_start_passes_proxy_env(cfg, web_site):
         def __init__(self, argv, **kw):
             seen["env"] = kw.get("env")
             self.pid = 424242
-    timingrun.start(paced, web_site, base_url="https://www.example.com", request=1, count=5,
+    timingrun.start(paced, web_site, base_url="https://www.example.com", requests=[1], count=5,
                     actor="a", popen=FakePopen)
     assert seen["env"]["http_proxy"] == "http://127.0.0.1:3128"
 

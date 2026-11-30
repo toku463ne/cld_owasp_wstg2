@@ -23,7 +23,7 @@ so this is mutating: it needs --agree, stays out of the read-only recon run, and
 count small (default 12, capped). It reuses the request's own captured session and contacts
 only the host of --base; the per-WSTG judge (step 3) decides whether the limit held.
 
-    wstg-limit --base URL [--har DIR] (--list | --request N) [--repeat N]
+    wstg-limit --base URL [--har DIR] (--list | --request N [--request M ...]) [--repeat N]
                [--reset-session] [--pause S] [--agree] [--stop-file F]
 """
 from __future__ import annotations
@@ -81,7 +81,9 @@ def run(args) -> int:
             print("\n(no state-changing request in har-browse: collect a logged-in capture first)")
         return 0
 
-    if not 1 <= (args.request or 0) <= len(reqs):
+    chosen = args.request if isinstance(args.request, list) else [args.request] if args.request else []
+    chosen = list(dict.fromkeys(chosen))
+    if not chosen or any(not 1 <= (n or 0) <= len(reqs) for n in chosen):
         print(f"--request must be 1..{len(reqs)} (run --list)", file=sys.stderr)
         return 2
     repeat = max(2, min(args.repeat, MAX_REPEAT))
@@ -91,8 +93,31 @@ def run(args) -> int:
         return 2
 
     stop = Path(args.stop_file) if args.stop_file else None
-    r = reqs[args.request - 1]
-    path = harmod._template(urlsplit(r.url).path) or "/"
+    verdicts: list[tuple[int, str, str]] = []
+    for k, n in enumerate(chosen):
+        if stop and stop.is_file():
+            print(f"\n# stopped: {len(chosen) - k} selected request(s) not probed.")
+            break
+        if len(chosen) > 1:
+            print(f"\n{'=' * 8} request #{n} ({k + 1}/{len(chosen)}) {'=' * 8}", flush=True)
+        r = reqs[n - 1]
+        path = harmod._template(urlsplit(r.url).path) or "/"
+        verdicts.append((n, f"{r.method} {path}", _probe_one(args, base, r, path, repeat, stop)))
+        if args.pause and k + 1 < len(chosen):
+            time.sleep(args.pause)
+
+    if len(chosen) > 1 and verdicts:
+        print(f"\n# summary: {len(verdicts)} request(s) probed")
+        for n, label, v in verdicts:
+            print(f"    #{n} {label} : {v}")
+    if verdicts and all(v == "no-answer" for _, _, v in verdicts):
+        return 4
+    return 0
+
+
+def _probe_one(args, base: str, r, path: str, repeat: int, stop: Path | None) -> str:
+    """Probe one captured request; print its lines and verdict; return the verdict name
+    (or "no-answer")."""
     print(f"# usage-limit probe on {urlsplit(base).hostname}: {r.method} {path} "
           f"(role {r.role or 'anonymous'}), the same request {repeat} times in a row"
           + (f"; ~{args.pause}s apart" if args.pause else "") + ".")
@@ -114,7 +139,8 @@ def run(args) -> int:
     answered = [s for s in sigs if s is not None]
     if not answered:
         print("\nno request got an answer; check the scope and the capture.", file=sys.stderr)
-        return 4
+        print("\n# verdict: no-answer - no request got an answer")
+        return "no-answer"
     baseline = answered[0]
     change = _first_change(sigs, baseline)
 
@@ -127,6 +153,7 @@ def run(args) -> int:
                    f"(first {change - 1} like the baseline {baseline}, then {sigs[change - 1]}); the server "
                    "looks like it started refusing there. Confirm that change is a refusal, not variance.")
     print(f"\n# verdict: {verdict[0]} - {verdict[1]}")
+    result = verdict[0]
 
     if args.reset_session:
         if change is None:
@@ -148,6 +175,7 @@ def run(args) -> int:
                 if s == baseline:
                     bypass = True
             if bypass:
+                result += " + SUSPECTED-session-reset-bypass"
                 print("\n# verdict: SUSPECTED-session-reset-bypass - after the limit, a request with no session "
                       "succeeded like the first use; the counter is per-session and a new session resets it.")
             else:
@@ -156,7 +184,7 @@ def run(args) -> int:
 
     print("# Record it in function-limit-tests. The concurrency bypass is the BUSL-04 Race probe "
           "(wstg-timing race). The judge (step 3) decides whether the limit held.")
-    return 0
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -164,7 +192,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--base", required=True, help="base URL (the only host contacted)")
     ap.add_argument("--har", help="har-browse evidence folder (the captured request and its session)")
     ap.add_argument("--list", action="store_true", help="list candidate state-changing requests, send nothing")
-    ap.add_argument("--request", type=int, metavar="N", help="1-based request to repeat (see --list)")
+    ap.add_argument("--request", type=int, metavar="N", action="append",
+                    help="1-based request to repeat (see --list); repeat the option to probe several in turn")
     ap.add_argument("--repeat", type=int, default=DEFAULT_REPEAT,
                     help=f"times to repeat the request (2..{MAX_REPEAT}, default {DEFAULT_REPEAT})")
     ap.add_argument("--reset-session", action="store_true",
