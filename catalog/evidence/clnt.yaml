@@ -92,11 +92,28 @@ evidence:
   - id: flash-tests
     title: Cross-site flashing tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: light
+    passive: true
+    after_capture: login
+    inputs: [har-browse]
     description: >-
-      Whether any Flash (SWF) content remains and, if so, its allowScriptAccess/allowDomain
-      settings and whether FlashVars let script run or navigation be controlled. Usually
-      "no Flash content"; note it for removal if any remains.
+      Read from the browser capture (har-browse); it sends nothing to the target (a local
+      analysis: contacts no host). wstg-flash reads the HAR files and the DOM snapshots of
+      the capture and reports any remaining Flash (SWF) content: requests to a .swf,
+      responses with Content-Type application/x-shockwave-flash, and in the rendered pages
+      `<object>`/`<embed>`, `<param name="movie">` and swfobject.embedSWF; for each, the
+      allowScriptAccess / allowNetworking / allowDomain settings, flagging the unsafe
+      always / all / *, and whether FlashVars are passed (keys only, values hidden).
+      Usually "no Flash content". It cannot decompile an SWF: when one remains, add what a
+      decompiler (e.g. ffdec) shows it does with its FlashVars by editing this evidence (a
+      new version), and note the SWF for removal.
+    argv: [wstg-flash, "{ev:har-browse}"]
+    est: 5
+    timeout: 120
+    load_note: >-
+      Reads the capture only (no request is sent). Needs a har-browse capture of the main
+      flows, so that pages which embed Flash were opened.
 
   - id: clickjacking-tests
     title: Clickjacking tests

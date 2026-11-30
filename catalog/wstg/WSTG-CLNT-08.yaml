@@ -17,19 +17,19 @@ steps:
     command: >-
       grep -rhoiE '[^ "'"'"'<>]+\.swf' {ev:katana-crawl}/katana.txt {ev:site-assets}/site 2>/dev/null | sort -u | head
       || echo "no SWF asset found (Flash content is likely absent)"
-  - summary: Review SWF settings and FlashVars (auto finder + manual decompile)
-    auto_run: true
-    evidence: [site-assets, har-browse, flash-tests]
-    command: wstg-flash {ev:site-assets}/site {ev:har-browse}/items/*.har
+  - summary: Review SWF settings and FlashVars from the HAR (auto finder + manual decompile)
+    evidence: [har-browse, flash-tests]
     operation: >-
-      Automatic: `wstg-flash` finds Flash more reliably than the step-1 grep - it reads the
-      collected markup/scripts and the HAR and reports SWF assets (`*.swf` references,
-      `<param name="movie">`, `swfobject.embedSWF`, plus HAR requests to `.swf` and responses
-      with Content-Type application/x-shockwave-flash), the embed settings
-      allowScriptAccess/allowNetworking/allowDomain (flagging the unsafe always / all / *), and
-      whether FlashVars are passed (keys only). It cannot decompile the SWF, so what the SWF
-      itself does with its FlashVars is a MANUAL review with a decompiler (e.g. ffdec). If the
-      finder reports no Flash content, write "no Flash content". Record in flash-tests.
+      Automatic: flash-tests is collected by `wstg-flash` from the browser capture
+      (har-browse) once the capture is saved, and again when a newer capture makes it stale.
+      It finds Flash more reliably than the step-1 grep: HAR requests to `.swf`, responses
+      with Content-Type application/x-shockwave-flash, and in the captured DOM snapshots
+      `<object>`/`<embed>`, `<param name="movie">` and `swfobject.embedSWF`; it reports the
+      embed settings allowScriptAccess/allowNetworking/allowDomain (flagging the unsafe
+      always / all / *) and whether FlashVars are passed (keys only). Capture the main flows
+      first, so that pages which may embed Flash were opened. It cannot decompile the SWF, so
+      when one remains, what the SWF itself does with its FlashVars is a MANUAL review with a
+      decompiler (e.g. ffdec): add it to flash-tests by editing it (a new version).
   - summary: Judge cross-site flashing
     evidence: [flash-tests]
     ai_task: >-

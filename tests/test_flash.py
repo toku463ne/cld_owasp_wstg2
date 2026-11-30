@@ -83,3 +83,35 @@ def test_run_finds_swf_in_har(tmp_path, capsys):
     rc = flash.run([str(items)])
     out = capsys.readouterr().out
     assert rc == 0 and "legacy.swf" in out
+
+
+def test_run_over_capture_folder(tmp_path, capsys):
+    """flash-tests runs `wstg-flash {ev:har-browse}`: a capture folder with HARs under items/
+    and DOM snapshots beside them."""
+    items = tmp_path / "har-browse" / "items"
+    items.mkdir(parents=True)
+    (items / "0001-user-20261130.har").write_text(json.dumps({"log": {"entries": [
+        {"request": {"url": "https://site.test/media/intro.swf?v=1"},
+         "response": {"content": {"mimeType": "application/octet-stream"}}},
+    ]}}))
+    (items / "dom-0001-user-20261130.jsonl").write_text(json.dumps(
+        {"url": "https://site.test/home", "html": '<embed src="intro.swf" allowDomain="*"></embed>'}) + "\nnot json\n")
+    (items / "storage.json").write_text('{"cookies": []}')
+    assert flash.main([str(tmp_path / "har-browse")]) == 0
+    out = capsys.readouterr().out
+    assert "intro.swf" in out and "HAR 0001-user-20261130.har" in out
+    assert "allowdomain=*" in out.lower() and "[DOM /home]" in out and "SUSPECTED-cross-site-flashing" in out
+
+
+def test_no_har_is_not_no_flash(tmp_path, capsys):
+    (tmp_path / "har-browse" / "items").mkdir(parents=True)
+    assert flash.main([str(tmp_path / "har-browse")]) == 4
+    cap = capsys.readouterr()
+    assert "no Flash content" not in cap.out and "no HAR file" in cap.err
+
+
+def test_flash_tests_evidence_reads_the_har():
+    from wstg import catalog
+    ev = catalog.load().evidence["flash-tests"]
+    assert ev.kind == "auto" and ev.passive and ev.inputs == ("har-browse",)
+    assert ev.argv == ("wstg-flash", "{ev:har-browse}")

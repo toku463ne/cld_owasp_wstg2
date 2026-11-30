@@ -3,8 +3,8 @@
 WSTG-CLNT-08 asks whether any remaining Flash content is unsafe: an `<object>`/`<embed>` that
 runs an SWF with allowScriptAccess=always, allowDomain=* or allowNetworking=all, or FlashVars
 that let script run / navigation be controlled. The step-1 grep only catches URLs that end in
-`.swf`; this reads the same collected markup/scripts AND the HAR to find Flash more reliably
-and pull out the dangerous embed settings:
+`.swf`; this reads the browser capture - its HAR files and DOM snapshots - (and any collected
+markup/scripts) to find Flash more reliably and pull out the dangerous embed settings:
 
   - SWF ASSETS: `*.swf` references in the markup/scripts, `<param name="movie">`,
     `swfobject.embedSWF(...)`, plus - from the HAR - any request to a `.swf` and any response
@@ -13,17 +13,23 @@ and pull out the dangerous embed settings:
     `<embed>` attributes and swfobject calls, flagging the unsafe values (always / all / *);
   - FLASHVARS: whether FlashVars are passed (keys only are shown, never the values).
 
-It reads local files only and sends nothing, so it runs automatically (`auto_run`). It cannot
+It reads local files only and sends nothing. It collects the flash-tests evidence
+automatically from the browser capture (`wstg-flash {ev:har-browse}`: the HAR files and the
+`dom-*.jsonl` snapshots of the rendered pages, where Flash embedded by script shows). When the
+given roots hold nothing it can read (no HAR, snapshot, or markup) it exits 4: a missing capture
+is never "no Flash". It cannot
 decompile the SWF itself, so what the SWF does with its FlashVars stays a manual review (a
 decompiler such as ffdec); the embed-side settings, which are the main cross-site-flashing
 control, are reported here. On a modern site the expected result is "no Flash content"; any
 remaining SWF should be removed. The WSTG-CLNT-08 judge (step 3) decides.
 
-    wstg-flash ROOT [ROOT ...]        # directories/files of collected markup/scripts and *.har
+    wstg-flash {ev:har-browse}        # the flash-tests evidence: a capture's HARs + DOM snapshots
+    wstg-flash ROOT [ROOT ...]        # directories/files of *.har, dom-*.jsonl, markup/scripts
 """
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -90,6 +96,21 @@ def scan_har(path: Path):
     return swf, served
 
 
+def scan_dom(path: Path):
+    """(url, html) of each page in a DOM snapshot file (`dom-*.jsonl` of `wstg capture`)."""
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except OSError:
+        return
+    for line in lines:
+        try:
+            page = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(page, dict) and isinstance(page.get("html"), str):
+            yield str(page.get("url") or ""), page["html"]
+
+
 def _iter_files(roots: list[Path]):
     for root in roots:
         if root.is_file():
@@ -111,6 +132,7 @@ def run(roots: list[str]) -> int:
     flash_responses: set[str] = set()
     fv_keys: set[str] = set()
     files = list(_iter_files([Path(r) for r in roots]))
+    hars = scanned = 0
     for fp in files:
         try:
             if fp.stat().st_size > MAX_FILE:
@@ -118,6 +140,8 @@ def run(roots: list[str]) -> int:
         except OSError:
             continue
         if fp.suffix.lower() == ".har":
+            hars += 1
+            scanned += 1
             swf, served = scan_har(fp)
             for u in swf:
                 swf_assets.setdefault(u, f"HAR {fp.name}")
@@ -125,12 +149,25 @@ def run(roots: list[str]) -> int:
                 flash_responses.add(u)
                 swf_assets.setdefault(u, f"HAR {fp.name} (x-shockwave-flash)")
             continue
+        if fp.suffix.lower() == ".jsonl":
+            # The rendered pages of a capture: Flash embedded by script shows here only.
+            scanned += 1
+            for url, html in scan_dom(fp):
+                where = f"DOM {_short(url) or fp.name}"
+                swf, sets, keys = scan_markup(html)
+                for u in swf:
+                    swf_assets.setdefault(u, where)
+                for name, value in sets:
+                    settings.append((name, value, where))
+                fv_keys.update(keys)
+            continue
         if fp.suffix.lower() not in MARKUP_SUFFIXES:
             continue
         try:
             text = fp.read_text(errors="replace")
         except OSError:
             continue
+        scanned += 1
         swf, sets, keys = scan_markup(text)
         for u in swf:
             swf_assets.setdefault(u, fp.name)
@@ -138,7 +175,12 @@ def run(roots: list[str]) -> int:
             settings.append((name, value, fp.name))
         fv_keys.update(keys)
 
-    print(f"# Flash (SWF) cross-site-flashing finder (WSTG-CLNT-08) over {len(files)} file(s).")
+    print(f"# Flash (SWF) cross-site-flashing finder (WSTG-CLNT-08) over {scanned} file(s), "
+          f"{hars} HAR(s).")
+    if not scanned:
+        print("no HAR file, DOM snapshot, or markup found: save a browser capture (har-browse) of the "
+              "main flows first; without it the absence of Flash is not shown.", file=sys.stderr)
+        return 4
     if not swf_assets and not settings:
         print("\n# no Flash content found (no SWF asset, embed, or x-shockwave-flash response). "
               "The expected result today; record 'no Flash content'.")
@@ -166,13 +208,13 @@ def run(roots: list[str]) -> int:
         print("\n# SWF content is present but no unsafe embed setting (allowScriptAccess=always / allowDomain=* / "
               "allowNetworking=all) was found statically. Remove dead Flash anyway.")
     print("# STILL MANUAL: decompile the SWF (e.g. ffdec) to see what it does with its FlashVars. "
-          "The WSTG-CLNT-08 judge (step 3) decides. Record in flash-tests.")
+          "The WSTG-CLNT-08 judge (step 3) decides; add the review to flash-tests (edit it: a new version).")
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="wstg-flash", description=__doc__.split("\n\n")[0])
-    ap.add_argument("roots", nargs="+", help="directories/files of collected markup/scripts and *.har")
+    ap.add_argument("roots", nargs="+", help="the har-browse evidence folder, or files/directories of *.har, dom-*.jsonl, markup/scripts")
     return run(ap.parse_args(argv).roots)
 
 
