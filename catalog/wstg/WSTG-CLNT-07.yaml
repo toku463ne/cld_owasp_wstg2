@@ -23,7 +23,9 @@ steps:
   - summary: Confirm an untrusted origin can read sensitive data (Tools button + manual)
     evidence: [cors-tests]
     operation: >-
-      Automated: Tools > CORS probe (`wstg-cors`) sends safe GET requests with several
+      Collected in one run under Automatic evidence › Active probes (one owner agreement runs
+      every self-driving probe together), or on its own at Tools > CORS probe (`wstg-cors`),
+      which sends safe GET requests with several
       crafted Origins (an arbitrary origin, `null`, and a host-substring origin) to every
       endpoint from the crawl/HAR, reusing the captured session, and reports per endpoint
       reflects-origin+creds / null+creds (an untrusted origin can read authenticated data - a

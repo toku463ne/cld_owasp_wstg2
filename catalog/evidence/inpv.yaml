@@ -109,8 +109,16 @@ evidence:
   - id: sqli-tests
     title: SQL injection tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
     mutating: true
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-inject, --pack, sqli, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+           --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
+    pause_args: [--pause, "{pause}"]
+    est: 120
+    timeout: 900
+    load_note: Sends active SQL-injection payloads a WAF may flag; agree the test window with the owner.
     description: >-
       Per parameter/header/cookie, the payloads sent (quote to raise an error, boolean
       true/false pair, time-based delay) and the error, response difference, or timing
@@ -120,8 +128,16 @@ evidence:
   - id: ldap-injection-tests
     title: LDAP injection tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
     mutating: true
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-inject, --pack, ldap, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+           --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
+    pause_args: [--pause, "{pause}"]
+    est: 120
+    timeout: 900
+    load_note: Sends active LDAP-injection payloads a WAF may flag; agree the test window with the owner.
     description: >-
       Per LDAP-backed input (login, user search), the payloads sent (*, )(uid=*),
       *)(|(uid=*) and whether the filter broke to return all entries or bypass
@@ -130,8 +146,16 @@ evidence:
   - id: xml-injection-tests
     title: XML injection and XXE tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
     mutating: true
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-xxe, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+           --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
+    pause_args: [--pause, "{pause}"]
+    est: 120
+    timeout: 900
+    load_note: Sends active XML/XXE payloads a WAF may flag; agree the test window with the owner.
     description: >-
       Per XML input (API body, SOAP, SAML, uploaded docx/svg), the payloads sent
       (structure-breaking characters; an external-entity DOCTYPE reading a documentation
@@ -142,8 +166,16 @@ evidence:
   - id: ssi-injection-tests
     title: SSI injection tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
     mutating: true
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-inject, --pack, ssi, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+           --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
+    pause_args: [--pause, "{pause}"]
+    est: 120
+    timeout: 900
+    load_note: Sends active SSI payloads a WAF may flag; agree the test window with the owner.
     description: >-
       Per input reflected into an SSI-enabled page (.shtml or configured), the directives
       injected (an include of a file, an exec of a harmless command) and whether the
@@ -152,7 +184,15 @@ evidence:
   - id: xpath-injection-tests
     title: XPath injection tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-inject, --pack, xpath, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+           --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
+    pause_args: [--pause, "{pause}"]
+    est: 120
+    timeout: 900
+    load_note: Sends active XPath-injection payloads a WAF may flag; agree the test window with the owner.
     description: >-
       Per input that reaches an XPath query (often XML-backed login or search), the
       payloads sent (' or '1'='1, x' or name()=') and whether authentication was bypassed
@@ -172,8 +212,16 @@ evidence:
   - id: code-injection-tests
     title: Code injection tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
     mutating: true
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-inject, --pack, code, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+           --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
+    pause_args: [--pause, "{pause}"]
+    est: 120
+    timeout: 900
+    load_note: Sends active code-evaluation payloads a WAF may flag; agree the test window with the owner.
     description: >-
       Per input that may be evaluated (eval, deserialization, template, file include),
       the language-specific payload sent and whether it executed, confirmed with a
@@ -183,8 +231,16 @@ evidence:
   - id: command-injection-tests
     title: OS command injection tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
     mutating: true
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-inject, --pack, cmd, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+           --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
+    pause_args: [--pause, "{pause}"]
+    est: 120
+    timeout: 900
+    load_note: Sends active OS-command payloads (harmless sleep/ping) a WAF may flag; agree the test window with the owner.
     description: >-
       Per input that builds an OS command, the separators and payloads sent (; id, | id,
       $(id), && id, & whoami) and whether a harmless command ran, confirmed by output,
@@ -242,8 +298,15 @@ evidence:
   - id: http-smuggling-tests
     title: HTTP splitting and smuggling tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
     mutating: true
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-inject, --pack, crlf, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+           --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
+    pause_args: [--pause, "{pause}"]
+    est: 120
+    timeout: 900
     description: >-
       The CRLF response-splitting attempts (payload reflected into a response header) and
       the request-smuggling probes (Content-Length vs Transfer-Encoding discrepancy),
@@ -255,7 +318,14 @@ evidence:
   - id: raw-request-tests
     title: Raw and malformed request handling tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
+    inputs: [katana-crawl]
+    argv: [wstg-raw, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+           --all, --agree, "{pause_args}"]
+    pause_args: [--pause, "{pause}"]
+    est: 60
+    timeout: 600
     description: >-
       The raw requests sent to the server (unusual methods, duplicate headers, malformed
       line endings, oversized headers raised gradually, an invalid Host) and the server's
@@ -266,8 +336,16 @@ evidence:
   - id: host-header-tests
     title: Host header injection tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
     mutating: true
+    inputs: [katana-crawl]
+    argv: [wstg-host, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+           --all, --agree, "{pause_args}"]
+    pause_args: [--pause, "{pause}"]
+    est: 60
+    timeout: 600
+    load_note: Sends forged-Host requests; agree the test window with the owner.
     description: >-
       Beyond the automated probe: whether a forged Host (or X-Forwarded-Host) reaches a
       password-reset link or other generated URL so it can be pointed at an attacker
@@ -277,8 +355,16 @@ evidence:
   - id: ssti-tests
     title: Server-side template injection tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
     mutating: true
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-inject, --pack, ssti, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+           --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
+    pause_args: [--pause, "{pause}"]
+    est: 120
+    timeout: 900
+    load_note: Sends active template-injection payloads a WAF may flag; agree the test window with the owner.
     description: >-
       Per input that may reach a template, the test expressions sent ({{7*7}}, ${7*7},
       #{7*7}, <%= 7*7 %>) and whether they evaluated (returning 49), the engine identified,
@@ -288,8 +374,16 @@ evidence:
   - id: ssrf-tests
     title: Server-side request forgery tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
     mutating: true
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-ssrf, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+           --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
+    pause_args: [--pause, "{pause}"]
+    est: 120
+    timeout: 900
+    load_note: Points the server at internal/metadata/loopback targets; agree the test window with the owner.
     description: >-
       Per input that takes a URL or host (url, image, webhook), the targets requested
       (cloud metadata 169.254.169.254, internal 127.0.0.1/10.x, file:// and gopher://

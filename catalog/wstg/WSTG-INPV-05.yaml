@@ -22,7 +22,7 @@ steps:
   - summary: Probe for error, boolean, and time-based injection (Tools button)
     evidence: [sqli-tests]
     operation: >-
-      Automated by agreement: Tools > Injection probe, pack "SQL injection probe". For each
+      Collected in one run under Automatic evidence › Active probes (one owner agreement runs every self-driving probe together), or on its own at Tools > Injection probe, pack "SQL injection probe". For each
       parameter from the crawl and the capture it appends a small standard payload set to
       the value - a quote to force an error, a boolean pair (`' OR '1'='1` vs `' AND
       '1'='2`), and a delay (`SLEEP(5)`/`pg_sleep(5)`/`WAITFOR DELAY`) confirmed twice - and

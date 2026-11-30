@@ -64,7 +64,7 @@ OWASP_BASE = "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web
 
 TARGET_TYPES = ("domain", "fqdn")
 EVIDENCE_KINDS = ("auto", "manual")
-LEVELS = ("light", "full")
+LEVELS = ("light", "full", "active")
 PLACEHOLDERS = {
     "domain": {"domain", "out", "resume"},
     "fqdn": {"domain", "fqdn", "base_url", "port", "out", "resume"},
@@ -341,9 +341,19 @@ def _check_evidence(ev: Evidence, problems: list[str]) -> None:
         if not ev.argv:
             problems.append(f"{w}: auto evidence needs argv")
         if ev.level not in LEVELS:
-            problems.append(f"{w}: auto evidence needs level light or full")
-        if ev.heavy and ev.level != "full":
-            problems.append(f"{w}: heavy evidence must be level full (excluded from light mode)")
+            problems.append(f"{w}: auto evidence needs level light, full or active")
+        if ev.heavy and ev.level not in ("full", "active"):
+            problems.append(f"{w}: heavy evidence must be level full or active (excluded from light mode)")
+        if ev.level == "active":
+            # The "Active probes" tier sends active payloads and is run only with the owner's
+            # agreement (collect --mode active / the Active probes button). It is its own tier,
+            # separate from the read-only Light/Full recon and from a waited-for manual capture.
+            if ev.passive:
+                problems.append(f"{w}: an active-level probe sends traffic, so it cannot be passive")
+            if ev.after_capture:
+                problems.append(f"{w}: level active and after_capture exclude each other")
+            if not ev.load_note:
+                problems.append(f"{w}: an active-level probe needs a load_note (it needs the owner's agreement)")
         if ev.target_type == "domain" and not ev.passive and not ev.fqdn_targets:
             problems.append(f"{w}: domain targets run passive commands only (set passive: true or change target_type)")
         if ev.fqdn_targets:

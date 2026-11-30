@@ -20,7 +20,7 @@ steps:
   - summary: Point the redirect at an external site (Tools button; browser confirm if needed)
     evidence: [client-redirect-tests]
     operation: >-
-      Automated by agreement: Tools > Open-redirect probe (`wstg-redir`). For each
+      Collected in one run under Automatic evidence › Active probes (one owner agreement runs every self-driving probe together), or on its own at Tools > Open-redirect probe (`wstg-redir`). For each
       redirect-controlling input the crawl and HAR found it puts an external marker host in
       the value with the usual bypass shapes (`//marker`, `https://marker`, `https:marker`,
       `/\marker`, `\marker`, `\\marker`, an encoded `//marker`) and reports

@@ -306,11 +306,21 @@ def test_proxy_args_are_checked(tmp_path):
 
 def test_repository_catalog_marks_the_only_mutating_auto():
     c = catalog.load()
-    auto_mut = [e.id for e in c.evidence.values() if e.kind == "auto" and e.mutating]
-    assert auto_mut == ["http-methods-write"]
-    # a good sample of manual change-tests are flagged
-    for eid in ("xss-stored-tests", "upload-malicious-tests", "sqli-tests", "lockout-tests"):
+    # Auto evidence that may change the target but is not an Active probe: http-methods-write
+    # is the only one left outside the active tier.
+    auto_mut_non_active = [e.id for e in c.evidence.values()
+                           if e.kind == "auto" and e.mutating and e.level != "active"]
+    assert auto_mut_non_active == ["http-methods-write"]
+    # The self-driving active probes moved from manual to auto, level active (one agreement
+    # runs them together). A sample is now auto + active; mutating where it changes state.
+    for eid in ("sqli-tests", "command-injection-tests", "xml-injection-tests", "ssrf-tests"):
+        assert c.evidence[eid].kind == "auto" and c.evidence[eid].level == "active", eid
         assert c.evidence[eid].mutating, eid
+    for eid in ("cors-tests", "client-redirect-tests", "raw-request-tests"):
+        assert c.evidence[eid].kind == "auto" and c.evidence[eid].level == "active", eid
+    # a good sample of manual change-tests are still flagged mutating
+    for eid in ("xss-stored-tests", "upload-malicious-tests", "lockout-tests"):
+        assert c.evidence[eid].kind == "manual" and c.evidence[eid].mutating, eid
     # pure recon/inspection manual evidence is not flagged
     for eid in ("page-source-review", "crypto-review", "har-browse"):
         assert not c.evidence[eid].mutating, eid
@@ -330,6 +340,21 @@ def test_mutating_auto_needs_note_and_not_passive(tmp_path):
         """)
     assert "mutating and passive are contradictory" in p
     assert "mutating evidence needs a load_note" in p
+
+
+def test_active_level_evidence_needs_note_and_not_passive(tmp_path):
+    p = problems_for(tmp_path, """\
+        evidence:
+          - id: probe
+            title: probe
+            target_type: fqdn
+            kind: auto
+            level: active
+            passive: true
+            argv: [curl, "{base_url}/x"]
+        """)
+    assert "an active-level probe sends traffic, so it cannot be passive" in p
+    assert "an active-level probe needs a load_note" in p
 
 
 def test_owner_questions_are_manual_and_marked():

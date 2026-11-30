@@ -20,7 +20,7 @@ steps:
   - summary: Inject SSI directives (Tools button)
     evidence: [ssi-injection-tests]
     operation: >-
-      Automated by agreement: Tools > Injection probe, pack "Server-side includes probe".
+      Collected in one run under Automatic evidence › Active probes (one owner agreement runs every self-driving probe together), or on its own at Tools > Injection probe, pack "Server-side includes probe".
       Into each reflected parameter it appends a harmless directive (`<!--#echo
       var="DATE_GMT"-->`) plus a marker and reports SUSPECTED-ssi when the marker reflects
       but the directive is consumed server-side (interpreted, not shown verbatim), into

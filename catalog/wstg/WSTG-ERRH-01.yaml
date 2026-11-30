@@ -23,7 +23,7 @@ steps:
   - summary: Trigger errors across the endpoints (Tools button; odd cases stay manual)
     evidence: [error-handling-tests]
     operation: >-
-      Automated by agreement: Tools > Error-handling probe (`wstg-errh`). For each endpoint
+      Collected in one run under Automatic evidence › Active probes (one owner agreement runs every self-driving probe together), or on its own at Tools > Error-handling probe (`wstg-errh`). For each endpoint
       the crawl and HAR found it resends the request with a quote (and angle/escape
       characters), an oversized value, and a non-numeric value in place of each parameter,
       adds a broken-JSON body for JSON requests, and asks for a random non-existent sub-path,

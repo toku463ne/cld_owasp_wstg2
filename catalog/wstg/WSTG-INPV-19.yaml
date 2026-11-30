@@ -22,7 +22,7 @@ steps:
   - summary: Point the server at internal and metadata targets (Tools button; OOB stays manual)
     evidence: [ssrf-tests]
     operation: >-
-      Automated by agreement: Tools > SSRF probe (`wstg-ssrf`). For each input that takes a
+      Collected in one run under Automatic evidence › Active probes (one owner agreement runs every self-driving probe together), or on its own at Tools > SSRF probe (`wstg-ssrf`). For each input that takes a
       URL or host (found in katana-crawl and har-browse, by name or because the value already
       looks like a URL) it puts an SSRF value in place of the real one - cloud metadata
       (169.254.169.254, metadata.google.internal, the IPv6 metadata address), loopback and

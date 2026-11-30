@@ -15,7 +15,7 @@
   {% else %}<span class="status s-pass">done</span> {{ recon_counts.done }} ·
   <span class="status s-none">pending</span> {{ recon_counts.pending }}{% endif %}
   of {{ recon_counts.total }} tests that need automatic recon evidence
-  <span class="muted small">(the Light/Full run on the Automatic evidence tab; mutating tests are excluded)</span>
+  <span class="muted small">(the Recon (light)/Recon (full) run on the Automatic evidence tab; the active probes are collected by the Active probes run)</span>
   {% if owner_counts.total %}<br>Questions for the owner:
   {% if not owner_counts.open %}<span class="status s-pass">all answered</span>
   {% else %}<span class="status s-pass">answered</span> {{ owner_counts.answered }} ·

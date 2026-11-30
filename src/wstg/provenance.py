@@ -49,11 +49,14 @@ def outdated(store, inputs: dict | None) -> list[dict]:
 
 
 def outdated_results(store, cat, target) -> list[dict]:
-    """Manual evidence of `target` whose newest probe result (the last item that records
-    its inputs) was made from an older input: [{evidence, caption, outdated}]."""
+    """Tools-tab probe results of `target` whose newest result (the last item that records
+    its inputs) was made from an older input: [{evidence, caption, outdated}]. Covers manual
+    evidence and the Active probes (level active), which also run from the Tools tab and
+    record item-level inputs; auto recon evidence records its inputs at the version level and
+    is checked with `runner.stale_inputs` instead."""
     out = []
     for eid, ev in sorted(cat.evidence.items()):
-        if ev.kind != "manual" or ev.target_type != target.type:
+        if ev.target_type != target.type or not (ev.kind == "manual" or ev.level == "active"):
             continue
         v = store.load(target.name, eid)
         last = next((it for it in reversed(v.items) if it.inputs), None) if v else None

@@ -21,7 +21,7 @@ steps:
   - summary: Inject language-specific code (Tools button for in-band eval/time, manual for the rest)
     evidence: [code-injection-tests]
     operation: >-
-      The in-band code-evaluation part is automated by agreement: Tools > Injection probe,
+      The in-band code-evaluation part is collected in one run under Automatic evidence › Active probes (one owner agreement runs every self-driving probe together), or on its own at Tools > Injection probe,
       pack "Code injection probe (eval / time)". For each parameter found in katana-crawl and
       har-browse it sends standard payloads that break out of a string/statement and either
       compute an arithmetic marker that prints back (`;print(7*191);//`, `'+str(7*191)+'` -

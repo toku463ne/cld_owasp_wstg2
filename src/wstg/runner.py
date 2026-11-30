@@ -56,7 +56,7 @@ from . import evidence as evmod
 from . import targets as tmod
 from .config import Config
 
-MODES = ("light", "full")
+MODES = ("light", "full", "active")
 ACTIVE = ("queued", "running", "cancelling")
 POLL_SECONDS = 1.0
 MAX_STDOUT_BYTES = 200 * 1024 * 1024
@@ -125,15 +125,20 @@ def build_argv(ev: catmod.Evidence, values: dict[str, str], proxy: str,
 def plan(cat: catmod.Catalog, target: tmod.Target, mode: str) -> list[catmod.Evidence]:
     if mode not in MODES:
         raise RunError(f"mode must be one of {', '.join(MODES)}")
-    # A bulk run is the read-only reconnaissance phase: it leaves out evidence that waits for
-    # a manual capture (after_capture, collected on its own once the capture exists) and
-    # evidence that may change the target (mutating, collected on its own with the owner's
-    # agreement). Both would otherwise run unattended in a plain Light/Full sweep.
-    evs = [e for e in cat.evidence.values()
-           if e.kind == "auto" and e.target_type == target.type
-           and not e.after_capture and not e.mutating]
-    if mode == "light":
-        evs = [e for e in evs if e.level == "light"]
+    autos = [e for e in cat.evidence.values()
+             if e.kind == "auto" and e.target_type == target.type and not e.after_capture]
+    if mode == "active":
+        # The "Active probes" tier: every self-driving active probe (level active), run
+        # together once the owner has agreed the test window. These send active payloads and
+        # may change the target, so they are never part of a Light/Full recon sweep.
+        evs = [e for e in autos if e.level == "active"]
+    else:
+        # A Light/Full run is the read-only reconnaissance phase: it leaves out the active
+        # probes (level active) and anything that may change the target (mutating); those run
+        # in the Active probes tier with the owner's agreement, never unattended here.
+        evs = [e for e in autos if e.level != "active" and not e.mutating]
+        if mode == "light":
+            evs = [e for e in evs if e.level == "light"]
     # Shortest expected run first so quick evidence finishes early and the long,
     # heavy collections (ffuf, port scans) run last in the background. Evidence
     # with no `est` falls back to a rough default (heavy = slow, otherwise quick);
@@ -288,8 +293,9 @@ def stale_plan(cat: catmod.Catalog, store: evmod.Store, cfg: Config, target: tmo
         why = stale_inputs(store, cat, target, e)
         if not why and not set(e.inputs) & ids:
             continue
-        if e.mutating and not agreed:
-            notes.append(f"{e.id} is stale but may change the target: collect it with the owner's agreement")
+        if (e.mutating or e.level == "active") and not agreed:
+            why = "may change the target" if e.mutating else "is an active probe"
+            notes.append(f"{e.id} is stale but {why}: collect it with the owner's agreement")
             continue
         if e.after_capture:
             ready, note = capture_status(cfg, target, e)
@@ -334,11 +340,12 @@ def job_items(db: dbmod.Database, job_id: int) -> list[dict]:
 def enqueue(db: dbmod.Database, cat: catmod.Catalog, target: tmod.Target, mode: str, actor: str, *,
             evidence_id: str = "", force: bool = False, agreed: bool = False,
             cfg: Config | None = None) -> int:
-    """Queue a collection job: every automatic evidence of the mode (read-only reconnaissance
-    only), or with `evidence_id` that one only (mode = its level). `force` collects it even
-    when a complete version exists (a new version is added; older ones are kept). `agreed`
-    confirms the owner's agreement, required to collect a `mutating` evidence (one that may
-    change the target); mutating evidence is never part of a bulk run."""
+    """Queue a collection job: every automatic evidence of the mode, or with `evidence_id`
+    that one only (mode = its level). Light/Full are read-only reconnaissance; the `active`
+    mode is the Active probes tier (every self-driving active probe, run together). `force`
+    collects it even when a complete version exists (a new version is added; older ones are
+    kept). `agreed` confirms the owner's agreement, required for the `active` mode and for any
+    `mutating` or active-level evidence; those are never part of a Light/Full run."""
     problems = tmod.scope_problems(tmod.get_scope(db, target))
     if problems:
         raise RunError(f"set the scope record of {target.name} first: {'; '.join(problems)}")
@@ -347,14 +354,17 @@ def enqueue(db: dbmod.Database, cat: catmod.Catalog, target: tmod.Target, mode: 
         if not ev or ev.kind != "auto" or ev.target_type != target.type:
             raise RunError(f"{evidence_id} is not automatic evidence of {target.type} targets")
         evs, mode = [ev], ev.level or "light"
-        if ev.mutating and not agreed:
-            raise RunError(f"{evidence_id} may change the target ({ev.load_note.strip() or 'mutating'}); "
+        if (ev.mutating or ev.level == "active") and not agreed:
+            why = "may change the target" if ev.mutating else "is an active probe"
+            raise RunError(f"{evidence_id} {why} ({ev.load_note.strip() or 'needs agreement'}); "
                            "collect it only with the owner's agreement")
         if ev.after_capture and cfg is not None:
             ready, note = capture_status(cfg, target, ev)
             if not ready:
                 raise RunError(f"{evidence_id} is {note}, then collect it")
     else:
+        if mode == "active" and not agreed:
+            raise RunError("the Active probes run sends active payloads; collect it only with the owner's agreement")
         evs = plan(cat, target, mode)
         force = False
     if not evs:

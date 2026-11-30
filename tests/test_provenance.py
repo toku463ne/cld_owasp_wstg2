@@ -100,8 +100,10 @@ def test_web_shows_results_made_from_an_older_capture(admin_client, cfg, db, sit
     assert "The last run read an older input" in page and "v1 (now v2)" in page
     ev_page = admin_client.get("/t/www.example.com/evidence/cors-tests").get_data(as_text=True)
     assert "run the probe again" in ev_page and "v1 (now v2)" in ev_page
-    assert 'class="chip warn" title="newest probe result made from an older har-browse"' in \
-        admin_client.get("/t/www.example.com/manual").get_data(as_text=True)
+    # cors-tests is now an Active probe (auto, level active), so it lives on the Automatic
+    # tab, not the Manual tab; the stale result shows under the Automatic tab's Tools-tab
+    # probe-results section.
+    assert "cors-tests" not in admin_client.get("/t/www.example.com/manual").get_data(as_text=True)
     auto = admin_client.get("/t/www.example.com/auto").get_data(as_text=True)
     assert "Tools-tab probe results made from an older input" in auto and "cors-tests" in auto
     cap = admin_client.get("/t/www.example.com/tools/capture").get_data(as_text=True)

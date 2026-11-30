@@ -54,7 +54,15 @@ evidence:
   - id: client-redirect-tests
     title: Client-side URL redirect tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-redir, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+           --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
+    pause_args: [--pause, "{pause}"]
+    est: 60
+    timeout: 600
+    load_note: Sends crafted redirect values a WAF may flag; the marker host does not resolve, so nothing navigates off-site - agree the test window with the owner.
     description: >-
       Per redirect-controlling parameter (next, url, return), the external targets tried
       (//evil.example, https:evil.example, scheme-relative and encoded variants) and
@@ -83,7 +91,15 @@ evidence:
   - id: cors-tests
     title: CORS configuration tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-cors, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+           --har, "{ev:har-browse}", --all, "{pause_args}"]
+    pause_args: [--pause, "{pause}"]
+    est: 60
+    timeout: 600
+    load_note: Sends GET requests with crafted Origins (arbitrary, null, host-substring); nothing is changed - agree the test window with the owner.
     description: >-
       Beyond the automated probe: for each API path, the CORS response to a crafted Origin
       (and a null origin), and whether an untrusted origin can read sensitive data with

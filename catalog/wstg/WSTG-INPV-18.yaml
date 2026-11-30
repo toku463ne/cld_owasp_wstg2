@@ -22,7 +22,7 @@ steps:
   - summary: Inject template expressions (Tools button)
     evidence: [ssti-tests]
     operation: >-
-      Automated by agreement: Tools > Injection probe, pack "Server-side template injection
+      Collected in one run under Automatic evidence › Active probes (one owner agreement runs every self-driving probe together), or on its own at Tools > Injection probe, pack "Server-side template injection
       probe". Into each candidate parameter it sends `{{7*191}}`, `${7*191}`, `#{7*191}`,
       `<%= 7*191 %>` (an unusual product, so a coincidental `1337` is unlikely) and reports
       SUSPECTED-eval when the result appears while the literal expression does not, into

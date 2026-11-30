@@ -27,7 +27,15 @@ evidence:
   - id: error-handling-tests
     title: Error handling tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: active
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-errh, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+           --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
+    pause_args: [--pause, "{pause}"]
+    est: 60
+    timeout: 600
+    load_note: Sends broken, oversized, and non-numeric values to trigger errors; agree the test window with the owner.
     description: >-
       Per error triggered by hand (a type mismatch, a missing or malformed id, an oversized
       value, broken JSON) across 4xx and 5xx and across the API (JSON) and the front-end

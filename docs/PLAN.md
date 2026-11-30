@@ -4,7 +4,7 @@ Requirements: [`VISION.md`](../VISION.md). Working rules: [`CLAUDE.md`](../CLAUD
 
 ## Progress
 
-Last updated: 2026-11-30
+Last updated: 2026-12-01
 
 | # | Milestone | Status | Notes |
 |---|---|---|---|
@@ -53,6 +53,44 @@ cover the automated parts, so the additions are text only: INPV-07 (php://filter
 + nosniff + escape < > via JSON_HEX_*), CLNT-04 (client-side fragment -> location.href
 redirect; a ^https?:// scheme check still allows an external host). No code change needed.
 The accuracy review against the Tokumaru book (sections A-D) is complete.
+
+### Active probes automatic-evidence tier (owner request): Phase 1 delivered
+The owner asked that the Tools-automatable Manual evidence be collectable in one batch after a
+single owner/developer timing agreement, moving those items from Manual to Automatic evidence
+and adding a third Automatic tier beside the read-only runs. Decisions with the owner: the new
+tier is **Active probes**; the recon tiers are relabelled **Recon (light)** / **Recon (full)**
+in the UI; only **self-driving** probes (they enumerate their own targets from the crawl/HAR)
+are batched - interactive probes that need a tester-picked captured request (forge, race,
+usage-limit, misuse, integrity/busl3, padding-oracle decrypt) stay on the Tools tab, and the
+genuinely manual evidence (uploads, auth flows, IDOR, stored XSS) is untouched.
+
+Model: `catalog.LEVELS` and `runner.MODES` gain `active`; `plan("active")` collects the
+level-active evidence and excludes it from the recon runs (which also drop it and anything
+mutating); `enqueue`/`enqueue_stale`/`stale_plan` require the owner's agreement for a mutating
+**or** active evidence. New migration `0016_job_mode_active.sql` rebuilds `jobs` to allow
+`mode = 'active'` (CHECK constraint; done without cascade-deleting `job_items`).
+
+Phase 1 (no-browser probes) reclassified Manual -> `kind: auto, level: active` with an `argv`
+that mirrors the probe's `*_run.py` invocation, `inputs`, `pause_args`, `timeout` and an
+owner-agreement `load_note`: the injection packs (sqli, ldap, ssi, xpath, ssti, code, cmd,
+crlf via `wstg-inject`), `xml-injection-tests` (`wstg-xxe`), `ssrf-tests`, `host-header-tests`,
+`raw-request-tests`, `error-handling-tests`, `client-redirect-tests`, `cors-tests`. Each owning
+WSTG step `operation` now points at Automatic evidence > Active probes (the Tools button
+remains the per-probe alternative, writing the same evidence id). Web: the Automatic tab's
+collect form relabels the recon radios and adds an **Active probes** radio plus an
+owner-agreement checkbox the `auto_collect` route enforces; a new **Active probes** section
+lists them. `evidence-classify` now groups active-level evidence under "needs the owner's
+agreement". Provenance: active probes still run from the Tools tab and record item-level
+inputs, so `provenance.outdated_results` covers them (auto recon evidence keeps version-level
+`runner.stale_inputs`). Tests updated/added; `catalog-check` clean (136 evidence: 70 auto);
+full suite green.
+
+Deferred to Phase 2 (verify headless Chromium under the systemd worker first): the
+Playwright/browser probes (`dom-xss-tests`, `html-injection-tests`, `css-injection-tests`,
+`resource-manipulation-tests`, `clickjacking-tests`, `websocket-tests`, `logic-validation-tests`
+and the reflected-XSS / XSSI / postMessage confirms). Also deferred: `format-string-tests`
+(two packs, needs one evidence per pack) and `cloud-storage-tests` (needs a `--urls` file
+input from the cloud-storage-ownership evidence).
 
 ### M0 delivered
 - uv project (`src/wstg/`), Python 3.12, Flask + waitress, pytest.

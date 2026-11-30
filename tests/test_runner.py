@@ -378,6 +378,23 @@ def test_mutating_single_collection_needs_agreement(cfg, db, site):
     assert job
 
 
+def test_active_mode_batches_active_probes_with_agreement(cfg, db, site):
+    recon = ev("recon-get", [PY, "-c", "print('ok')"], level="full")
+    probe = ev("probe-active", [PY, "-c", "print('ok')"], level="active", passive=False,
+               load_note="Sends active payloads; agree the window.")
+    cat = catmod.Catalog(wstg_version="4.2", tests={}, evidence={e.id: e for e in (recon, probe)})
+    # Active evidence is excluded from the read-only recon runs...
+    assert "probe-active" not in [e.id for e in rmod.plan(cat, site, "light")]
+    assert "probe-active" not in [e.id for e in rmod.plan(cat, site, "full")]
+    # ...and is exactly what the active run collects.
+    assert [e.id for e in rmod.plan(cat, site, "active")] == ["probe-active"]
+    r, _ = make(cfg, db, recon, probe)
+    with pytest.raises(rmod.RunError, match="agreement"):
+        rmod.enqueue(r.db, r.cat, site, "active", "test")
+    job = rmod.enqueue(r.db, r.cat, site, "active", "test", agreed=True)
+    assert [i["evidence_id"] for i in rmod.job_items(db, job)] == ["probe-active"]
+
+
 def test_recover_leaves_a_live_worker_alone(cfg, db, site):
     """`wstg collect --run` or a second worker must not interrupt a long job
     (session-timeout runs for hours) of the live worker, nor delete its temp folder."""

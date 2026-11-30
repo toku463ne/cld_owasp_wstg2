@@ -271,13 +271,18 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         failed = {r["evidence_id"]: r for r in db.query(
             "SELECT * FROM evidence_versions WHERE target_id = ? AND status = 'failed' ORDER BY version", (t.id,))}
         evs = [e for e in cat.evidence.values()
-               if e.kind == "auto" and e.target_type == t.type and not e.after_capture and not e.mutating]
+               if e.kind == "auto" and e.target_type == t.type and not e.after_capture
+               and not e.mutating and e.level != "active"]
         after = [{"ev": e, "capture": catmod.CAPTURE_KINDS[e.after_capture][0],
                   "role": catmod.CAPTURE_KINDS[e.after_capture][1], "status": rmod.capture_status(cfg, t, e)}
                  for e in cat.evidence.values()
                  if e.kind == "auto" and e.target_type == t.type and e.after_capture]
+        active_probes = [e for e in cat.evidence.values()
+                         if e.kind == "auto" and e.target_type == t.type and e.level == "active"]
+        # Auto evidence that may change the target but is not one of the Active probes
+        # (collected individually with the owner's agreement).
         mutating = [e for e in cat.evidence.values()
-                    if e.kind == "auto" and e.target_type == t.type and e.mutating]
+                    if e.kind == "auto" and e.target_type == t.type and e.mutating and e.level != "active"]
         job = rmod.last_job(db, t)
         items = rmod.job_items(db, job["id"]) if job else []
         active = bool(job and job["status"] in rmod.ACTIVE)
@@ -289,19 +294,27 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         redo, redo_notes = rmod.stale_plan(cat, store, cfg, t, "full") if outdated else ([], [])
         old_results = provenance.outdated_results(store, cat, t)
         return render_template("auto_tab.html", tab="auto", evidence=evs, after=after, mutating=mutating,
+                               active_probes=active_probes,
                                cat=cat, have=have, failed=failed, outdated=outdated,
                                redo=redo, redo_notes=redo_notes, old_results=old_results,
                                job=job, items=items, active=active, waiting=waiting,
                                stale=bool(job and rmod.stale(db, cfg, job)),
                                light_count=len(rmod.plan(cat, t, "light")), full_count=len(rmod.plan(cat, t, "full")),
+                               active_count=len(rmod.plan(cat, t, "active")),
                                scope_problems=tmod.scope_problems(tmod.get_scope(db, t)))
 
     @app.post("/t/<name>/auto/collect")
     @admin_required
     def auto_collect(name: str):
         t = load_target(name)
+        mode = request.form.get("mode", "light")
+        # The Active probes run needs the owner's agreement (the test-window checkbox).
+        agreed = bool(request.form.get("agree"))
+        if mode == "active" and not agreed:
+            flash("Active probes send active payloads: tick the owner-agreement box before collecting them.")
+            return redirect(url_for("auto_tab", name=t.name))
         try:
-            job = rmod.enqueue(db, cat, t, request.form.get("mode", "light"), g.user["username"])
+            job = rmod.enqueue(db, cat, t, mode, g.user["username"], agreed=agreed)
             flash(f"Job {job} queued. Evidence that is already collected is skipped.")
         except rmod.RunError as e:
             flash(str(e))

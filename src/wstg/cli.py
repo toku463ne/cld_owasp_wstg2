@@ -99,8 +99,10 @@ def cmd_evidence_classify(args) -> int:
     (needs the owner's agreement), so the classification can be reviewed."""
     c = catalog.load()
     evs = sorted(c.evidence.values(), key=lambda e: (e.kind, e.id))
-    mutating = [e for e in evs if e.mutating]
-    recon = [e for e in evs if not e.mutating]
+    # Needs the owner's agreement: anything that may change the target (mutating) or sends
+    # active payloads (the Active probes tier, level active).
+    needs_agree = [e for e in evs if e.mutating or e.level == "active"]
+    recon = [e for e in evs if not (e.mutating or e.level == "active")]
 
     def line(e):
         tags = []
@@ -114,9 +116,9 @@ def cmd_evidence_classify(args) -> int:
                 tags.append("after-capture")
         return f"  {e.id:28} [{e.kind}{', ' + ', '.join(tags) if tags else ''}] {e.title}"
 
-    print(f"MAY CHANGE THE TARGET - needs the owner's agreement ({len(mutating)}): "
-          f"{sum(e.kind == 'auto' for e in mutating)} auto, {sum(e.kind == 'manual' for e in mutating)} manual")
-    for e in mutating:
+    print(f"MAY CHANGE THE TARGET OR SEND ACTIVE PAYLOADS - needs the owner's agreement ({len(needs_agree)}): "
+          f"{sum(e.kind == 'auto' for e in needs_agree)} auto, {sum(e.kind == 'manual' for e in needs_agree)} manual")
+    for e in needs_agree:
         print(line(e))
     print(f"\nREAD-ONLY RECONNAISSANCE - no agreement needed ({len(recon)}): "
           f"{sum(e.kind == 'auto' for e in recon)} auto, {sum(e.kind == 'manual' for e in recon)} manual")
@@ -442,8 +444,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("collect", help="queue automatic evidence collection for a target")
     s.add_argument("target")
-    s.add_argument("--mode", choices=("light", "full"), default=None,
-                   help="light (default) or full; with --stale the default is full")
+    s.add_argument("--mode", choices=("light", "full", "active"), default=None,
+                   help="light (default) or full read-only recon, or active = the Active probes tier "
+                        "(self-driving active probes, needs --agree); with --stale the default is full")
     s.add_argument("--run", action="store_true", help="run it now in this process (no worker needed)")
     s.add_argument("--evidence", help="collect only this evidence ID")
     s.add_argument("--stale", action="store_true",

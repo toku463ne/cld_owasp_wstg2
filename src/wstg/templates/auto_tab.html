@@ -10,17 +10,20 @@
 
 <section class="overview">
   <h3>Collect automatic evidence</h3>
-  <p class="muted">The Light/Full run is the <b>read-only reconnaissance</b> phase: every command only reads the target, so it needs no special agreement. Evidence that is already collected is skipped, so an interrupted run continues where it stopped.
+  <p class="muted">The <b>Recon (light)</b> and <b>Recon (full)</b> runs are the <b>read-only reconnaissance</b> phase: every command only reads the target, so they need no special agreement. The <b>Active probes</b> run sends active payloads (injection, XXE, SSRF, open redirect, CORS, errors, ...) and is run together <b>once the test window is agreed with the owner</b>. Evidence that is already collected is skipped, so an interrupted run continues where it stopped.
   {% if target.type == 'fqdn' %}Domain evidence (DNS, WHOIS, certificate logs) is collected on the domain target{% if target.parent_name %} <a href="{{ url_for('auto_tab', name=target.parent_name) }}">{{ target.parent_name }}</a>{% endif %}.{% endif %}
-  {% if after %}Evidence that needs a manual browser capture first is not part of this run; it is listed under
+  {% if after %}Evidence that needs a manual browser capture first is not part of the recon run; it is listed under
   <a href="#after-capture">Collected after a manual capture</a>.{% endif %}
-  {% if mutating %}Evidence that may change the target is not part of this run; it is listed under
+  {% if active_probes %}The active probes are listed under <a href="#active-probes">Active probes</a>.{% endif %}
+  {% if mutating %}Evidence that may change the target is listed under
   <a href="#mutating">May change the target</a> and collected only with the owner's agreement.{% endif %}</p>
   {% if can_write %}
   <form method="post" class="inline" action="{{ url_for('auto_collect', name=target.name) }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label><input type="radio" name="mode" value="light" checked> Light only ({{ light_count }}): quick requests, no scanners</label>
-    <label><input type="radio" name="mode" value="full"> Full ({{ full_count }}): also slow and heavy tools (nikto, port scans, crawls)</label>
+    <label><input type="radio" name="mode" value="light" checked> Recon (light) ({{ light_count }}): quick requests, no scanners</label>
+    <label><input type="radio" name="mode" value="full"> Recon (full) ({{ full_count }}): also slow and heavy tools (nikto, port scans, crawls)</label>
+    <label><input type="radio" name="mode" value="active"> Active probes ({{ active_count }}): sends active payloads, needs the owner's agreement</label>
+    <label class="small"><input type="checkbox" name="agree" value="1"> I have agreed the test window with the owner (required for Active probes)</label>
     <button {{ 'disabled' if active or scope_problems }}>Collect</button>
   </form>
   {% if scope_problems %}<p class="note warn">Collect is disabled until the scope record is complete:
@@ -142,6 +145,34 @@
         <button {{ 'disabled' if active or scope_problems or not a.status[0] }}
           {% if e.heavy %}data-confirm="{{ e.id }} is heavy: {{ e.load_note }} Collect it now?"{% endif %}
           title="{{ a.status[1] }}">{{ 'Collect again' if have.get(e.id) else 'Collect' }}</button></form></td>{% endif %}
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+
+{% if active_probes %}
+<h3 id="active-probes">Active probes (needs the owner's agreement)</h3>
+<p class="note warn">These send <b>active payloads</b> a WAF may flag, and some change the target's state. They are left out of the Recon (light)/Recon (full) runs. Collect them together with the <b>Active probes</b> button above after agreeing the test window with the owner, or run one at a time here. Each self-driving probe enumerates its own targets from the crawl / capture, so collect <code>katana-crawl</code> (and <code>har-browse</code>) first.</p>
+<table>
+  <tr><th>Evidence</th><th>Level</th><th>Command</th><th>Collected</th><th class="col-used">Used by</th>{% if can_write %}<th></th>{% endif %}</tr>
+  {% for e in active_probes %}
+  <tr>
+    <td><a href="{{ url_for('evidence_page', name=target.name, eid=e.id) }}"><b>{{ e.title }}</b></a><br><code class="muted">{{ e.id }}</code>
+      {% if e.mutating %} <span class="chip warn">may change target</span>{% else %} <span class="chip">active probe</span>{% endif %}</td>
+    <td class="nowrap">{{ e.level }}{% if e.heavy %} <span class="chip warn">heavy</span>{% endif %}</td>
+    <td><code class="small">{{ e.argv | reject('in', ['{proxy_args}', '{pause_args}']) | join(' ') }}</code>{% if e.load_note %}<div class="note">{{ e.load_note }}</div>{% endif %}</td>
+    <td class="nowrap">{% if have.get(e.id) %}{{ have[e.id].created_at }}<br><span class="muted">v{{ have[e.id].version }}</span>{% if outdated.get(e.id) %} <a href="#stale" class="chip warn" title="newer input: {{ outdated[e.id] | join(', ') }}">stale</a>{% endif %}
+      {% elif failed.get(e.id) %}<a href="{{ url_for('evidence_page', name=target.name, eid=e.id) }}#failed-log"><span class="status s-fail">failed</span></a><br><span class="muted small">{{ failed[e.id].summary }}</span>
+      {% else %}<span class="muted">not collected</span>{% endif %}</td>
+    <td>{{ test_links(cat.tests_using(e.id), target) }}</td>
+    {% if can_write %}<td class="nowrap">
+      <form method="post" class="inline" action="{{ url_for('auto_collect_one', name=target.name, eid=e.id) }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="agree" value="1">
+        {% if have.get(e.id) %}<input type="hidden" name="force" value="1">{% endif %}
+        <button {{ 'disabled' if active or scope_problems }}
+          data-confirm="{{ e.id }} is an active probe: {{ e.load_note }} Only collect this with the owner's agreement. Collect it now?"
+          title="Collect only with the owner's agreement (active payloads)">{{ 'Collect again' if have.get(e.id) else 'Collect' }}</button></form></td>{% endif %}
   </tr>
   {% endfor %}
 </table>

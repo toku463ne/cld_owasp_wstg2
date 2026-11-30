@@ -25,7 +25,7 @@ steps:
   - summary: Break structure and try XXE (Tools button for in-band, manual for OOB/uploads)
     evidence: [xml-injection-tests]
     operation: >-
-      The in-band parts are automated by agreement: Tools > XML injection / XXE. It finds the
+      The in-band parts are collected in one run under Automatic evidence › Active probes (one owner agreement runs every self-driving probe together), or on their own at Tools > XML injection / XXE. It finds the
       XML entry points from katana-crawl and har-browse - XML request bodies, parameters
       whose value is inline XML, and parameters that reference an XML resource (the ones step
       1 lists, e.g. `xmlPreview=languages.xml`) - and for each injects structure-breaking

@@ -20,7 +20,7 @@ steps:
   - summary: Inject LDAP metacharacters (Tools button)
     evidence: [ldap-injection-tests]
     operation: >-
-      Automated by agreement: Tools > Injection probe, pack "LDAP injection probe". Into
+      Collected in one run under Automatic evidence › Active probes (one owner agreement runs every self-driving probe together), or on its own at Tools > Injection probe, pack "LDAP injection probe". Into
       each parameter it appends LDAP metacharacters (`)`, `(`, `*)(`, `)(cn=*`) to force a
       filter error, and a wildcard pair (`*` vs a non-existent value) for a match/no-match
       difference, and reports SUSPECTED-error / -boolean into ldap-injection-tests. The
