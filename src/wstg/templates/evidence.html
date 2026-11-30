@@ -63,6 +63,12 @@
   <a href="{{ url_for('tool_pmsg', name=target.name) }}">Tools › postMessage confirm</a> frames each crawled page on a
   foreign origin and posts a marker message in a headless browser, flags ACCEPTED when it reaches a DOM/eval sink, by
   agreement, and adds the result here. A wildcard sender leaking sensitive data stays a manual read.</div>{% endif %}
+{% if ev.id == 'xssi-tests' and target.type == 'fqdn' %}<div class="okbox"><b>Confirm it from the web</b>:
+  this evidence is the static view, collected automatically by <code>wstg-har xssi</code> over the capture (the
+  include shape, nosniff, and the cross-site-auth SameSite verdict per JS/JSON endpoint).
+  <a href="{{ url_for('tool_xssi', name=target.name) }}">Tools › XSSI confirm</a> loads each endpoint cross-site with a
+  <code>&lt;script src&gt;</code> from a foreign origin in a headless browser, flags ACCEPTED when the data is read, by
+  agreement, and adds the result here. An anti-CSRF token (not a cookie) guarding the request stays a manual read.</div>{% endif %}
 {% if ev.id in ('cloud-storage-tests', 'cloud-storage-ownership') and target.type == 'fqdn' %}<div class="okbox"><b>Probe it from the web</b>:
   <a href="{{ url_for('tool_cloud', name=target.name) }}">Tools › Cloud storage probe</a>
   checks each owner-confirmed bucket or container for anonymous listing, a public ACL / policy / IAM, a dangling name,

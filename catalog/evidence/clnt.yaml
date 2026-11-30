@@ -171,9 +171,27 @@ evidence:
   - id: xssi-tests
     title: Cross-site script inclusion (XSSI) tests
     target_type: fqdn
-    kind: manual
+    kind: auto
+    level: light
+    passive: true
+    after_capture: login
+    inputs: [har-browse]
     description: >-
-      Per authenticated endpoint returning JS or JSON: whether it can be loaded from an
-      external page with a <script src> and its data read (cookie-authenticated, JSONP, or
-      array-literal JSON), and whether X-Content-Type-Options: nosniff, a correct
-      Content-Type, and anti-CSRF protection are present.
+      Read from the browser capture (har-browse); it sends nothing to the target (a local
+      analysis: contacts no host). wstg-har xssi reads the authenticated JS/JSON responses
+      recorded while logged in and decides exploitability from the HAR alone, per response:
+      the Content-Type, whether X-Content-Type-Options: nosniff is set, the include shape
+      (array literal or JSONP = includable; object literal or an anti-XSSI prefix = safer),
+      and cross-site-auth - whether the request's auth cookies would ride a cross-site
+      <script src> (only SameSite=None cookies are sent on a subresource; Lax/Strict are
+      not). Verdicts: XSSI EXPLOITABLE (includable, not protected, auth cookie SameSite=None);
+      XSSI CANDIDATE (same, but the auth cookie has no SameSite: legacy browsers only);
+      otherwise it notes why it is safe. No response values are printed, only shapes and
+      flags. Confirm an EXPLOITABLE/CANDIDATE or a JSONP endpoint with Tools > XSSI confirm
+      (it loads the endpoint cross-site in a browser and adds the result here).
+    argv: [wstg-har, xssi, "{ev:har-browse}"]
+    est: 5
+    timeout: 120
+    load_note: >-
+      Reads the capture only (no request is sent). Needs a har-browse capture of the main
+      flows, so the authenticated JS/JSON endpoints were opened (click the logged-in UI).

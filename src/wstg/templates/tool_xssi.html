@@ -1,0 +1,81 @@
+{% extends "target_base.html" %}
+{% block head_extra %}{% if st and st.running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<h3><a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> › XSSI confirm</h3>
+<p class="muted">WSTG-CLNT-13 step 3 (the active cross-site read). The static classifier
+  (<a href="{{ url_for('evidence_page', name=target.name, eid='xssi-tests') }}">xssi-tests</a>, <code>wstg-har xssi</code>
+  over the capture) decides from the HAR which authenticated JS/JSON endpoints are includable and whether their auth
+  cookie would ride a cross-site <code>&lt;script src&gt;</code> (SameSite). This proves it in a <b>real headless
+  browser</b>: for each JS/JSON endpoint the
+  <a href="{{ url_for('evidence_page', name=target.name, eid='har-browse') }}">capture</a> recorded it loads an attacker
+  page on a <b>foreign origin</b> that pulls the endpoint in with <code>&lt;script src&gt;</code>, reusing the captured
+  session, and reports <b>ACCEPTED</b> when the data is read cross-origin (a JSONP callback fires or a global holding
+  data is defined). The browser attaches the auth cookie only when it is <code>SameSite=None</code>, so it confirms the
+  SameSite effect end to end; nothing is written and no data value is printed. Pulling an authenticated endpoint
+  cross-site is an active probe (a WAF may flag it), so run it by agreement; the
+  <a href="{{ url_for('wstg_page', name=target.name, test_id='WSTG-CLNT-13') }}">WSTG-CLNT-13</a> judge decides.</p>
+
+{% if problem %}
+<div class="warnbox">Cannot run: {{ problem }}.
+  {% if target.type == 'fqdn' %} <a href="{{ url_for('target_settings', name=target.name) }}">Edit the scope</a>{% endif %}</div>
+{% elif not has_src %}
+<div class="warnbox">Collect <b>har-browse</b> first (Tools › Browser capture) &mdash; the JS/JSON endpoints come from the
+  logged-in capture.</div>
+
+{% elif st and st.running %}
+<div class="okbox"><b>XSSI confirm running</b> · {{ st.label }} · started {{ st.started }} by {{ st.actor }}
+  ({{ st.elapsed // 60 }} min {{ st.elapsed % 60 }} s) · this page refreshes every 5 s
+  {% if st.stop_request %}<br><b>Stop requested</b>: it stops after the current endpoint.{% endif %}</div>
+{% if can_write %}
+<form method="post" class="inline" action="{{ url_for('tool_xssi_stop', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if not st.stop_request %}<button name="how" value="stop" data-confirm="Stop? The endpoints already probed are kept.">Stop</button>
+  {% elif st.can_kill %}<button name="how" value="kill" data-confirm="Kill the browser process?">Kill (not ending after {{ kill_after }} s)</button>{% endif %}
+</form>
+{% endif %}
+
+{% elif can_write %}
+{% if st and st.finished and not st.added %}
+<div class="warnbox"><b>The previous result is not saved yet.</b> Add it to xssi-tests below before probing again,
+  or the next run overwrites its log. To start anyway and discard it, tick the box below.</div>
+{% endif %}
+{% if list_error %}<div class="warnbox">Candidate listing problem: {{ list_error }}</div>{% endif %}
+{% if cands %}
+<p class="muted small">JS/JSON endpoints to confirm ({{ cands|length }}): each is pulled cross-site with
+  <code>&lt;script src&gt;</code>.</p>
+<table class="index">
+  <tr><th>#</th><th>Endpoint</th><th>Shape</th><th>cross-site-auth</th></tr>
+  {% for c in cands %}
+  <tr><td>{{ c.n }}</td><td class="nowrap"><code>{{ c.path }}</code></td><td class="small">{{ c.shape }}</td>
+    <td class="small">{{ c.code }}</td></tr>
+  {% endfor %}
+</table>
+<form method="post" class="stack" action="{{ url_for('tool_xssi_start', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if st and st.finished and not st.added %}
+  <label><input type="checkbox" name="discard" value="1"> Discard the previous (unsaved) result and start a new one.</label>
+  {% endif %}
+  <label><input type="checkbox" name="agree" value="1"> The owner agreed to run this (it pulls an authenticated endpoint cross-site in a browser; a WAF may flag it).</label>
+  <div><button>Confirm (all endpoints)</button></div>
+</form>
+{% else %}
+<div class="warnbox">No JS/JSON response in the capture. Browse the authenticated JS/JSON endpoints and recapture.</div>
+{% endif %}
+{% endif %}
+
+{% if st %}
+<h4>{{ 'Output' if st.running else 'Last XSSI confirm' }}{% if not st.running %} <span class="muted small">· {{ st.label }} · started {{ st.started }} by {{ st.actor }}</span>{% endif %}</h4>
+<pre class="replay-out">{{ st.log }}</pre>
+{% if not st.running and st.finished and can_write and confirm_ev %}
+<form method="post" class="stack" action="{{ url_for('tool_xssi_add', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Caption <input name="caption" size="60" placeholder="XSSI confirm: {{ st.label }}"></label>
+  <div><button>Add the result to xssi-tests</button></div>
+</form>
+<p class="muted small"><code>ACCEPTED</code> = a foreign-origin <code>&lt;script src&gt;</code> read the data (a fail
+  candidate); <code>executes-cross-site</code> = the script ran cross-site but no read channel fired (read what it
+  defines); <code>blocked</code> = the browser refused to execute it cross-site (nosniff + a non-script type, or a
+  SameSite=Lax/Strict cookie) &mdash; not includable. The WSTG-CLNT-13 judge (step 4) decides.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

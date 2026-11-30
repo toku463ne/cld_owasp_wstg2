@@ -19,11 +19,11 @@ steps:
       grep -oiE '/[^ "'"'"'<>]*\.(json|js)(\?[^ "'"'"'<>]*)?' {ev:katana-crawl}/katana.txt 2>/dev/null | sort -u | head;
       grep -oiE '[?&](callback|jsonp|cb)=[^&"'"'"'<> ]*' {ev:katana-crawl}/katana.txt 2>/dev/null | sort -u | head
   - summary: Classify the authenticated JS/JSON responses in the HAR for XSSI
-    auto_run: true
-    evidence: [har-browse]
-    command: wstg-har xssi {ev:har-browse}/items/*.har
+    evidence: [har-browse, xssi-tests]
     operation: >-
-      Reads the JS/JSON responses captured while logged in and decides exploitability from
+      Automatic: xssi-tests is collected by `wstg-har xssi` from the browser capture
+      (har-browse) once the capture is saved, and again when a newer capture makes it stale.
+      It reads the JS/JSON responses captured while logged in and decides exploitability from
       the HAR alone, per response: the Content-Type, whether X-Content-Type-Options: nosniff
       is set, the include shape (array literal or JSONP = includable; object literal or an
       anti-XSSI prefix = safer), and `cross-site-auth` — whether the request's auth cookies
@@ -32,23 +32,33 @@ steps:
       `XSSI EXPLOITABLE` (includable, not protected, and an auth cookie is SameSite=None);
       `XSSI CANDIDATE` (same, but the auth cookie has no SameSite: legacy browsers only);
       otherwise it notes why it is safe. No response data is printed, only shapes and flags.
-  - summary: Confirm the cross-site read with a PoC (manual, only if needed)
+      Capture the authenticated JS/JSON endpoints first: log in and click through the UI so
+      they are recorded (step 1 shows which exist from the crawl).
+  - summary: Confirm the cross-site read in a browser (Tools button)
     evidence: [xssi-tests]
     operation: >-
-      Only needed to prove an `XSSI EXPLOITABLE`/`CANDIDATE` from step 2, or a JSONP endpoint
-      (step 2 already decides the SameSite/shape/nosniff facts). Build an external HTML page
-      that includes it with `<script src="https://TARGET/ENDPOINT">` and, with the victim's
-      cookies, read the data (define the JSONP callback; for a bare array only legacy
-      browsers leak it). Confirm the data is readable and whether an unguessable anti-CSRF
-      token in the request prevents it. Save the PoC and result in xssi-tests.
+      Automated by agreement: Tools > XSSI confirm (`wstg-xssi`) proves an EXPLOITABLE /
+      CANDIDATE / JSONP endpoint from step 2 end to end. For each JS/JSON endpoint the capture
+      recorded it loads an attacker page on a foreign origin that pulls the endpoint in with
+      `<script src="https://TARGET/ENDPOINT">`, reusing the captured session, and reports
+      ACCEPTED when the data is read cross-origin (a JSONP callback fires, or the script runs
+      and defines a global holding data), executes-cross-site (the script ran but no read
+      channel fired — read what it defines by hand), or blocked (the browser refused to run it
+      cross-site: nosniff + a non-script type, or a SameSite=Lax/Strict cookie so no auth rode
+      the include). The browser attaches the auth cookie only when it is SameSite=None, so it
+      confirms the SameSite effect end to end. This pulls an authenticated endpoint cross-site,
+      so agree it with the owner; the result is added to xssi-tests. STILL MANUAL: whether an
+      unguessable anti-CSRF token in the request (not a cookie) prevents the read, and a bare
+      array literal that only legacy browsers leak, stay a hand read.
   - summary: Judge cross-site script inclusion
     evidence: [xssi-tests, har-browse]
     ai_task: >-
-      Decide whether XSSI is possible, mainly from step 2 (step 3 confirms only when needed).
-      Verdict: fail when an authenticated JS/JSON response is includable, is not protected by
-      nosniff plus a correct type, and its auth cookie is SameSite=None (`XSSI EXPLOITABLE`),
-      or a JSONP endpoint leaks data cross-site; pass when the response is not includable, is
-      protected by nosniff and a correct type, or the auth cookie is SameSite=Lax/Strict so it
-      is not sent on a cross-site script include; "-" when no JS/JSON response was captured.
-      Treat a `CANDIDATE` (no SameSite, legacy-only) as a low-severity note unless the PoC in
-      step 3 confirms it.
+      Decide whether XSSI is possible, from step 2 (the HAR classification) and step 3 (the
+      browser confirm). Verdict: fail when an authenticated JS/JSON response is includable, is
+      not protected by nosniff plus a correct type, and its auth cookie is SameSite=None
+      (`XSSI EXPLOITABLE`), or the browser confirm read the data cross-site (ACCEPTED), or a
+      JSONP endpoint leaks data; pass when the response is not includable, is protected by
+      nosniff and a correct type, the auth cookie is SameSite=Lax/Strict, or the browser
+      confirm was blocked; "-" when no JS/JSON response was captured. Treat a `CANDIDATE`
+      (no SameSite, legacy-only) as a low-severity note unless the browser confirm or a PoC
+      confirms it.

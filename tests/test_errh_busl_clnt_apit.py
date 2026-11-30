@@ -53,18 +53,15 @@ def test_clnt03_lists_reflected_input_candidates(admin_client, store, site):
     assert "comment" in s1 and "bio" in s1                # form field names
 
 
-def test_clnt13_xssi_flags_includable_json_from_har(admin_client, store, site):
-    import json
-    har = {"log": {"entries": [
-        {"request": {"method": "GET", "url": f"{BASE}/me.json",
-                     "cookies": [{"name": "SID", "value": "v"}], "headers": [], "postData": {}},
-         "response": {"headers": [{"name": "Content-Type", "value": "application/json"},
-                                  {"name": "Set-Cookie", "value": "SID=x; Secure; SameSite=None"}],
-                      "content": {"mimeType": "application/json", "text": '["secretdata"]'}}}]}}
-    store.add_file(site, "har-browse", json.dumps(har).encode(), "walk.har", "", "admin")
-    s2 = page(admin_client, "WSTG-CLNT-13").split("Step 2")[1].split("Step 3")[0]
-    assert "/me.json" in s2 and "array literal (includable)" in s2 and "XSSI EXPLOITABLE" in s2
-    assert "secretdata" not in s2       # no response data leaks onto the page
+def test_clnt13_xssi_step2_auto_evidence_step3_browser_confirm(admin_client, store, site):
+    # Step 2 is now the xssi-tests auto evidence collected from the HAR (wstg-har xssi),
+    # not an inline auto_run; the classifier itself is covered in test_har.py. Step 3 is the
+    # browser confirm tool.
+    body = page(admin_client, "WSTG-CLNT-13")
+    s2 = body.split("Step 2")[1].split("Step 3")[0]
+    assert "wstg-har xssi" in s2 and "xssi-tests" in s2        # collected automatically from the capture
+    s3 = body.split("Step 3")[1].split("Step 4")[0]
+    assert "XSSI confirm" in s3 and "wstg-xssi" in s3          # the headless-browser confirm
 
 
 def test_clnt09_reports_missing_frame_headers(admin_client, store, site):

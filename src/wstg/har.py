@@ -617,6 +617,34 @@ def _xssi_posture(req: dict, samesite: dict[str, str]) -> tuple[str, str]:
     return "protected", "auth cookies are SameSite=Lax/Strict: not sent on a cross-site <script> request"
 
 
+def xssi_endpoints(files: list[Path]) -> list[dict]:
+    """Each JS/JSON response in the HAR (by Content-Type, URL extension, or a JSONP callback
+    param), with the facts that decide XSSI: the include shape, whether nosniff + a script
+    type are set, the JSONP callback param name (or None), and the cross-site-auth posture.
+    Shared by view_xssi (the static report) and the browser confirm (the candidate list).
+    No response values are returned, only shapes and flags."""
+    loaded = list(_iter(files))
+    samesite = _samesite_map([e for _, entries in loaded for e in entries])
+    out: list[dict] = []
+    for _, entries in loaded:
+        for e in entries:
+            req, resp = e.get("request") or {}, e.get("response") or {}
+            url = str(req.get("url", ""))
+            _, host, path, names = _url_parts(url)
+            ct = _header(resp.get("headers"), "content-type").split(";")[0].strip().lower()
+            jsonp = next((n for n in names if n.lower() in ("callback", "jsonp", "cb")), None)
+            if not (("json" in ct or "javascript" in ct or "ecmascript" in ct)
+                    or path.lower().endswith((".json", ".js")) or jsonp):
+                continue
+            nosniff = "nosniff" in _header(resp.get("headers"), "x-content-type-options").lower()
+            typed = "json" in ct or "javascript" in ct or "ecmascript" in ct
+            code, note = _xssi_posture(req, samesite)
+            out.append({"method": str(req.get("method", "GET")).upper(), "url": url, "host": host,
+                        "path": path, "jsonp": jsonp, "shape": _xssi_shape(_body_text(resp)),
+                        "ct": ct, "nosniff": nosniff, "typed": typed, "code": code, "note": note})
+    return out
+
+
 def view_xssi(files: list[Path]) -> None:
     """For each JS/JSON response in the HAR (by Content-Type, URL extension, or a
     JSONP callback parameter), report the Content-Type, whether nosniff is set,

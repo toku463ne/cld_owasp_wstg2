@@ -65,6 +65,7 @@ from . import htmli_run as htmlirun
 from . import cssi_run as cssirun
 from . import cres_run as cresrun
 from . import pmsg_run as pmsgrun
+from . import xssi_run as xssirun
 from . import cors_run as corsrun
 from . import cloud_run as cloudrun
 from . import ws_run as wsrun
@@ -236,6 +237,14 @@ TOOLS = [
                 "attacker-origin message without checking event.origin). The marker is harmless and it reuses the "
                 "captured session; sending a foreign-origin message is an active probe, so run it by agreement. The "
                 "static view is the web-messaging-tests evidence (wstg-pmsg over the capture)."},
+    {"endpoint": "tool_xssi", "title": "XSSI confirm",
+     "summary": "Confirm a cross-site script inclusion in a real browser (WSTG-CLNT-13 step 3): for each JS/JSON "
+                "endpoint the capture recorded it loads an attacker page on a foreign origin that pulls the endpoint "
+                "in with <script src>, reusing the captured session, and reports ACCEPTED when the data is read "
+                "cross-origin (a JSONP callback fires or a global holding data is defined). The browser attaches the "
+                "auth cookie only when it is SameSite=None, so it confirms the SameSite effect end to end. Pulls an "
+                "authenticated endpoint cross-site, so run it by agreement. The static view is the xssi-tests "
+                "evidence (wstg-har xssi over the capture)."},
 ]
 
 
@@ -1535,6 +1544,94 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         except evmod.EvidenceError as e:
             flash(f"Not added: {e}")
         return redirect(url_for("evidence_page", name=t.name, eid=pmsgrun.EVIDENCE))
+
+    def xssi_base(t: tmod.Target):
+        if t.type != "fqdn":
+            return "", "XSSI confirmation needs an FQDN target"
+        try:
+            scope = tmod.get_scope(db, t)
+            base_url = scope.base_url or f"https://{t.name}"
+            probs = tmod.scope_problems(scope)
+            if probs:
+                return base_url, "the scope record does not allow it yet: " + "; ".join(probs)
+            tmod.check_command(t, scope, [base_url + "/"], passive=False)
+            return base_url, ""
+        except (tmod.TargetError, tmod.ScopeError) as e:
+            return "", str(e)
+
+    def xssi_context(t: tmod.Target) -> dict:
+        base_url, problem = xssi_base(t)
+        cands, list_error = [], ""
+        has_src = bool(_ev_latest(t, "har-browse"))
+        if base_url and has_src:
+            try:
+                cands = xssirun.candidates(cfg, t, base_url)
+            except xssirun.XssiRunError as e:
+                list_error = str(e)
+        return {"tab": "tools", "problem": problem, "base_url": base_url, "cands": cands,
+                "list_error": list_error, "has_src": has_src,
+                "st": xssirun.status(cfg, t), "pause": cfg.pause, "kill_after": xssirun.KILL_AFTER,
+                "confirm_ev": cat.evidence.get(xssirun.EVIDENCE)}
+
+    @app.get("/t/<name>/tools/xssi")
+    @login_required
+    def tool_xssi(name: str):
+        t = load_target(name)
+        return render_template("tool_xssi.html", **xssi_context(t))
+
+    @app.post("/t/<name>/tools/xssi/start")
+    @admin_required
+    def tool_xssi_start(name: str):
+        t = load_target(name)
+        f = request.form
+        ctx = xssi_context(t)
+        try:
+            if ctx["problem"]:
+                raise xssirun.XssiRunError(ctx["problem"])
+            if not ctx["cands"]:
+                raise xssirun.XssiRunError("no JS/JSON endpoint in the capture; browse them and recapture first")
+            if f.get("agree") != "1":
+                raise xssirun.XssiRunError("tick the box to confirm the owner agreed (it pulls an authenticated endpoint cross-site)")
+            xssirun.start(cfg, t, base_url=ctx["base_url"], requests=[], actor=g.user["username"],
+                          discard=f.get("discard") == "1")
+            with db.tx() as conn:
+                db.audit(conn, g.user["username"], "tool.xssi.start", target=t.name, count=len(ctx["cands"]))
+            flash("XSSI confirm started; the page refreshes while it runs.")
+        except (xssirun.XssiRunError, ValueError, tmod.ScopeError, tmod.TargetError) as e:
+            flash(f"Not started: {e}")
+        return redirect(url_for("tool_xssi", name=t.name))
+
+    @app.post("/t/<name>/tools/xssi/stop")
+    @admin_required
+    def tool_xssi_stop(name: str):
+        t = load_target(name)
+        try:
+            if request.form.get("how") == "kill":
+                xssirun.kill(cfg, t)
+            else:
+                xssirun.request_stop(cfg, t)
+        except (xssirun.XssiRunError, OSError) as e:
+            flash(str(e))
+        return redirect(url_for("tool_xssi", name=t.name))
+
+    @app.post("/t/<name>/tools/xssi/add")
+    @login_required
+    def tool_xssi_add(name: str):
+        t = load_target(name)
+        if not users.can_write(g.user):
+            abort(403)
+        st = xssirun.status(cfg, t)
+        if not st or st.get("running") or not st.get("finished"):
+            flash("No finished XSSI confirm to add.")
+            return redirect(url_for("tool_xssi", name=t.name))
+        try:
+            caption = request.form.get("caption", "").strip() or f"XSSI confirm: {st.get('label', '')}"
+            v = store.add_text(t, xssirun.EVIDENCE, xssirun.result_text(cfg, t), caption, g.user["username"], inputs=st.get("inputs"))
+            xssirun.mark_added(cfg, t)
+            flash(f"Added to {xssirun.EVIDENCE} (version {v.version}).")
+        except evmod.EvidenceError as e:
+            flash(f"Not added: {e}")
+        return redirect(url_for("evidence_page", name=t.name, eid=xssirun.EVIDENCE))
 
     def cors_base(t: tmod.Target):
         if t.type != "fqdn":
