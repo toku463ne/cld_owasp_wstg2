@@ -5,7 +5,9 @@ overview: >-
   isolation are in place.
 pass: >-
   Executable or malicious files are not stored, or cannot be executed from the web, and a
-  malware scan (for example catching EICAR) and a separated store are present.
+  malware scan (for example catching EICAR) and a separated store are present. The robust
+  design stores uploads outside the web root and serves them through a script with a
+  forced non-HTML Content-Type (or as a download), so no uploaded file is ever run.
 fail: >-
   A web shell can be stored and executed, or an EICAR test file is stored without being
   scanned.
@@ -17,8 +19,11 @@ steps:
     evidence: [upload-malicious-tests]
     operation: >-
       Upload harmless specimens: the EICAR test string, a benign web shell, an oversized
-      file, and a docx/svg with an XXE payload. Check whether each is stored, scanned,
-      size/type-checked, and isolated from the web root. Record in upload-malicious-tests.
+      file, a docx/svg with an XXE payload, an SVG containing a harmless `<script>` (runs
+      when the image is opened directly in a browser - stored XSS), and, where Adobe PDFs
+      are accepted, a PDF with a benign FormCalc/JavaScript action (Acrobat runs it). Check
+      whether each is stored, scanned, size/type-checked, and isolated from the web root.
+      Record in upload-malicious-tests.
     load_note: Use only harmless specimens (EICAR, benign scripts); never real malware. Keep any oversized file modest.
   - summary: Check whether a stored file is executable from the web (manual)
     evidence: [upload-malicious-tests]
@@ -30,6 +35,8 @@ steps:
     evidence: [upload-malicious-tests]
     ai_task: >-
       From steps 1 and 2 decide whether malicious files are handled safely. Verdict: fail
-      when a web shell was stored and executed or EICAR was stored without scanning; pass
-      when executables are blocked or non-executable and scanning/isolation are present;
-      "-" when upload-malicious-tests is missing.
+      when a web shell was stored and executed, an SVG/PDF script ran when the file was
+      opened, or EICAR was stored without scanning; pass when uploads cannot be executed
+      (ideally stored outside the web root and served via a script with a forced non-HTML
+      Content-Type) and scanning/isolation are present; "-" when upload-malicious-tests is
+      missing.

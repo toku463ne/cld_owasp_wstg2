@@ -22,13 +22,23 @@ steps:
   - summary: Inject CRLF and mail headers (manual)
     evidence: [mail-injection-tests]
     operation: >-
-      Into the subject or recipient fields send CRLF payloads (`%0d%0a`) with an added
-      `To:`/`Bcc:` header or an SMTP/IMAP command, and check whether the extra header or
-      command took effect. Stop at proof; do not relay real spam. Record in
-      mail-injection-tests.
+      Mail header injection is structurally the same as HTTP header injection: a CRLF in a
+      single-line field (subject, recipient, name) adds a header; a blank line then text
+      forges the body; a MIME header adds an attachment. Into the subject or recipient
+      fields send, one at a time: `foo%0d%0aBcc: you@example.test` (an extra recipient),
+      `foo%0d%0aReply-To: you@example.test`, a blank-line body forge
+      (`foo%0d%0a%0d%0aforged body text`), and a MIME shape
+      (`...%0d%0aContent-Type: multipart/mixed; boundary=b%0d%0a--b...`) to add an
+      attachment; also try LF-only (`%0a`) since some mailers split on LF alone. Check
+      whether the extra header, body, or attachment took effect in the delivered mail. Stop
+      at proof; do not relay real spam. Record in mail-injection-tests.
   - summary: Judge IMAP/SMTP injection
     evidence: [mail-injection-tests]
     ai_task: >-
       From step 2 decide whether mail headers or commands can be injected. Verdict: fail
-      when a newline added a header or command or enabled relay; pass when CR/LF are
-      stripped or rejected; "-" when mail-injection-tests is missing.
+      when a newline added a header, forged the body, added an attachment, injected an
+      SMTP/IMAP command, or enabled relay; pass when CR/LF are stripped or rejected; "-"
+      when mail-injection-tests is missing. Note separately: if user input can reach the
+      5th argument (additional_params/sendmail options) of PHP mail()/mb_send_mail(), that
+      is OS command injection, not just header injection (cf. PHPMailer CVE-2016-10033) -
+      report it as command injection (WSTG-INPV-12) at the highest priority.

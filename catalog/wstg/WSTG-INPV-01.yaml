@@ -32,12 +32,25 @@ steps:
       (REFLECTED-UNENCODED) or encoded. Collect it after katana-crawl (and har-browse, so
       pages behind login are covered). Each parameter is sent once per page. An attribute
       counts only when the quote around its value comes back raw (a raw ' inside a
-      "-quoted value is harmless); a script string when its own quote or < comes back raw;
-      a value outside any string in a script block already runs as code.
+      "-quoted value is harmless) - except an unquoted attribute value, which a space alone
+      breaks out of (` onmouseover=...`) even when <, ", > are all encoded; a script string
+      when its own quote or < comes back raw; a value outside any string in a script block
+      already runs as code. A value that begins a URL-bearing attribute (href, src, ...) is
+      flagged URL-SCHEME-SINK: a javascript:/data:/vbscript: scheme there runs with no HTML
+      metacharacter, so HTML encoding does not stop it - verify the scheme is validated.
   - summary: Check the browser-side XSS defences (CSP, nosniff, charset) from the capture
     auto_run: true
     evidence: [har-browse]
     command: wstg-har xss-headers {ev:har-browse}/items/*
+    operation: >-
+      Reports, over the HTML pages of the capture, whether a Content-Security-Policy blocks
+      injected inline script, whether X-Content-Type-Options nosniff is set, and whether a
+      charset is declared in Content-Type. A page with no declared charset can be
+      content-sniffed by the browser (historically as UTF-7), turning an otherwise-encoded
+      value into XSS; a non-UTF-8 charset (e.g. Shift_JIS) can let a lead byte swallow the
+      following quote and break out of an attribute even after htmlspecialchars. Declaring
+      UTF-8 end to end closes both. These headers limit damage; output encoding (step 2) is
+      the fix itself.
   - summary: Confirm a REFLECTED-UNENCODED parameter in the browser (Tools button, optional)
     evidence: [xss-reflected-tests]
     operation: >-

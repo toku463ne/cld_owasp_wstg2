@@ -87,7 +87,8 @@ def test_no_parameter_found(tmp_path, app, capsys):
     ('<a title="WORD&lt;"\'&gt;">', "attribute", ['"']),
     ('<a title="WORD&lt;&quot;\'&gt;">', "attribute", []),            # raw ' inside "..." is harmless
     ("<a title='WORD&lt;&quot;'&gt;'>", "attribute", ["'"]),
-    ('<a href=/x?a=WORD&lt;&quot;&#39;>', "attribute", [">"]),         # unquoted: > (or a space) ends it
+    ('<a href=/x?a=WORD&lt;&quot;&#39;>', "attribute", [">"]),         # unquoted: > ends it
+    ('<input value=WORD&lt;&quot;&#39;&gt;>', "attribute", ["space"]),  # unquoted, all encoded: a space still breaks out
     ('<a href="/x?a=1&b=WORD&lt;&quot;\'&gt;">', "attribute", []),
     ("<script>x='WORD<\\\"\\'>'</script>", "script", ["<"]),
     ('<script>x="a\'b", y="WORD<\\"\'>"</script>', "script", ["<"]),   # ' raw inside "..." is harmless
@@ -96,6 +97,19 @@ def test_no_parameter_found(tmp_path, app, capsys):
 def test_classify_contexts(body, ctx, raw):
     occ = reflect.classify(body, "WORD")
     assert occ[0][0] == ctx and reflect.risky(*occ[0]) == raw
+
+
+@pytest.mark.parametrize("body,attr", [
+    ('<a href="WORDxyz">', "href"),
+    ('<img src=WORD>', "src"),
+    ("<form action='WORD'>", "action"),
+    ('<a xlink:href="WORD">', "xlink:href"),
+    ('<a href="/x?q=WORD">', ""),       # marker not at the start of the value
+    ('<a title="WORD">', ""),           # not a URL-bearing attribute
+    ("<p>WORD</p>", ""),                # not in an attribute
+])
+def test_url_scheme_sink(body, attr):
+    assert reflect.url_scheme_sink(body, "WORD") == attr
 
 
 def test_xss_headers_view(tmp_path, capsys):

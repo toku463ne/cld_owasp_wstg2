@@ -1160,7 +1160,8 @@ def view_xss_headers(files: list[Path], host: str = "") -> None:
     loaded = list(_iter([p for p in files if _storage_state(p) is None]))
     entries = [e for _, ents in loaded for e in ents]
     base = _base_host(entries, host)
-    pages = no_csp = weak_csp = no_nosniff = no_charset = 0
+    pages = no_csp = weak_csp = no_nosniff = no_charset = non_utf8 = 0
+    charsets: set[str] = set()
     policies: dict[str, list[str]] = {}
     for e in entries:
         req, resp = e.get("request") or {}, e.get("response") or {}
@@ -1183,6 +1184,11 @@ def view_xss_headers(files: list[Path], host: str = "") -> None:
             no_nosniff += 1
         if "charset" not in ct:
             no_charset += 1
+        else:
+            cs = ct.split("charset=", 1)[1].split(";")[0].strip().strip('"')
+            charsets.add(cs)
+            if cs and cs not in ("utf-8", "utf8"):
+                non_utf8 += 1
     print(f"base host: {base or '(unknown)'}; {pages} HTML page(s) in the capture")
     if not pages:
         print("(no HTML page in the capture)")
@@ -1192,7 +1198,15 @@ def view_xss_headers(files: list[Path], host: str = "") -> None:
     for pol, weak in policies.items():
         print(f"    policy: {pol}" + (f"   <= WEAK: {', '.join(weak)}" if weak else "   (blocks inline script)"))
     print(f"  X-Content-Type-Options nosniff: missing on {no_nosniff}")
-    print(f"  charset in Content-Type: missing on {no_charset}")
+    print(f"  charset in Content-Type: missing on {no_charset}"
+          + (f", non-UTF-8 on {non_utf8} ({', '.join(sorted(c for c in charsets if c and c not in ('utf-8', 'utf8')))})"
+             if non_utf8 else ""))
+    if no_charset:
+        print("    a page with no declared charset can be content-sniffed by the browser "
+              "(historically as UTF-7), which turns an otherwise-encoded value into XSS; declare UTF-8.")
+    if non_utf8:
+        print("    a non-UTF-8 charset (e.g. Shift_JIS) can let a lead byte swallow the following quote and "
+              "break out of an attribute even after htmlspecialchars; prefer UTF-8 end to end (WSTG-INPV-01).")
     print("note: these headers limit the damage of an XSS; output encoding (step 2) is the fix itself.")
 
 

@@ -12,11 +12,15 @@ removed:
 
 - UNENCODED: a character that matters in that context came back raw on an HTML
   response: in HTML text `<`; in an attribute the quote around its value (`"` for a
-  "-quoted value, `'` for a '-quoted one, `>` for an unquoted one; a raw `'` inside a
-  "-quoted value is harmless); in a script string its own quote or `<` (</script>); in
+  "-quoted value, `'` for a '-quoted one; an unquoted value is ended by whitespace, so a
+  space alone injects a new attribute even when `<`/`"`/`>` are encoded; a raw `'` inside
+  a "-quoted value is harmless); in a script string its own quote or `<` (</script>); in
   script code (outside a string) the value already runs as code. This is where
   reflected XSS is likely. The exact url sent and the response around the marker are
   printed under the line, so it can be shown in a browser (view source).
+- URL-SCHEME-SINK: the value begins a URL-bearing attribute (href, src, ...), where a
+  `javascript:`/`data:`/`vbscript:` scheme runs with no HTML metacharacter - reported
+  even when the metacharacters are encoded, to verify the scheme is validated.
 
 Each parameter is sent once per path template, in the first URL that has it (its other
 parameters keep their recorded values).
@@ -149,13 +153,20 @@ def classify(body: str, word: str) -> list[tuple[str, dict[str, str], str]]:
 
 def risky(context: str, ch: dict[str, str], delim: str | None = None) -> list[str]:
     """The raw characters that let the value break out of where it is. In an attribute
-    only the quote around the value matters (a raw ' inside "..." is harmless); in a
-    script string its own quote and < (for </script>); in script code the value already
-    runs as code ("code")."""
+    only the quote around the value matters (a raw ' inside "..." is harmless); an
+    unquoted value is ended by whitespace, so a space alone injects a new attribute
+    (e.g. ` onmouseover=...`) even when <, ", > are all encoded (htmlspecialchars leaves
+    spaces untouched); in a script string its own quote and < (for </script>); in script
+    code the value already runs as code ("code")."""
     if context == "html":
         keys = ["<"]
     elif context == "attribute":
-        keys = {'"': ['"'], "'": ["'"], "u": [">"], "": ['"', "'", ">"]}.get(delim, ['"', "'"]) \
+        if delim == "u":
+            # Unquoted attribute value: whitespace ends it, so the value is injectable via
+            # a space even when every HTML metacharacter is encoded. Report > when raw,
+            # otherwise the space break-out.
+            return [">"] if ch.get(">") == "raw" else ["space"]
+        keys = {'"': ['"'], "'": ["'"], "": ['"', "'", ">"]}.get(delim, ['"', "'"]) \
             if delim is not None else ['"', "'"]
     elif context == "script":
         if delim == "":
@@ -191,6 +202,25 @@ def excerpt(body: str, word: str, width: int = 70) -> str:
         return ""
     seg = body[max(0, at - width):at + len(word) + 12 + width]
     return " ".join(seg.split())
+
+
+# URL-bearing attributes whose value is dereferenced as a URL: a javascript:/data:/vbscript:
+# scheme there runs with no HTML metacharacter, so HTML-entity encoding does not stop it.
+URL_ATTRS = {"href", "src", "action", "formaction", "xlink:href", "data", "poster", "cite",
+             "background", "longdesc", "usemap", "ping", "srcset"}
+_ATTR_NAME_RE = re.compile(r"""([A-Za-z_:][\w:.-]*)\s*=\s*["']?$""")
+
+
+def url_scheme_sink(body: str, word: str) -> str:
+    """The URL-bearing attribute name when the marker begins its value (so a `javascript:`,
+    `data:`, or `vbscript:` scheme put in that value would run even when <, ", ', > are all
+    encoded), else "". Matches `name=`, `name="`, or `name='` immediately before the
+    marker."""
+    for m in re.finditer(re.escape(word), body):
+        mm = _ATTR_NAME_RE.search(body[max(0, m.start() - 48):m.start()])
+        if mm and mm.group(1).lower() in URL_ATTRS:
+            return mm.group(1).lower()
+    return ""
 
 
 def candidates(base: str, katana: Path | None, har: Path | None) -> tuple[list[tuple[str, list]], list]:
@@ -275,7 +305,7 @@ def run(args) -> int:
         print("\n(no GET parameter found: collect katana-crawl, or capture har-browse while using search and filters)")
         return 0
     sent = answered = 0
-    unencoded, encoded, absent, in_header = [], [], [], []
+    unencoded, encoded, absent, in_header, url_sinks = [], [], [], [], []
     for path, pairs, i in probes:
         word = "wstg" + secrets.token_hex(4)
         value = word + "".join(SPECIALS)
@@ -306,6 +336,7 @@ def run(args) -> int:
         html = "html" in (a.ctype or "")
         detail, ctxs = judge(occ)
         bad = bool(detail)
+        sink = url_scheme_sink(a.body, word)
         tail = "; also HEADER-REFLECTED into Location (try CRLF/redirect by hand)" if hdr else ""
         if bad and html:
             unencoded.append(label)
@@ -320,6 +351,14 @@ def run(args) -> int:
             encoded.append(label)
             print(f"- {label}: reflected, encoded where it matters (HTTP {a.status} {a.ctype or '-'}; "
                   f"contexts {ctxs}){tail}")
+        # A value that begins a URL attribute is XSS-able through a javascript:/data: scheme
+        # even when the HTML metacharacters are all encoded: report it regardless of the
+        # character-level verdict above.
+        if sink and html:
+            url_sinks.append(label)
+            print(f"    URL-SCHEME-SINK: the value begins a `{sink}` attribute, so a "
+                  "javascript:/data:/vbscript: scheme runs with no HTML metacharacter (even after "
+                  "htmlspecialchars). Verify by hand that the scheme is validated.")
     if sent and not answered:
         print(f"no request to {host} got an answer; collect again", file=sys.stderr)
         return 4
@@ -331,7 +370,8 @@ def run(args) -> int:
               "the real screen), then view the source (Ctrl+U) and search for the wstg word: the url and "
               "the response line above are the evidence; a screenshot of the source is optional.")
     print(f"\n# verdict: {len(unencoded)} parameter(s) REFLECTED-UNENCODED, {len(encoded)} reflected but "
-          f"encoded, {len(absent)} not reflected; {len(in_header)} reflected into the Location header")
+          f"encoded, {len(absent)} not reflected; {len(in_header)} reflected into the Location header; "
+          f"{len(url_sinks)} at a URL-scheme sink")
     return 0
 
 

@@ -69,7 +69,17 @@ whitelist substring/suffix bypass noted as manual). All 926 tests pass.
 
 ---
 
-## B. Medium (needs a probe read or a small design step)
+## B. Medium (needs a probe read or a small design step) — DONE
+
+Implemented: `reflect.py` now flags an unquoted-attribute value as risky even when every
+HTML metacharacter is encoded (a space injects an event handler), and reports a
+URL-SCHEME-SINK when a value begins a URL-bearing attribute (`javascript:`/`data:` runs
+without a metacharacter); `wstg-har xss-headers` now counts non-UTF-8 charsets and explains
+the missing-charset UTF-7 sniffing and Shift_JIS lead-byte risks (B2 was already partly
+present). INPV-01 step text, BUSL-08/09 (double extension, served-as-HTML download, SVG/PDF
+FormCalc specimens, store-outside-web-root pass condition) and INPV-10 (exact CRLF/body/MIME
+payloads + the mail()/mb_send_mail 5th-arg → OS-command note) criteria/steps updated. The
+Shift_JIS lead-byte reflection payload stays a manual check (non-UTF-8 pages only). All tests pass.
 
 ### B1. INPV-01/02 XSS — unquoted-attribute, URL-scheme, script-element contexts; Shift_JIS lead byte
 - **Book** §4.3 (XSS basic + advanced) and §6 (charset). Precise context list: element content, quoted

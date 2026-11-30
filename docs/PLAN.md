@@ -19,7 +19,7 @@ Last updated: 2026-11-30
 | M8 | Deployment | **Done** (checked on Kali) | `scripts/setup-kali.sh`, nginx :8083, user services, backup, test tools from `catalog/tools.yaml` |
 | M9 | More automation | **In progress** (part 1 HAR analysis, part 2 HAR capture) | `src/wstg/har.py` (`wstg-har`), `src/wstg/capture.py` (`wstg capture`), wired into SESS-02/04/05, ATHN-01, CRYP-03 |
 
-### Accuracy review against the Tokumaru book (owner request): section A delivered
+### Accuracy review against the Tokumaru book (owner request): sections A and B delivered
 Reviewed `book/tokumaru.txt` (徳丸本; a copyrighted reference, git-ignored, never committed)
 against all 94 scenarios and the active probes. Findings and the full proposal are in
 [`docs/accuracy-review-tokumaru.md`](accuracy-review-tokumaru.md): the catalog is already
@@ -33,9 +33,19 @@ small) is implemented:
   whitelist substring/suffix bypass is noted as a manual sub-step.
 - `traversal.py` (WSTG-ATHZ-01): added an overlong-UTF-8 `../` payload (`%c0%ae%c0%af`).
 - Criteria/steps updated for INPV-12, INPV-15, CLNT-04, ATHZ-01. 926 tests pass.
-Open items: proposal sections B (XSS contexts + charset, upload, mail), C (criteria text:
-ATHN-03 attack variants, ATHZ role matrix, SESS-02/03 cookie integrity) and D (deep-read
-§4.14-4.17: deserialization/XXE, race/cache, Web API/CORS/JSON-hijacking, postMessage).
+Section B (medium; XSS contexts, charset, upload, mail) is implemented:
+- `reflect.py` (WSTG-INPV-01): an unquoted-attribute value is now risky even when every HTML
+  metacharacter is encoded (a space injects an event handler); a value that begins a
+  URL-bearing attribute is reported URL-SCHEME-SINK (javascript:/data: runs with no
+  metacharacter). New `url_scheme_sink` helper; `risky` extended for the unquoted case.
+- `har.py` `xss-headers` (WSTG-INPV-01 step 3): counts non-UTF-8 charsets and explains the
+  missing-charset UTF-7 sniffing and Shift_JIS lead-byte risks.
+- Criteria/steps updated for INPV-01 (contexts + charset), BUSL-08/09 (double extension,
+  served-as-HTML download, SVG/PDF-FormCalc specimens, store-outside-web-root pass) and
+  INPV-10 (exact CRLF/body/MIME payloads + mail()/mb_send_mail 5th-arg → OS-command note).
+Open items: proposal sections C (criteria text: ATHN-03 attack variants, ATHZ role matrix,
+SESS-02/03 cookie integrity) and D (deep-read §4.14-4.17: deserialization/XXE, race/cache,
+Web API/CORS/JSON-hijacking, postMessage).
 
 ### M0 delivered
 - uv project (`src/wstg/`), Python 3.12, Flask + waitress, pytest.

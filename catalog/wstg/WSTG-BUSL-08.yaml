@@ -22,14 +22,20 @@ steps:
   - summary: Upload unexpected types and try filter bypasses (manual)
     evidence: [upload-type-tests]
     operation: >-
-      In each upload feature send unexpected types (.php, .jsp, .svg, .html) and bypasses
-      (extension spoofing shell.php.jpg, Content-Type spoofing, case and double
-      extensions), and note what is accepted and whether the stored file is reachable from
-      the web. Record in upload-type-tests.
+      In each upload feature send unexpected types (.php, .jsp, .svg, .html) and bypasses:
+      extension spoofing (shell.php.jpg), Content-Type spoofing (declare image/jpeg for a
+      script), case variants (.PhP), and double extensions in both orders (shell.php.jpg,
+      img.jpg.php - a naive "last/first extension" check lets one through). Note what is
+      accepted. Then download each stored file and check the Content-Type it is served
+      with: a file served back as text/html (or sniffed as HTML) runs as stored XSS on
+      download even if it was never executed server-side - record the stored URL and its
+      response Content-Type. Record in upload-type-tests.
   - summary: Judge unexpected file-type upload
     evidence: [upload-type-tests]
     ai_task: >-
       From step 2 decide whether unexpected types are rejected. Verdict: fail when a
-      disallowed type was stored through extension or Content-Type spoofing (worse if
-      web-reachable); pass when both extension and content are validated; "-" when
+      disallowed type was stored through extension, double-extension, or Content-Type
+      spoofing (worse if web-reachable), or when a stored file is served back as text/html
+      so it runs as stored XSS on download; pass when both extension and content are
+      validated and files are served with a safe, forced Content-Type; "-" when
       upload-type-tests is missing.
