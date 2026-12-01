@@ -21,20 +21,32 @@ steps:
     auto_run: true
     evidence: [har-browse]
     command: wstg-har storage {ev:har-browse}/items/*
-  - summary: Inspect sessionStorage, IndexedDB, and logout clearing in the browser (manual)
+  - summary: Check whether logout clears browser storage (from the logout capture)
+    auto_run: true
+    evidence: [har-logout]
+    command: wstg-har storage {ev:har-logout}/items/*
+    operation: >-
+      Reads the storage state the logout capture (`wstg capture {fqdn} --role logout`,
+      shared with WSTG-SESS-06) saved after logging out. A STORAGE-TOKEN line here is a
+      token or credential that is still in localStorage once the user has logged out: logout
+      did not clear it, so XSS could still steal it. An empty result means localStorage held
+      no token-looking value after logout. sessionStorage and IndexedDB are not in the
+      storage state, so they stay in the manual step below.
+  - summary: Inspect sessionStorage, IndexedDB, and read-time trust in the browser (manual)
     evidence: [browser-storage-tests]
     operation: >-
       Step 2 lists the localStorage keys the capture saved and flags any token/credential
-      kept client-side, so that part is automated. sessionStorage and IndexedDB are not in
-      the storage state, and clearing on logout is not observable from it. In DevTools
-      Application, inspect sessionStorage and IndexedDB for session tokens, personal data, or
-      secrets, check whether localStorage/sessionStorage survive logout, and whether a stored
-      value is trusted on read. Record in browser-storage-tests, or mark it collected with a
-      comment if step 2 already covered the stored data.
+      kept client-side, and step 3 checks whether localStorage survives logout, so those
+      parts are automated. sessionStorage and IndexedDB are not in the storage state. In
+      DevTools Application, inspect sessionStorage and IndexedDB for session tokens, personal
+      data, or secrets, check whether they survive logout, and whether a stored value is
+      trusted on read. Record in browser-storage-tests, or mark it collected with a comment
+      if steps 2 and 3 already covered the stored data.
   - summary: Judge browser storage
     evidence: [browser-storage-tests]
     ai_task: >-
-      From steps 2 and 3 decide whether sensitive data is in browser storage. Verdict: fail
-      when a token, secret, or personal data is stored readably (stealable via XSS) or not
-      cleared on logout; pass when no sensitive data is stored client-side; "-" when neither
-      the storage state (step 2) nor browser-storage-tests shows any stored data.
+      From steps 2 to 4 decide whether sensitive data is in browser storage. Verdict: fail
+      when a token, secret, or personal data is stored readably (stealable via XSS) or is
+      not cleared on logout (step 3 shows a STORAGE-TOKEN after logout); pass when no
+      sensitive data is stored client-side and logout clears it; "-" when neither the storage
+      state (steps 2 and 3) nor browser-storage-tests shows any stored data.

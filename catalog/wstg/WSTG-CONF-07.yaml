@@ -13,7 +13,7 @@ notes:
   - Browsers ignore HSTS sent over plain HTTP; only the HTTPS response counts.
   - preload is optional; recommend it when the domain qualifies (https://hstspreload.org).
   - The first visit over plain HTTP is not protected until the domain is preloaded.
-finding_kinds: [hsts-missing, no-https-redirect]
+finding_kinds: [hsts-missing, no-https-redirect, security-headers-missing]
 steps:
   - summary: Read Strict-Transport-Security in the HTTPS response
     auto_run: true
@@ -35,3 +35,17 @@ steps:
     auto_run: true
     evidence: [http-root-http]
     command: grep -i '^strict-transport-security:' {ev:http-root-http}/stdout.txt || echo "none on plain HTTP"
+  - summary: Check the defence-in-depth response headers on the HTTPS response
+    auto_run: true
+    evidence: [http-root-https]
+    command: >-
+      perl -ne 'BEGIN { @h = ("content-security-policy", "x-frame-options", "x-content-type-options", "referrer-policy", "permissions-policy") }
+      s/\r//; if (/^([\w-]+):\s*(.*)$/) { $seen{lc $1} = $2 }
+      END { for my $n (@h) { printf "%-26s %s\n", $n . ":", exists $seen{$n} ? $seen{$n} : "MISSING" } }'
+      {ev:http-root-https}/stdout.txt
+    operation: >-
+      Defence-in-depth hardening, judged separately from HSTS. A MISSING header is a low-severity
+      hardening recommendation, not a vulnerability on its own: report one security-headers-missing
+      finding listing the missing headers. The exploitable effects of some of these are judged in
+      their own tests - X-Frame-Options/frame-ancestors in WSTG-CLNT-09 (clickjacking) and
+      X-Content-Type-Options/CSP against XSS in WSTG-INPV-01 - so do not raise a duplicate there.

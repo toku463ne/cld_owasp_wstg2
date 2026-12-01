@@ -80,14 +80,17 @@ evidence:
     timeout: 60
 
   - id: dns-records
-    title: DNS records (A, AAAA, MX, NS, TXT, SOA, CAA)
+    title: DNS records (A, AAAA, MX, NS, TXT, SOA, CAA, DMARC)
     target_type: domain
     kind: auto
     level: light
     passive: true
-    description: Main DNS records of the domain, from the system resolver.
+    description: Main DNS records of the domain, from the system resolver. The domain TXT
+      record carries the SPF policy (v=spf1) and the _dmarc subdomain the DMARC policy; DKIM
+      sits at per-selector subdomains that DNS cannot enumerate, so DKIM stays a manual check.
     argv: [dig, +noall, +answer, "{domain}", A, "{domain}", AAAA, "{domain}", MX,
-           "{domain}", NS, "{domain}", TXT, "{domain}", SOA, "{domain}", CAA]
+           "{domain}", NS, "{domain}", TXT, "{domain}", SOA, "{domain}", CAA,
+           "_dmarc.{domain}", TXT]
     timeout: 60
 
   - id: ct-crtsh

@@ -343,6 +343,38 @@ def test_active_probes_are_self_driving_auto_with_an_agreement_note():
         assert e.inputs, e.id
 
 
+def test_email_auth_is_collected_and_judged():
+    c = catalog.load()
+    # dns-records queries the _dmarc subdomain so DMARC is collected, not only SPF (domain TXT).
+    dns = c.evidence["dns-records"]
+    assert any("_dmarc.{domain}" in a for a in dns.argv), dns.argv
+    # INFO-01 has an automatic SPF/DMARC step and can report the email-auth-weak finding.
+    info01 = c.scenarios["WSTG-INFO-01"]
+    assert "email-auth-weak" in info01.finding_kinds
+    assert "email-auth-weak" in c.finding_kinds
+    step = next((s for s in info01.steps if "SPF" in s.summary and "DMARC" in s.summary), None)
+    assert step and step.auto_run and "dns-records" in step.evidence
+
+
+def test_defence_in_depth_headers_are_checked():
+    c = catalog.load()
+    conf07 = c.scenarios["WSTG-CONF-07"]
+    assert "security-headers-missing" in conf07.finding_kinds
+    assert "security-headers-missing" in c.finding_kinds
+    step = next((s for s in conf07.steps if "defence-in-depth" in s.summary), None)
+    assert step and step.auto_run and "http-root-https" in step.evidence
+    for h in ("content-security-policy", "referrer-policy", "permissions-policy"):
+        assert h in step.command
+
+
+def test_logout_storage_clearing_is_checked():
+    c = catalog.load()
+    clnt12 = c.scenarios["WSTG-CLNT-12"]
+    step = next((s for s in clnt12.steps if "logout clears browser storage" in s.summary), None)
+    assert step and step.auto_run and "har-logout" in step.evidence
+    assert "wstg-har storage" in step.command
+
+
 def test_mutating_auto_needs_note_and_not_passive(tmp_path):
     p = problems_for(tmp_path, """\
         evidence:

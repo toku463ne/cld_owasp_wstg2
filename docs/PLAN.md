@@ -315,6 +315,52 @@ scope, not a plain argv).
 
 - Collection order and long jobs: evidence has an optional `est` (rough expected seconds); a Collect run is planned shortest-`est` first (heavy = slow, light = quick when `est` is unset), with `inputs` dependencies still winning, so quick evidence finishes early and the long scans run last in the background worker while the rest of the run and other work continue. `est` must not exceed `timeout` (catalog-check). `MAX_TIMEOUT` raised to 12 h; `backup-ffuf` est 33000, timeout 36000 (about nine hours under WSTG_PAUSE=1, which used to always fail at the old 4 h cap). `est` set on the long evidence (content-/vhost-/backup-ffuf, katana, ports, entry-points, subdomain-cnames, tls-testssl, traversal-probe).
 
+### Automation-coverage gaps (owner request, 2026-12-01): compared against a real manual engagement
+
+The owner compared a past manual engagement (covered INFO/CONF/CRYP/ATHN/ATHZ) and this
+tool's output (22 findings, mostly automatic). SESS/INPV/ERRH/CRYP/BUSL/CLNT were never done
+manually, so those were audited against the catalog directly. Findings of the analysis:
+
+- The manual recon categories (INFO/CONF) depend heavily on `ai_task` judgement and on manual
+  search-engine dorks; "press Collect" alone does not create those findings. Most checks exist.
+- SESS/INPV/ERRH/CRYP/BUSL/CLNT are already well automated: every active step has a self-driving
+  probe (now batched into **Active probes**), and session fixation (`session-reissue`), timeouts,
+  and localStorage/sessionStorage are already auto-collected. The real risk there is operational:
+  whole injection/client classes read `-` when the Active-probes batch or the per-test AI judge
+  was not run, not because the target is clean.
+
+Genuine feature gaps to close, in order (no new WSTG ids - the index mirrors WSTG v4.2, so each
+lands as a step on an existing test; placement choices noted for the owner):
+
+1. **Email-authentication / domain-protection (SPF, DMARC, DKIM).** Not collected/judged today;
+   `dns-records` already fetches the domain TXT (so SPF is there) but nothing reads it, and `_dmarc`
+   is never queried. Plan: extend `dns-records` to also query `_dmarc.{domain} TXT`; add a
+   deterministic auto step to **WSTG-INFO-01** (domain OSINT/DNS posture, already consumes
+   `dns-records`) that reports the SPF policy (`-all`/`~all`/none), the DMARC policy (`p=reject`/
+   `quarantine`/`none`/missing), and notes DKIM stays manual (selector unknown). New finding_kind
+   `email-auth-weak`. (Chosen home: WSTG has no dedicated email test; INFO-01 gathers the domain's
+   DNS and is the least-wrong slot.)
+2. **Defence-in-depth response headers.** Only HSTS (CONF-07) and context-specific headers
+   (X-Frame-Options in CLNT-09, nosniff/CSP in INPV-01/CLNT-13) are judged; `Referrer-Policy`,
+   `Permissions-Policy`, `X-Content-Type-Options` as a standalone control, and CSP-as-hardening have
+   no holistic check. Plan: add an auto step to **WSTG-CONF-07** ("Check additional response
+   hardening headers") reading `http-root-https`, reporting presence of CSP / X-Frame-Options /
+   X-Content-Type-Options / Referrer-Policy / Permissions-Policy, as a low-severity hardening finding.
+   New finding_kind `security-headers-missing`. (Chosen home: CONF-07 is the response-header
+   hardening test; the new step has its own verdict and does not change the HSTS verdict.)
+3. **CLNT-12: logout does not clear client storage.** localStorage/sessionStorage are inventoried at
+   login but there is no check that logout clears them. Plan: compare the storage state of the login
+   capture with a post-logout snapshot (tie to the logout capture used by SESS-06) and flag storage
+   that survives logout. Needs a post-logout storage snapshot; assess whether the existing logout
+   capture already saves `storage_state` before building.
+
+Deferred / intentionally manual: search-engine dork automation (Google/Bing ToS + CAPTCHA; expand
+passive sources - theHarvester/wayback - instead), DKIM selector discovery, IndexedDB inventory
+(low value), INPV-10 mail-header injection pack (rare), SESS-01 predictability (overlaps the CRYP-04
+auto check; cross-reference instead of a manual step). Operational follow-up (not code): confirm the
+Active-probes batch + per-test AI judge actually ran for a target before reading zero-finding classes
+as clean.
+
 ### Open items carried forward
 - Check on Kali: katana `-sr -srd` (store responses) and the responses folder layout; gitleaks package and `detect --no-git --redact --report-format json` output fields (RuleID, File, StartLine, Match); the jump host (Ubuntu 24.04) with real whois/traceroute/nmap/sslscan; RDAP for the target's TLD; the proxy options of each tool (openssl, testssl, whatweb, nikto, ffuf, katana, subfinder, wafw00f) behind the real proxy; Kali package names in `catalog/tools.yaml` (katana, padbuster, theharvester); browser clipboard paste into the capture box, the worker with real tools against a lab target (tool options such as katana `-ct`), backup.
 - M1 is complete (all 94 scenarios). Remaining catalog work is refinement against real lab targets, not new categories.

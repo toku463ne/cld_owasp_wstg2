@@ -73,6 +73,12 @@ kinds:
   - id: cross-domain-policy-permissive
     title: Permissive cross-domain policy
     subject: "the file name, for example `crossdomain.xml`, `clientaccesspolicy.xml`"
+  - id: email-auth-weak
+    title: Email authentication (SPF/DMARC/DKIM) missing or weak
+    subject: "the domain and record, for example `example.com spf`, `example.com dmarc`"
+  - id: security-headers-missing
+    title: Defence-in-depth response security header missing
+    subject: "`host header`, for example `www.example.com content-security-policy`, `www.example.com referrer-policy`"
   - id: file-permission
     title: Excessive file or folder permissions on the server
     subject: "the path on the server, for example `/var/www/html/.env`"
