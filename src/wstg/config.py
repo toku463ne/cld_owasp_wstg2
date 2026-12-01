@@ -93,7 +93,10 @@ _KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 def load_env_file(path: Path) -> dict[str, str]:
     """Parse KEY=VALUE lines: comments at line start, optional `export `,
-    one pair of matching quotes removed, no variable expansion."""
+    one pair of matching quotes removed, no variable expansion. On an unquoted
+    value, a ` #` (whitespace then `#`) starts an inline comment and is dropped,
+    so `KEY=value   # note` yields `value`; a quoted value and a `#` not preceded
+    by whitespace (e.g. `pass#word`) are kept verbatim."""
     values: dict[str, str] = {}
     for raw in path.read_text().splitlines():
         line = raw.replace("\r", "").strip()
@@ -107,6 +110,10 @@ def load_env_file(path: Path) -> dict[str, str]:
         key, value = key.strip(), value.strip()
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
             value = value[1:-1]
+        else:
+            cut = next((i for i in range(1, len(value)) if value[i] == "#" and value[i - 1] in " \t"), None)
+            if cut is not None:
+                value = value[:cut].rstrip()
         if _KEY_RE.fullmatch(key):
             values[key] = value
     return values

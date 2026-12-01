@@ -56,6 +56,22 @@ def test_config_file(tmp_path):
     assert c.client_allowed("10.1.2.3") and not c.client_allowed("192.168.0.1")
 
 
+def test_load_env_file_strips_inline_comments_on_unquoted_values(tmp_path):
+    f = tmp_path / "w.env"
+    f.write_text(
+        "WSTG_VERTEX_LOCATION=us-central1          # 既定\n"
+        "WSTG_VERTEX_MODEL=gemini-2.5-flash  # cheap tier\n"
+        "WSTG_VERTEX_PROXY=http://192.168.67.50:3128\n"
+        "WSTG_SECRET_KEY=\"pass # keep\"\n"          # quoted: kept verbatim
+        "WSTG_PASS=pass#word\n")                      # no space before #: kept
+    v = config.load_env_file(f)
+    assert v["WSTG_VERTEX_LOCATION"] == "us-central1"
+    assert v["WSTG_VERTEX_MODEL"] == "gemini-2.5-flash"
+    assert v["WSTG_VERTEX_PROXY"] == "http://192.168.67.50:3128"
+    assert v["WSTG_SECRET_KEY"] == "pass # keep"
+    assert v["WSTG_PASS"] == "pass#word"
+
+
 def test_config_file_inside_repo_refused(tmp_path):
     with pytest.raises(config.ConfigError, match="inside the repository"):
         config.load({"WSTG_CONFIG": str(REPO / "wstg.env")})
