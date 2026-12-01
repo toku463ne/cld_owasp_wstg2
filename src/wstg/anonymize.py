@@ -153,6 +153,26 @@ def build(domain: str | None, text: str, *, org_names: list[str] | None = None,
     return m
 
 
+_SCRUB_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})")
+_SCRUB_SETCOOKIE_RE = re.compile(r"(?im)^(\s*set-cookie\s*:\s*[^=\r\n;]+=)[^;\r\n]*")
+_SCRUB_COOKIE_RE = re.compile(r"(?im)^(\s*cookie\s*:\s*).+$")
+_SCRUB_AUTH_RE = re.compile(r"(?im)^(\s*(?:authorization|proxy-authorization|x-api-key|api-key)\s*:\s*).+$")
+
+
+def scrub_secrets(text: str) -> str:
+    """Best-effort redaction of credential material from raw-text HTTP evidence
+    (not structured HAR JSON): Set-Cookie / Cookie / Authorization / API-key header
+    values, and the local part of e-mail addresses. Cookie *names* and attributes are
+    kept; only the values are removed. Off by default in the agent bundle, because the
+    cookie and token values are themselves the evidence for the session and integrity
+    tests (WSTG-SESS-01/02/03, WSTG-BUSL-03)."""
+    text = _SCRUB_SETCOOKIE_RE.sub(r"\1[REDACTED]", text)
+    text = _SCRUB_COOKIE_RE.sub(r"\1[REDACTED]", text)
+    text = _SCRUB_AUTH_RE.sub(r"\1[REDACTED]", text)
+    text = _SCRUB_EMAIL_RE.sub(r"[redacted]@\1", text)
+    return text
+
+
 def read_extra(path: Path) -> list[str]:
     """Extra terms from _ai/anon-extra.txt (one per line; '#' comments and blanks skipped)."""
     try:

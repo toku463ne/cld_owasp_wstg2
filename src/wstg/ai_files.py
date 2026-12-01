@@ -376,6 +376,137 @@ def anonymized_zip(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: 
             "tests": list(raw)}
 
 
+# ---- raw bundle (prompts + evidence folders) for a sanctioned AI agent ----------
+#
+# For an AI with a file sandbox (it unzips and reads files) that the organization has
+# cleared for the target's data (e.g. an enterprise contract with a DPA). No identity
+# anonymization: the agent gets the raw prompts AND the evidence folders they reference,
+# so it can read the full evidence where a prompt excerpt was cut ("prompt size limit
+# reached"), and the HAR summaries without values are backed by the real HAR. Credential
+# scrubbing is opt-in only (it would remove the cookie/token values that the session and
+# integrity tests are judged on).
+
+BUNDLE_MAX_FILE = 5_000_000       # per evidence file copied into the zip
+BUNDLE_MAX_TOTAL = 200_000_000    # all evidence files together
+
+AI_README_BUNDLE = """# OWASP WSTG review with evidence ({count} tests)
+
+This zip is for an AI agent that can unzip files and read them in a sandbox. It holds:
+
+- `prompts/WSTG-XXXX-NN.md` - one OWASP WSTG v4.2 test to judge, with the criteria, the
+  steps, excerpts of the evidence, and the findings already recorded.
+- `evidence/<id>/...` - the evidence folders the prompts reference (latest complete
+  version). Identifiers are REAL and not anonymized; this environment is cleared for them.
+  {scrub_note}
+
+For each prompt file `prompts/WSTG-XXXX-NN.md`:
+
+1. Read it and follow its instructions and its JSON schema exactly.
+2. Where an excerpt is cut ("not included, prompt size limit reached", "... more
+   characters not included") or a HAR is summarized "without values", open the full file
+   under `evidence/<id>/` to decide. `<id>` is the evidence id named in the prompt.
+3. A missing or failed collection is never a pass: use "-" when the evidence is missing
+   or not enough to decide. Do not send any request to any host (judge offline).
+4. Write one answer file `WSTG-XXXX-NN.json` holding ONLY the JSON object the prompt asks
+   for - `{{"wstg_review": {{...}}}}` - as valid JSON with no code fences or other text.
+   One entry per step; "findings" carry a full CVSS 3.1 vector, or [] when there is none.
+   Give each finding a "kind" and a "subject" as the prompt describes; when a finding is
+   the same problem as one already recorded, set "same_as" to its number and reuse the
+   same kind and subject. Keep "test" and "target" as given.
+
+Return every `WSTG-XXXX-NN.json` file (a zip is fine). The tester drops them into
+`_ai/answers/` and imports them directly (no de-anonymization needed).
+"""
+
+
+def _bundle_footer(ev_ids: list[str], test_id: str) -> str:
+    """Replacement for build_prompt's host footer: point the agent at the in-zip
+    evidence folders (relative paths, no host layout) and the answer file name."""
+    lines = ["", "Evidence folders in this zip (open them for the full content where an"
+             " excerpt above was cut):"]
+    lines += [f"- {eid}: evidence/{eid}/" for eid in ev_ids] or ["- (none)"]
+    lines += ["", f"Write the JSON object above, filled in, to {test_id}.json"]
+    return "\n".join(lines) + "\n"
+
+
+def _referenced_evidence(steps: list[dict], store: evmod.Store) -> list[tuple[str, evmod.Version]]:
+    """(evidence id, loaded version) for every evidence the steps reference that has a
+    collected version, in first-seen order; de-duplicated by id."""
+    out, seen = [], set()
+    for s in steps:
+        for e in s["evidence"]:
+            eid = e["ev"].id
+            if e["owner"] and eid not in seen:
+                seen.add(eid)
+                v = store.load(e["owner"], eid)
+                if v:
+                    out.append((eid, v))
+    return out
+
+
+def agent_bundle_zip(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store,
+                     t: tmod.Target, *, evidence: str = "complete", existing: str = "overwrite",
+                     scrub: bool = False, max_file: int = BUNDLE_MAX_FILE,
+                     max_total: int = BUNDLE_MAX_TOTAL) -> dict:
+    """Raw prompts plus the evidence folders they reference, as one zip (bytes), for a
+    sanctioned file-reading AI. No anonymization. `scrub=True` redacts cookie/token/e-mail
+    values from text evidence (off by default; see anonymize.scrub_secrets).
+
+    Returns {"zip": bytes, "tests": [ids], "evidence_count": n, "bytes": copied,
+    "skipped": [notes]}."""
+    save_prompts(cfg, db, cat, store, t, evidence=evidence, existing=existing)
+    have = collected(db, cat, store, t)
+
+    def maybe_scrub(data: bytes, name: str) -> bytes:
+        if not scrub or not name.lower().endswith(prompt.TEXT_SUFFIXES):
+            return data
+        return anon.scrub_secrets(data.decode(errors="replace")).encode()
+
+    buf = io.BytesIO()
+    tests, skipped, total, ev_total = [], [], 0, 0
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        copied_ev: set[str] = set()
+        for tid in tests_with_scenarios(cat, t):
+            if not _wanted(evidence_state(cat, tid, have), evidence):
+                continue
+            steps = steps_for(cfg, db, cat, store, t, tid, have)
+            body = build_prompt(cfg, db, cat, store, t, tid, steps, for_file=True)
+            body = body.split(HOST_FOOTER, 1)[0].rstrip() + "\n"   # drop host-local path list
+            # The rendered command lines still carry the evidence root as an absolute path
+            # (the tester's host layout); the in-zip footer is the real pointer, so neutralize it.
+            body = body.replace(str(cfg.evidence_root), "/evidence")
+            refs = _referenced_evidence(steps, store)
+            z.writestr(f"prompts/{tid}.md",
+                       maybe_scrub(body.encode(), "x.md") + _bundle_footer([e for e, _ in refs], tid).encode())
+            tests.append(tid)
+            for eid, v in refs:
+                if eid in copied_ev:
+                    continue
+                copied_ev.add(eid)
+                for f in sorted(p for p in v.path.rglob("*") if p.is_file() and not p.is_symlink()):
+                    if f.name.startswith("."):
+                        continue
+                    size = f.stat().st_size
+                    rel = f"evidence/{eid}/{f.relative_to(v.path).as_posix()}"
+                    if size > max_file:
+                        skipped.append(f"{rel} ({size} bytes, over {max_file})")
+                        continue
+                    if total + size > max_total:
+                        skipped.append(f"{rel} (total size cap {max_total} reached)")
+                        continue
+                    data = maybe_scrub(f.read_bytes(), f.name)
+                    z.writestr(rel, data)
+                    total += len(data)
+                    ev_total += 1
+        note = ("Cookie, token and e-mail values have been redacted from text evidence."
+                if scrub else
+                "Cookie and token values are present because the session and integrity tests"
+                " are judged on them.")
+        z.writestr("README-for-AI.md", AI_README_BUNDLE.format(count=len(tests), scrub_note=note))
+    return {"zip": buf.getvalue(), "tests": tests, "evidence_count": ev_total,
+            "bytes": total, "skipped": skipped}
+
+
 def deanonymize_answers(cfg: Config, t: tmod.Target) -> dict:
     """Restore real values in _ai/answers/WSTG-*.json using _ai/anon-map.json, in place.
     Returns {"restored": [files], "unchanged": [files], "map": Path}. Idempotent: a file

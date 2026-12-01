@@ -59,6 +59,22 @@
     <div><label class="small">Extra terms to redact (optional):<br>
       <textarea name="extra" rows="2" cols="40" placeholder="other-brand.example&#10;internal-host-name"></textarea></label></div>
     <div><button>Download anonymized ZIP</button></div></form>
+  <hr>
+  <p class="muted small">Or, for an AI the organization has cleared for this target's data (e.g. an
+    enterprise contract with a DPA) that can unzip and read files: download a bundle of the raw
+    prompts <em>and</em> the evidence folders they reference. No anonymization, so the AI can read
+    the full evidence where a prompt excerpt was cut. It then writes
+    <code>WSTG-XXXX-NN.json</code> answers you drop straight into <code>{{ ai_folder }}/answers/</code>
+    and import (no de-anonymize step). Cookie and token values are kept because the session and
+    integrity tests are judged on them; tick scrub to redact them (those few tests lose coverage).</p>
+  <form method="post" class="stack" action="{{ url_for('ai_bundle_zip', name=target.name) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div>Tests:
+      <label><input type="radio" name="evidence" value="complete" checked> evidence complete ({{ ev_counts.complete }})</label>
+      <label><input type="radio" name="evidence" value="any"> some evidence collected ({{ ev_counts.complete + ev_counts.partial }})</label>
+      <label><input type="radio" name="evidence" value="all"> all tests ({{ ai_prompts }})</label></div>
+    <div><label><input type="checkbox" name="scrub" value="1"> Redact cookie/token/e-mail values from text evidence</label></div>
+    <div><button>Download evidence bundle</button></div></form>
   <form method="post" class="inline" action="{{ url_for('ai_deanonymize', name=target.name) }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <button>De-anonymize answers</button>

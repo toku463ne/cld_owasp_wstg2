@@ -390,6 +390,35 @@ unchanged; a new layer produces an anonymized copy.
 - Residual (documented to the owner): free-text identifiers not in the auto set (a cert CN,
   an internal host name, a second brand domain) are only removed via the extra-terms list;
   a personal-name e-mail local part is not masked. DKIM selectors stay manual.
+- Verified against a real anonymized zip (92 prompts): the brand word in asset paths / page
+  titles / og:title (`/GenericFiles/<Brand>_Responsive/`, `<title><Brand></title>`) is NOT
+  caught, because the auto org-name match is the full registrant string, not the bare brand
+  token. Add the bare brand to extra terms when handing a zip to an untrusted cloud AI.
+
+### Agent evidence bundle for a sanctioned AI (owner request, 2026-12-01): delivered
+The owner's AI-diagnosis path is an enterprise Gemini covered by a DPA (company-sanctioned),
+with a file sandbox that unzips and reads files. For that path, identity anonymization is
+unnecessary and, worse, the anonymized prompts truncate evidence (a self-contained prompt is
+size-bounded), which left many tests at "-" for want of the full tool output. A second export
+hands the AI the raw prompts AND the evidence folders they reference.
+- `ai_files.agent_bundle_zip`: refreshes the raw prompts, and for each included test writes
+  `prompts/WSTG-*.md` (host footer dropped, evidence-root path neutralized to `/evidence`, an
+  in-zip footer pointing at `evidence/<id>/`) plus the referenced evidence version folders
+  under `evidence/<id>/...` (per-file and total size caps). `README-for-AI.md` tells the AI to
+  open `evidence/<id>/` where an excerpt was cut, and that identifiers are real. No map, no
+  de-anonymize step: answers import directly.
+- Secrets: cookie/token values are KEPT by default because the session-fixation and integrity
+  tests (SESS-01/02/03, BUSL-03) are judged on them. `--scrub` / a web checkbox applies
+  `anonymize.scrub_secrets` (best-effort redaction of Set-Cookie/Cookie/Authorization values
+  and e-mail local parts in raw-text evidence), at the cost of those tests' coverage.
+- Web (AI-in-bulk box): "Download evidence bundle" (evidence filter + scrub checkbox).
+  CLI: `wstg ai-bundle TARGET [--evidence] [--scrub] [--out]`. Tests in `tests/test_anonymize.py`
+  (raw identifiers kept, evidence shipped, in-zip footer, no host path leak; scrub redacts only
+  secrets; web download).
+- First-pass result (this zip, 92 tests, judged in-session): 16 fail / 28 pass / 48 "-", 26
+  findings of which only 2 net-new (CLNT-09 clickjacking, CONF-07 defence-in-depth headers) -
+  the rest duplicate the tool's auto findings. The 48 "-" are largely truncation / uncollected
+  manual steps; the bundle targets the truncation half.
 
 ### Open items carried forward
 - Check on Kali: katana `-sr -srd` (store responses) and the responses folder layout; gitleaks package and `detect --no-git --redact --report-format json` output fields (RuleID, File, StartLine, Match); the jump host (Ubuntu 24.04) with real whois/traceroute/nmap/sslscan; RDAP for the target's TLD; the proxy options of each tool (openssl, testssl, whatweb, nikto, ffuf, katana, subfinder, wafw00f) behind the real proxy; Kali package names in `catalog/tools.yaml` (katana, padbuster, theharvester); browser clipboard paste into the capture box, the worker with real tools against a lab target (tool options such as katana `-ct`), backup.

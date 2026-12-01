@@ -112,6 +112,67 @@ def test_deanonymize_answers_restores_real_values(cfg, db, env):
     assert restored["wstg_review"]["target"] == "www.example.com"
 
 
+def _commit(store, t, eid, files):
+    tmp = store.begin(t, eid)
+    items = []
+    for name, content in files.items():
+        (tmp / name).write_text(content)
+        items.append(evmod.Item("text", name, "", 0))
+    return store.commit(t, eid, tmp, source="auto", actor="test", summary="collected",
+                        items=items, extra_meta={"argv": ["curl", "https://www.example.com/"], "exit_code": 0})
+
+
+def test_agent_bundle_ships_raw_prompts_and_evidence(cfg, db, env):
+    t, cat, store = env   # t is www.example.com (fqdn)
+    _commit(store, t, "http-root-https",
+            {"stdout.txt": "HTTP/1.1 200 OK\nSet-Cookie: SID=abc123secret; Secure; HttpOnly\n"
+                           "Contact: admin@example.com\n",
+             "body.html": "<title>Example</title>"})
+    res = ai_files.agent_bundle_zip(cfg, db, cat, store, t, evidence="all")
+    assert "WSTG-INFO-02" in res["tests"] and res["evidence_count"] >= 1
+    with zipfile.ZipFile(__import__("io").BytesIO(res["zip"])) as z:
+        names = z.namelist()
+        assert "README-for-AI.md" in names
+        assert any(n.startswith("prompts/WSTG-") and n.endswith(".md") for n in names)
+        assert "evidence/http-root-https/stdout.txt" in names
+        joined = "".join(z.read(n).decode() for n in names)
+    # Real identifiers are kept (NOT anonymized); the token value is present (it is the evidence).
+    assert "www.example.com" in joined and "example-target.test" not in joined
+    assert "SID=abc123secret" in joined and "admin@example.com" in joined
+    # The in-zip footer points at the bundled folder, and no host-absolute path leaks.
+    assert "evidence/http-root-https/" in joined and str(cfg.evidence_root) not in joined
+
+
+def test_agent_bundle_scrub_redacts_secrets_only(cfg, db, env):
+    t, cat, store = env
+    _commit(store, t, "http-root-https",
+            {"stdout.txt": "HTTP/1.1 200 OK\nSet-Cookie: SID=abc123secret; Secure; HttpOnly\n"
+                           "Contact: admin@example.com\n"})
+    res = ai_files.agent_bundle_zip(cfg, db, cat, store, t, evidence="all", scrub=True)
+    with zipfile.ZipFile(__import__("io").BytesIO(res["zip"])) as z:
+        body = z.read("evidence/http-root-https/stdout.txt").decode()
+        joined = "".join(z.read(n).decode() for n in z.namelist())
+    # Cookie value and e-mail local part gone; the cookie name, flags and domain stay.
+    assert "abc123secret" not in body and "SID=[REDACTED]" in body and "Secure" in body
+    assert "admin@example.com" not in body and "[redacted]@example.com" in body
+    # Identity is still not anonymized.
+    assert "www.example.com" in joined
+
+
+def test_web_agent_bundle_download(admin_client, cfg, db):
+    def post(url, **d):
+        d["csrf"] = csrf_of(admin_client)
+        return admin_client.post(url, data=d)
+
+    post("/targets/new", name="example.com", type="domain")
+    post("/targets/new", name="www.example.com", type="fqdn", parent="example.com")
+    r = post("/t/www.example.com/ai/bundle-zip", evidence="all")
+    assert r.status_code == 200 and r.mimetype == "application/zip"
+    with zipfile.ZipFile(__import__("io").BytesIO(r.get_data())) as z:
+        assert "README-for-AI.md" in z.namelist()
+        assert any(n.startswith("prompts/WSTG-") for n in z.namelist())
+
+
 def test_web_anonymized_zip_and_deanonymize(admin_client, cfg, db):
     def post(url, **d):
         d["csrf"] = csrf_of(admin_client)

@@ -527,6 +527,21 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         return send_file(io.BytesIO(res["zip"]), mimetype="application/zip",
                          as_attachment=True, download_name=f"{t.name}-ai-anon.zip")
 
+    @app.post("/t/<name>/ai/bundle-zip")
+    @admin_required
+    def ai_bundle_zip(name: str):
+        t = load_target(name)
+        evidence = request.form.get("evidence", "complete")
+        if evidence not in ai_files.EVIDENCE_FILTERS:
+            abort(400)
+        scrub = bool(request.form.get("scrub"))
+        res = ai_files.agent_bundle_zip(cfg, db, cat, store, t, evidence=evidence, scrub=scrub)
+        if not res["tests"]:
+            flash("No AI prompts to bundle yet; collect evidence first, or choose all tests.")
+            return redirect(url_for("wstg_index", name=t.name) + "#ai-bulk")
+        return send_file(io.BytesIO(res["zip"]), mimetype="application/zip",
+                         as_attachment=True, download_name=f"{t.name}-ai-bundle.zip")
+
     @app.post("/t/<name>/ai/deanonymize")
     @admin_required
     def ai_deanonymize(name: str):

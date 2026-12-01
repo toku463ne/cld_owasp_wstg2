@@ -373,6 +373,26 @@ def cmd_ai_anonymize(args) -> int:
     return 0
 
 
+def cmd_ai_bundle(args) -> int:
+    from . import ai_files
+    r = _runner(_cfg())
+    t = _target(r, args.target)
+    res = ai_files.agent_bundle_zip(r.cfg, r.db, r.cat, r.store, t,
+                                    evidence=args.evidence, existing="overwrite", scrub=args.scrub)
+    if not res["tests"]:
+        print("no AI prompts to bundle; collect evidence first, or use --evidence all")
+        return 1
+    out = Path(args.out).expanduser() if args.out else ai_files.folder(r.cfg, t) / f"{t.name}-ai-bundle.zip"
+    out.write_bytes(res["zip"])
+    mb = len(res["zip"]) / 1e6
+    print(f"  bundled {len(res['tests'])} prompt(s) with {res['evidence_count']} evidence file(s)"
+          f"{' (secrets scrubbed)' if args.scrub else ''}")
+    print(f"  zip  {out}  ({mb:.1f} MB; REAL identifiers - only for a sanctioned AI)")
+    for s in res["skipped"]:
+        print(f"  skipped evidence file: {s}")
+    return 0
+
+
 def cmd_ai_deanonymize(args) -> int:
     from . import ai_files
     r = _runner(_cfg())
@@ -528,6 +548,18 @@ def build_parser() -> argparse.ArgumentParser:
                    help="which tests to include, like ai-prompts (default: complete)")
     s.add_argument("--out", help="write the zip here (default: <evidence>/<target>/_ai/<target>-ai-anon.zip)")
     s.set_defaults(func=cmd_ai_anonymize)
+
+    s = sub.add_parser("ai-bundle",
+                       help="make a zip of raw AI prompts plus the evidence folders they reference, for a "
+                            "file-reading AI the organization has cleared for the target's data (no anonymization)")
+    s.add_argument("target")
+    s.add_argument("--evidence", choices=("complete", "any", "all"), default="complete",
+                   help="which tests to include, like ai-prompts (default: complete)")
+    s.add_argument("--scrub", action="store_true",
+                   help="redact cookie/token/e-mail values from text evidence (off by default: the "
+                        "session and integrity tests are judged on those values)")
+    s.add_argument("--out", help="write the zip here (default: <evidence>/<target>/_ai/<target>-ai-bundle.zip)")
+    s.set_defaults(func=cmd_ai_bundle)
 
     s = sub.add_parser("ai-deanonymize",
                        help="restore real values in _ai/answers/WSTG-*.json from _ai/anon-map.json before import")
