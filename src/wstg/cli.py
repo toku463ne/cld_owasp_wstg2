@@ -392,6 +392,59 @@ def cmd_ai_bundle(args) -> int:
     return 0
 
 
+def _vertex_cost_line(d: dict) -> str:
+    if d["cost"] is None:
+        return ""
+    return f"  estimated cost: {d['cost']:.4f} {d['currency']} (set WSTG_VERTEX_*_PRICE to tune)"
+
+
+def cmd_ai_run(args) -> int:
+    from dataclasses import replace
+    from . import ai_files, ai_vertex
+    r = _runner(_cfg())
+    t = _target(r, args.target)
+    if args.model:
+        r.cfg = replace(r.cfg, vertex_model=args.model)
+    if not ai_files.bundle_tests(r.cfg, r.db, r.cat, r.store, t, args.evidence):
+        print("no tests to review; collect evidence first, or use --evidence all")
+        return 1
+    try:
+        client = ai_vertex.VertexClient(r.cfg)
+    except ai_vertex.VertexError as e:
+        raise config.ConfigError(str(e))
+
+    est = ai_vertex.estimate(r.cfg, r.db, r.cat, r.store, t, client,
+                             evidence=args.evidence, scrub=args.scrub, limit=args.limit)
+    print(f"  model {est['model']}: {len(est['tests'])} test(s), {est['in_tokens']} input token(s)"
+          f"{' (secrets scrubbed)' if args.scrub else ''}")
+    if args.verbose:
+        for row in est["tests"]:
+            print(f"    {row['test']:<16} {row['in_tokens']:>8} tok  {len(row['evidence'])} evidence")
+    cost = _vertex_cost_line(est)
+    if cost:
+        print(cost + " (input only; output adds to it)")
+    if args.estimate:
+        return 0
+    if not args.yes:
+        reply = input(f"Send {len(est['tests'])} request(s) to Vertex AI model {est['model']}? [y/N] ")
+        if reply.strip().lower() not in ("y", "yes"):
+            print("aborted")
+            return 0
+
+    res = ai_vertex.run(r.cfg, r.db, r.cat, r.store, t, client, args.actor,
+                        evidence=args.evidence, scrub=args.scrub, limit=args.limit,
+                        overwrite=args.overwrite, progress=lambda tid: print(f"  ... {tid}", flush=True))
+    for x in res["results"]:
+        print(f"  {x['status']:<8} {x['test']:<16} {x['message']}")
+    print(f"{res['written']} written, {res['errors']} error(s); "
+          f"{res['in_tokens']} in / {res['out_tokens']} out token(s)")
+    final = _vertex_cost_line(res)
+    if final:
+        print(final)
+    print(f"now review and apply them: `wstg ai-import {t.name}` (add --findings to create findings)")
+    return 1 if res["errors"] else 0
+
+
 def cmd_ai_deanonymize(args) -> int:
     from . import ai_files
     r = _runner(_cfg())
@@ -559,6 +612,25 @@ def build_parser() -> argparse.ArgumentParser:
                         "session and integrity tests are judged on those values)")
     s.add_argument("--out", help="write the zip here (default: <evidence>/<target>/_ai/<target>-ai-bundle.zip)")
     s.set_defaults(func=cmd_ai_bundle)
+
+    s = sub.add_parser("ai-run",
+                       help="review each test through Vertex AI (Gemini): send the prompt plus the full "
+                            "evidence it references, write _ai/answers/WSTG-*.json automatically")
+    s.add_argument("target")
+    s.add_argument("--evidence", choices=("complete", "any", "all"), default="complete",
+                   help="which tests to send, like ai-prompts (default: complete)")
+    s.add_argument("--model", help="Gemini model id (default: WSTG_VERTEX_MODEL, a low-cost tier)")
+    s.add_argument("--limit", type=int, help="send at most this many tests (for a cheap trial)")
+    s.add_argument("--estimate", action="store_true",
+                   help="only count input tokens and show the cost estimate; send nothing")
+    s.add_argument("--scrub", action="store_true",
+                   help="redact cookie/token/e-mail values from evidence (off by default: the session "
+                        "and integrity tests are judged on those values)")
+    s.add_argument("--overwrite", action="store_true", help="redo tests whose answer file already exists")
+    s.add_argument("-y", "--yes", action="store_true", help="skip the confirmation prompt")
+    s.add_argument("-v", "--verbose", action="store_true", help="show input tokens per test")
+    s.add_argument("--actor", default="cli", help="recorded as ai:<actor> on import (default: cli)")
+    s.set_defaults(func=cmd_ai_run)
 
     s = sub.add_parser("ai-deanonymize",
                        help="restore real values in _ai/answers/WSTG-*.json from _ai/anon-map.json before import")

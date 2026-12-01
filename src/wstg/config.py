@@ -29,6 +29,17 @@ repository. Explicit environment variables win over the file.
                             on (the Kali desktop); default the app's DISPLAY, else :0
     WSTG_WEB_PORT           nginx port (default 8083); read by scripts/setup-kali.sh,
                             not by the app
+    WSTG_VERTEX_PROJECT     Google Cloud project id for `wstg ai-run` (Vertex AI); the
+                            organization's sanctioned, DPA-covered account. Auth is standard
+                            Application Default Credentials (GOOGLE_APPLICATION_CREDENTIALS or
+                            `gcloud auth application-default login`)
+    WSTG_VERTEX_LOCATION    Vertex AI region (default us-central1)
+    WSTG_VERTEX_MODEL       Gemini model id for `wstg ai-run` (default gemini-2.5-flash, a
+                            low-cost tier; override to the current cheap model in your project,
+                            or a stronger one with --model)
+    WSTG_VERTEX_INPUT_PRICE  optional price per 1,000,000 input tokens, for the cost estimate
+    WSTG_VERTEX_OUTPUT_PRICE optional price per 1,000,000 output tokens, for the cost estimate
+    WSTG_VERTEX_CURRENCY    currency label shown with the estimate (default USD)
 """
 
 from __future__ import annotations
@@ -43,6 +54,8 @@ from pathlib import Path
 PACKAGE_DIR = Path(__file__).resolve().parent
 DEFAULT_APP_PORT = 5083
 DEFAULT_ALLOWED_NETWORKS = "192.168.0.0/16,127.0.0.0/8"
+DEFAULT_VERTEX_LOCATION = "us-central1"
+DEFAULT_VERTEX_MODEL = "gemini-2.5-flash"
 
 
 class ConfigError(Exception):
@@ -107,6 +120,12 @@ class Config:
     pause: int = 0
     job_stale_seconds: int = 120
     capture_display: str = ""
+    vertex_project: str = ""
+    vertex_location: str = DEFAULT_VERTEX_LOCATION
+    vertex_model: str = DEFAULT_VERTEX_MODEL
+    vertex_input_price: float = 0.0
+    vertex_output_price: float = 0.0
+    vertex_currency: str = "USD"
 
     def guarded_paths(self) -> dict[str, Path]:
         return {"evidence root": self.evidence_root, "database": self.db_path}
@@ -146,6 +165,13 @@ def _ssh_dest(value: str) -> str:
 def _int(env: dict[str, str], name: str, default: int) -> int:
     try:
         return int(env.get(name) or default)
+    except ValueError:
+        raise ConfigError(f"{name} must be a number") from None
+
+
+def _float(env: dict[str, str], name: str, default: float) -> float:
+    try:
+        return float(env.get(name) or default)
     except ValueError:
         raise ConfigError(f"{name} must be a number") from None
 
@@ -199,6 +225,12 @@ def load(env: dict[str, str] | None = None, check_repo: bool = True) -> Config:
         pause=_int(env, "WSTG_PAUSE", 0),
         job_stale_seconds=_int(env, "WSTG_JOB_STALE_SECONDS", 120),
         capture_display=env.get("WSTG_CAPTURE_DISPLAY", "").strip(),
+        vertex_project=env.get("WSTG_VERTEX_PROJECT", "").strip(),
+        vertex_location=env.get("WSTG_VERTEX_LOCATION", "").strip() or DEFAULT_VERTEX_LOCATION,
+        vertex_model=env.get("WSTG_VERTEX_MODEL", "").strip() or DEFAULT_VERTEX_MODEL,
+        vertex_input_price=_float(env, "WSTG_VERTEX_INPUT_PRICE", 0.0),
+        vertex_output_price=_float(env, "WSTG_VERTEX_OUTPUT_PRICE", 0.0),
+        vertex_currency=env.get("WSTG_VERTEX_CURRENCY", "").strip() or "USD",
     )
     if not 0 <= cfg.pause <= 60:
         raise ConfigError("WSTG_PAUSE must be 0..60 seconds")

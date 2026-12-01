@@ -425,6 +425,38 @@ hands the AI the raw prompts AND the evidence folders they reference.
   the rest duplicate the tool's auto findings. The 48 "-" are largely truncation / uncollected
   manual steps; the bundle targets the truncation half.
 
+### Vertex AI automated review for a sanctioned Gemini (owner request, 2026-12-01): delivered
+Trying the bundle in the Gemini chat exposed the chat path's limits: the enterprise guard
+first refused it until `README-for-AI.md` led with an authorization + defensive-review framing
+(it judges already-collected evidence offline, sends nothing, and the payloads it sees are the
+authorized tool's own records); then a single turn over all 92 tests stalled, so the README now
+tells the AI to work in ~5-prompt batches and stop, and the tester drives it with "next". That
+loop is ~18 rounds and manual. The owner has Vertex AI (same DPA), but handing the flagship
+model all 92 prompts cost ~2300 JPY. So the automated path trades the chat loop for one API
+call per test, on a cheap model by default.
+- `ai_vertex.py` / `wstg ai-run TARGET`: for each test the bundle would include, `build_request`
+  makes the same prompt (host paths neutralized) plus the full referenced evidence as request
+  parts (text files inline, images as bytes, same size caps; `--scrub` redacts secrets in both
+  the prompt excerpts and the attached files). `run()` calls Gemini, validates the answer with
+  `ai_review.parse`, and writes `_ai/answers/WSTG-*.json` (invalid -> `*.json.raw` + error, never
+  clobbering a good answer); a test whose answer exists is skipped unless `--overwrite`. Then
+  `wstg ai-import` as usual (no de-anonymize). Resumable and idempotent.
+- Cost control: `estimate()` / `--estimate` counts input tokens per test via the model's
+  count_tokens, without sending, and shows a cost when `WSTG_VERTEX_INPUT/OUTPUT_PRICE` are set;
+  `wstg ai-run` prints the estimate and asks to confirm before sending (`-y` / `--estimate` skip
+  the two ends). `--model` / `WSTG_VERTEX_MODEL` picks the model (default `gemini-2.5-flash`, a
+  low-cost tier); `--evidence` and `--limit` bound the run. Cost is driven by input tokens and
+  model price, not request count.
+- Config (`WSTG_VERTEX_PROJECT/LOCATION/MODEL`, optional `_INPUT_PRICE/_OUTPUT_PRICE/CURRENCY`),
+  auth by Google ADC. Dependency `google-genai` added; `VertexClient` wraps it behind a
+  (count_tokens, generate) seam imported lazily, so tests inject a fake and the SDK is not needed
+  to run them. Tests: `tests/test_ai_vertex.py` (prompt + full evidence parts, identity kept,
+  host path neutralized; scrub; estimate counts without sending; price-based cost; run writes and
+  skips existing, `--overwrite` redoes; invalid answer -> `.raw` + error).
+- Not yet done on Kali (needs real creds + the real evidence): an actual Vertex call end to end,
+  the real token/cost figures on a cheap model vs the flagship, and whether Flash-tier judgement
+  is close enough to the chat result (2 net-new findings) to be worth it.
+
 ### Open items carried forward
 - Check on Kali: katana `-sr -srd` (store responses) and the responses folder layout; gitleaks package and `detect --no-git --redact --report-format json` output fields (RuleID, File, StartLine, Match); the jump host (Ubuntu 24.04) with real whois/traceroute/nmap/sslscan; RDAP for the target's TLD; the proxy options of each tool (openssl, testssl, whatweb, nikto, ffuf, katana, subfinder, wafw00f) behind the real proxy; Kali package names in `catalog/tools.yaml` (katana, padbuster, theharvester); browser clipboard paste into the capture box, the worker with real tools against a lab target (tool options such as katana `-ct`), backup.
 - M1 is complete (all 94 scenarios). Remaining catalog work is refinement against real lab targets, not new categories.
