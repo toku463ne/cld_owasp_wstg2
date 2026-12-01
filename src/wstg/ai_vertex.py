@@ -80,12 +80,16 @@ def _evidence_footer(test_id: str, ev_ids: list[str]) -> str:
 def build_request(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store,
                   t: tmod.Target, test_id: str, steps: list[dict] | None = None, *,
                   scrub: bool = False, max_file: int = REQUEST_MAX_FILE,
-                  max_total: int = REQUEST_MAX_TOTAL) -> Request:
+                  max_total: int = REQUEST_MAX_TOTAL, run_auto: bool = True) -> Request:
     """The prompt text plus the referenced evidence files, as parts for one Gemini call.
     Mirrors one test of `ai_files.bundle_items`: same prompt (host paths neutralized) and
-    the same evidence files, but kept as parts instead of zip entries."""
-    steps = ai_files.steps_for(cfg, db, cat, store, t, test_id) if steps is None else steps
-    raw = ai_files.build_prompt(cfg, db, cat, store, t, test_id, steps, for_file=True)
+    the same evidence files, but kept as parts instead of zip entries. With `run_auto=False`
+    the prompt's auto-run output comes from the cache only (so an estimate never executes a
+    slow analysis command)."""
+    steps = (ai_files.steps_for(cfg, db, cat, store, t, test_id, run_auto=run_auto)
+             if steps is None else steps)
+    raw = ai_files.build_prompt(cfg, db, cat, store, t, test_id, steps, for_file=True,
+                                run_auto=run_auto)
     body = raw.split(ai_files.HOST_FOOTER, 1)[0].rstrip() + "\n"
     body = body.replace(str(cfg.evidence_root), "/evidence")
     refs = ai_files._referenced_evidence(steps, store)
@@ -159,7 +163,8 @@ def estimate(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.
     input-only estimate (output is unknown until the run); None when no prices are configured."""
     rows, total = [], 0
     for tid in _wanted_tests(cfg, db, cat, store, t, evidence, limit):
-        req = build_request(cfg, db, cat, store, t, tid, scrub=scrub)
+        # Cache-only prompt build: an estimate must not execute analysis commands.
+        req = build_request(cfg, db, cat, store, t, tid, scrub=scrub, run_auto=False)
         n = approx_tokens(req.parts)
         total += n
         rows.append({"test": tid, "in_tokens": n, "ev_bytes": req.ev_bytes,

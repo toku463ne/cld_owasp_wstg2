@@ -80,6 +80,22 @@ def test_run_caches_per_evidence_version(cfg, db, site, tmp_path):
     assert not [p for p in cache.iterdir() if p.name.startswith(".run-")]   # work folders removed
 
 
+def test_cached_only_never_executes(cfg, db, site, tmp_path):
+    store = evmod.Store(cfg, db)
+    paths = {"http-404": str(tm.evidence_dir(cfg, site.name) / "http-404" / "latest")}
+    cmd = "grep -c x {ev:http-404}/stdout.txt"
+    rendered = cmd.replace("{ev:http-404}", paths["http-404"])
+    cache = tmp_path / "cache"
+    _auto(store, site, "http-404", {"stdout.txt": b"x\nx\n"})
+    # Not yet cached: cached_only returns a pending placeholder and runs nothing.
+    r = analysis.run(cache, cmd, rendered, paths, cached_only=True)
+    assert r.status == "pending" and not cache.exists()
+    # Once the cache is warm, cached_only reads it.
+    analysis.run(cache, cmd, rendered, paths)
+    r2 = analysis.run(cache, cmd, rendered, paths, cached_only=True)
+    assert (r2.status, r2.output.strip()) == ("ok", "2")
+
+
 def test_run_times_out(cfg, tmp_path, monkeypatch):
     monkeypatch.setattr(analysis, "TIMEOUT", 1)
     ev = tmp_path / "ev" / "v0001"

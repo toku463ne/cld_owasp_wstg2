@@ -470,6 +470,13 @@ call per test, on a cheap model by default.
   the bundle (`REQUEST_MAX_FILE` 1.5 MB / `REQUEST_MAX_TOTAL` 3 MB, big HARs skipped - the prompt
   carries their summary); and the client has a request timeout (`WSTG_VERTEX_TIMEOUT`, default
   180 s) so a stalled upload fails per test instead of hanging.
+- Follow-up fix: `--estimate` still hung, this time *before* any network - building each test's
+  prompt re-ran that step's `auto_run` analysis command live (`analysis.run`, up to 30 s each ×
+  ~92 tests). An estimate needs no fresh analysis: `analysis.run(..., cached_only=True)` now
+  returns a `pending` placeholder instead of executing when there is no cached result, threaded
+  through `ai_files.steps_for`/`build_prompt` and `ai_vertex.build_request` as `run_auto`.
+  `estimate()` builds with `run_auto=False` (cache-only, truly offline/instant); the real `run()`
+  keeps `run_auto=True` so the prompt carries fresh analysis output as the WSTG page does.
 - Not yet done on Kali (needs real creds + the real evidence): an actual Vertex call end to end,
   the real token/cost figures on a cheap model vs the flagship, and whether Flash-tier judgement
   is close enough to the chat result (2 net-new findings) to be worth it.

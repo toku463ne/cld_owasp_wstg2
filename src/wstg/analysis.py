@@ -113,8 +113,11 @@ def _versions(command: str, ev_paths: dict[str, str]) -> tuple[dict[str, str], l
     return found, missing
 
 
-def run(cache_dir: Path, raw_command: str, rendered: str, ev_paths: dict[str, str]) -> Result:
-    """Run (or read from the cache) the rendered command of one step."""
+def run(cache_dir: Path, raw_command: str, rendered: str, ev_paths: dict[str, str],
+        *, cached_only: bool = False) -> Result:
+    """Run (or read from the cache) the rendered command of one step. With `cached_only`,
+    return the cached result if present but never execute (so a caller that only needs a
+    quick view - e.g. an estimate - cannot block on a slow analysis command)."""
     versions, missing = _versions(raw_command, ev_paths)
     if missing:
         return Result("missing", note="not run: evidence not collected: " + ", ".join(missing))
@@ -126,6 +129,8 @@ def run(cache_dir: Path, raw_command: str, rendered: str, ev_paths: dict[str, st
             return Result(d["status"], d["output"], d.get("exit_code"), d["ran_at"], d["versions"], d.get("note", ""))
         except (ValueError, KeyError):
             pass
+    if cached_only:
+        return Result("pending", note="not run (no cached analysis)")
     cache_dir.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix=".run-", dir=cache_dir))
     # Put the running interpreter's bin dir on PATH so this project's console scripts

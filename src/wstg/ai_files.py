@@ -112,9 +112,11 @@ def list_text(store: evmod.Store, t: tmod.Target, evidence_id: str) -> str:
 
 
 def steps_for(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store,
-              t: tmod.Target, test_id: str, have: dict | None = None) -> list[dict]:
+              t: tmod.Target, test_id: str, have: dict | None = None,
+              *, run_auto: bool = True) -> list[dict]:
     """The steps of a scenario as the WSTG page and the AI prompt show them
-    (rendered commands, auto-run output, evidence rows, verdicts, tester comments)."""
+    (rendered commands, auto-run output, evidence rows, verdicts, tester comments).
+    With `run_auto=False`, auto-run output is read from the cache only, never executed."""
     sc = cat.scenarios.get(test_id)
     if not sc:
         return []
@@ -130,7 +132,8 @@ def steps_for(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod
         steps.append({
             "n": i, "step": st, "verdict": vs.get(i, "-"),
             "input_text": list_text(store, t, st.input_list) if st.input_list else "",
-            "auto": analysis.run(cache_dir, st.command, command, ev_paths) if st.auto_run else None,
+            "auto": analysis.run(cache_dir, st.command, command, ev_paths,
+                                  cached_only=not run_auto) if st.auto_run else None,
             "command": command,
             "operation": catmod.render(st.operation, values, ev_paths),
             "evidence": [{"ev": cat.evidence[eid], "owner": tmod.evidence_owner(t, cat.evidence[eid].target_type),
@@ -144,9 +147,9 @@ def steps_for(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod
 
 def build_prompt(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store,
                  t: tmod.Target, test_id: str, steps: list[dict] | None = None, *,
-                 for_file: bool = False) -> str:
+                 for_file: bool = False, run_auto: bool = True) -> str:
     test, sc = cat.tests[test_id], cat.scenarios[test_id]
-    steps = steps_for(cfg, db, cat, store, t, test_id) if steps is None else steps
+    steps = steps_for(cfg, db, cat, store, t, test_id, run_auto=run_auto) if steps is None else steps
     # An AI chat sees the findings of this test only; an agent (prompt file) sees all of them.
     text = prompt.build(test=test, scenario=sc, target=t, steps=steps, store=store,
                         findings=fmod.list_for(db, t, None if for_file else test_id),
