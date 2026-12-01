@@ -477,6 +477,13 @@ call per test, on a cheap model by default.
   through `ai_files.steps_for`/`build_prompt` and `ai_vertex.build_request` as `run_auto`.
   `estimate()` builds with `run_auto=False` (cache-only, truly offline/instant); the real `run()`
   keeps `run_auto=True` so the prompt carries fresh analysis output as the WSTG page does.
+- Second follow-up fix: the estimate still stalled, now inside `prompt.har_summary`, which
+  `json.loads`-es the whole HAR - and the estimate did this for every test referencing the
+  same `har-browse` capture (~dozens re-parsing one large HAR). `_har_lines(path)` now caches
+  the distinct-request lines per file version (path + mtime + size), so a prompt built across
+  many tests parses each HAR once; `HAR_MAX_BYTES` (64 MB) skips a capture too large to parse
+  inline. `har_summary` keeps the per-prompt `budget` truncation over the cached lines. This
+  speeds the WSTG page and ai-bundle too, not just ai-run.
 - Not yet done on Kali (needs real creds + the real evidence): an actual Vertex call end to end,
   the real token/cost figures on a cheap model vs the flagship, and whether Flash-tier judgement
   is close enough to the chat result (2 net-new findings) to be worth it.

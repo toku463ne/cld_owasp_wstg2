@@ -58,10 +58,26 @@ def storage_summary(state: dict) -> list[str]:
     return out or ["(no cookies or localStorage)"]
 
 
-def har_summary(path, budget: list[int]) -> list[str]:
-    """One line per distinct request: method, URL with parameter names only, status,
-    response type, request cookie names, and Set-Cookie names with their flags.
-    No header, cookie, parameter, or body values (they hold credentials)."""
+# A HAR is one JSON object, so it must be parsed whole; cap the size we attempt and cache the
+# distinct-request lines per file version, so a prompt built for many tests (each referencing the
+# same har-browse capture) parses it once, not once per test.
+HAR_MAX_BYTES = 64 * 1024 * 1024
+_har_lines_cache: dict[tuple, list[str]] = {}
+
+
+def _har_lines(path) -> list[str]:
+    """All distinct request lines of a HAR (no budget truncation), cached by path+mtime+size."""
+    try:
+        st = path.stat()
+    except OSError:
+        return ["(not a readable HAR file)"]
+    if st.st_size > HAR_MAX_BYTES:
+        return [f"(HAR too large to summarize inline: {st.st_size // (1024 * 1024)} MB,"
+                f" over {HAR_MAX_BYTES // (1024 * 1024)} MB)"]
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    cached = _har_lines_cache.get(key)
+    if cached is not None:
+        return cached
     try:
         entries = json.loads(path.read_text(errors="replace"))["log"]["entries"]
     except (OSError, ValueError, KeyError, TypeError):
@@ -101,12 +117,28 @@ def har_summary(path, budget: list[int]) -> list[str]:
         if line in seen:
             continue
         seen.add(line)
-        if len(out) >= HAR_LINES or budget[0] <= 0:
-            out.append(f"[... more requests not included]")
+        out.append(line)
+        if len(out) >= HAR_LINES:
+            out.append("[... more requests not included]")
+            break
+    out = out or ["(no requests)"]
+    _har_lines_cache[key] = out
+    return out
+
+
+def har_summary(path, budget: list[int]) -> list[str]:
+    """One line per distinct request: method, URL with parameter names only, status,
+    response type, request cookie names, and Set-Cookie names with their flags.
+    No header, cookie, parameter, or body values (they hold credentials). The parse is
+    cached per file version; `budget` caps how many of the cached lines this prompt keeps."""
+    out = []
+    for line in _har_lines(path):
+        if budget[0] <= 0:
+            out.append("[... more requests not included]")
             break
         budget[0] -= len(line)
         out.append(line)
-    return out or ["(no requests)"]
+    return out
 
 
 def _excerpt(version: evmod.Version, budget: list[int]) -> list[str]:
