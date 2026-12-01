@@ -40,6 +40,10 @@ repository. Explicit environment variables win over the file.
     WSTG_VERTEX_INPUT_PRICE  optional price per 1,000,000 input tokens, for the cost estimate
     WSTG_VERTEX_OUTPUT_PRICE optional price per 1,000,000 output tokens, for the cost estimate
     WSTG_VERTEX_CURRENCY    currency label shown with the estimate (default USD)
+    WSTG_VERTEX_PROXY       proxy for the Vertex AI calls, passed to the client explicitly
+                            (not read from http_proxy/https_proxy, which some proxies reject on
+                            the SDK's code path). Unset = use the environment proxy explicitly;
+                            "direct"/"none"/"off" = go direct, ignoring any environment proxy
 """
 
 from __future__ import annotations
@@ -126,6 +130,7 @@ class Config:
     vertex_input_price: float = 0.0
     vertex_output_price: float = 0.0
     vertex_currency: str = "USD"
+    vertex_proxy: str = ""
 
     def guarded_paths(self) -> dict[str, Path]:
         return {"evidence root": self.evidence_root, "database": self.db_path}
@@ -231,6 +236,7 @@ def load(env: dict[str, str] | None = None, check_repo: bool = True) -> Config:
         vertex_input_price=_float(env, "WSTG_VERTEX_INPUT_PRICE", 0.0),
         vertex_output_price=_float(env, "WSTG_VERTEX_OUTPUT_PRICE", 0.0),
         vertex_currency=env.get("WSTG_VERTEX_CURRENCY", "").strip() or "USD",
+        vertex_proxy=env.get("WSTG_VERTEX_PROXY", "").strip(),
     )
     if not 0 <= cfg.pause <= 60:
         raise ConfigError("WSTG_PAUSE must be 0..60 seconds")

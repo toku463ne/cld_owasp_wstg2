@@ -413,8 +413,16 @@ def cmd_ai_run(args) -> int:
     except ai_vertex.VertexError as e:
         raise config.ConfigError(str(e))
 
-    est = ai_vertex.estimate(r.cfg, r.db, r.cat, r.store, t, client,
-                             evidence=args.evidence, scrub=args.scrub, limit=args.limit)
+    try:
+        est = ai_vertex.estimate(r.cfg, r.db, r.cat, r.store, t, client,
+                                 evidence=args.evidence, scrub=args.scrub, limit=args.limit)
+    except Exception as e:                           # noqa: BLE001 - surface any SDK/auth/proxy error cleanly
+        raise config.ConfigError(
+            f"Vertex AI request failed: {type(e).__name__}: {e}\n"
+            "  - credentials: run `gcloud auth application-default login` or set "
+            "GOOGLE_APPLICATION_CREDENTIALS to a service-account key\n"
+            "  - project/region: WSTG_VERTEX_PROJECT, WSTG_VERTEX_LOCATION\n"
+            "  - proxy: if you are behind one, set WSTG_VERTEX_PROXY (or 'direct' to go direct)")
     print(f"  model {est['model']}: {len(est['tests'])} test(s), {est['in_tokens']} input token(s)"
           f"{' (secrets scrubbed)' if args.scrub else ''}")
     if args.verbose:

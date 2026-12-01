@@ -125,6 +125,19 @@ def test_run_writes_answers_and_skips_existing(cfg, db, env):
     assert res3["written"] == 2 and len(client3.generated) == 2
 
 
+def test_proxy_client_args_prefers_explicit_then_env_then_direct(cfg):
+    e = {"https_proxy": "http://p:3128"}
+    # Unset WSTG_VERTEX_PROXY: use the environment proxy, but passed explicitly (trust_env off).
+    assert ai_vertex.proxy_client_args(cfg, e) == {"trust_env": False, "proxy": "http://p:3128"}
+    # An explicit value wins over the environment.
+    assert ai_vertex.proxy_client_args(replace(cfg, vertex_proxy="http://q:8080"), e) == {
+        "trust_env": False, "proxy": "http://q:8080"}
+    # "direct" ignores the environment proxy and goes direct.
+    assert ai_vertex.proxy_client_args(replace(cfg, vertex_proxy="direct"), e) == {"trust_env": False}
+    # No proxy anywhere: direct.
+    assert ai_vertex.proxy_client_args(cfg, {}) == {"trust_env": False}
+
+
 def test_run_saves_raw_and_errors_on_invalid_json(cfg, db, env):
     t, cat, store = env
     client = FakeClient(cat, bad=True)

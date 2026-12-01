@@ -22,6 +22,7 @@ only when a real run is made.
 from __future__ import annotations
 
 import mimetypes
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -199,6 +200,33 @@ def run(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store
 
 # ---- the real Vertex AI client (lazy, SDK-backed) -------------------------------
 
+_PROXY_OFF = ("direct", "none", "off", "no", "false")
+
+
+def proxy_client_args(cfg: Config, env: dict | None = None) -> dict:
+    """httpx client kwargs for the Gemini client. The SDK's own env-proxy code path is
+    rejected by some proxies (a CONNECT that returns 503), while the same proxy works when
+    passed explicitly, so we always set the proxy ourselves and turn off `trust_env`:
+
+    - WSTG_VERTEX_PROXY set to a URL  -> use that proxy
+    - unset/empty                     -> use the environment's https_proxy/http_proxy, explicitly
+    - "direct"/"none"/"off"           -> no proxy (ignore the environment proxy)
+    """
+    env = os.environ if env is None else env
+    raw = (cfg.vertex_proxy or "").strip()
+    if raw.lower() in _PROXY_OFF:
+        proxy = None
+    elif raw:
+        proxy = raw
+    else:
+        proxy = (env.get("https_proxy") or env.get("HTTPS_PROXY")
+                 or env.get("http_proxy") or env.get("HTTP_PROXY") or None)
+    args: dict = {"trust_env": False}
+    if proxy:
+        args["proxy"] = proxy
+    return args
+
+
 class VertexClient:
     """Adapts google-genai to the (count_tokens, generate) seam `estimate`/`run` use.
     Imported and constructed only for a real run; tests inject a fake instead."""
@@ -211,8 +239,9 @@ class VertexClient:
         except ImportError as e:
             raise VertexError("the google-genai package is not installed; run `uv sync`") from e
         self._genai = genai
+        http_options = genai.types.HttpOptions(client_args=proxy_client_args(cfg))
         self._client = genai.Client(vertexai=True, project=cfg.vertex_project,
-                                    location=cfg.vertex_location)
+                                    location=cfg.vertex_location, http_options=http_options)
 
     def _contents(self, parts: list[Part]):
         types = self._genai.types

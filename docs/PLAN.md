@@ -453,6 +453,13 @@ call per test, on a cheap model by default.
   to run them. Tests: `tests/test_ai_vertex.py` (prompt + full evidence parts, identity kept,
   host path neutralized; scrub; estimate counts without sending; price-based cost; run writes and
   skips existing, `--overwrite` redoes; invalid answer -> `.raw` + error).
+- Proxy (found on the owner's Kali): behind a corporate Squid, the SDK's env-proxy code path
+  (httpx reading http_proxy/https_proxy) got a 503 ProxyError on CONNECT, while the very same
+  proxy returned Google's real response when passed explicitly. So `VertexClient` now always
+  sets the proxy itself with `trust_env=False` (via `HttpOptions(client_args=...)`):
+  `proxy_client_args` uses `WSTG_VERTEX_PROXY` when set, else the environment proxy passed
+  explicitly, and `direct`/`none`/`off` to ignore the environment proxy. CLI wraps the first
+  call so an auth/proxy/permission failure prints one clean line, not a traceback.
 - Not yet done on Kali (needs real creds + the real evidence): an actual Vertex call end to end,
   the real token/cost figures on a cheap model vs the flagship, and whether Flash-tier judgement
   is close enough to the chat result (2 net-new findings) to be worth it.
