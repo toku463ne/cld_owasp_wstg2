@@ -411,10 +411,15 @@ hands the AI the raw prompts AND the evidence folders they reference.
   tests (SESS-01/02/03, BUSL-03) are judged on them. `--scrub` / a web checkbox applies
   `anonymize.scrub_secrets` (best-effort redaction of Set-Cookie/Cookie/Authorization values
   and e-mail local parts in raw-text evidence), at the cost of those tests' coverage.
-- Web (AI-in-bulk box): "Download evidence bundle" (evidence filter + scrub checkbox).
-  CLI: `wstg ai-bundle TARGET [--evidence] [--scrub] [--out]`. Tests in `tests/test_anonymize.py`
-  (raw identifiers kept, evidence shipped, in-zip footer, no host path leak; scrub redacts only
-  secrets; web download).
+- Web (AI-in-bulk box): "Build evidence bundle" (evidence filter + scrub checkbox). The build
+  runs in the background (`bundle_run.py`: `wstg ai-bundle` as a detached process, state in
+  `_ai/.bundle/`, the zip written atomically to `_ai/<target>-ai-bundle.zip`), so a large build
+  (HAR files) does not hold the request open or hit nginx's proxy timeout; the index shows
+  building / ready (download) / failed, reload to refresh. CLI: `wstg ai-bundle TARGET
+  [--evidence] [--scrub] [--out]` (streams each entry to the out file atomically). Tests in
+  `tests/test_anonymize.py` (raw identifiers kept, evidence shipped, in-zip footer, no host path
+  leak; scrub redacts only secrets; atomic write; background start -> ready status; web
+  build + download).
 - First-pass result (this zip, 92 tests, judged in-session): 16 fail / 28 pass / 48 "-", 26
   findings of which only 2 net-new (CLNT-09 clickjacking, CONF-07 defence-in-depth headers) -
   the rest duplicate the tool's auto findings. The 48 "-" are largely truncation / uncollected

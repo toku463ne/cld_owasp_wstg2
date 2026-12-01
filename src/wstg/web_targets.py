@@ -18,6 +18,7 @@ from . import db as dbmod
 from . import evidence as evmod
 from . import findings as fmod
 from . import ai_files, ai_review
+from . import bundle_run
 from . import runner as rmod
 from . import provenance
 from . import targets as tmod
@@ -231,7 +232,8 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
                                scope_problems=scope_problems, ai_folder=ai_files.folder(cfg, t),
                                ev_counts=ev_counts, recon_counts=recon_counts,
                                ai_answers=len(ai_files.answer_files(cfg, t)),
-                               ai_prompts=len(ai_files.tests_with_scenarios(cat, t)))
+                               ai_prompts=len(ai_files.tests_with_scenarios(cat, t)),
+                               bundle=bundle_run.status(cfg, t))
 
     @app.get("/t/<name>/owner-questions")
     @login_required
@@ -527,19 +529,36 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         return send_file(io.BytesIO(res["zip"]), mimetype="application/zip",
                          as_attachment=True, download_name=f"{t.name}-ai-anon.zip")
 
-    @app.post("/t/<name>/ai/bundle-zip")
+    @app.post("/t/<name>/ai/bundle-build")
     @admin_required
-    def ai_bundle_zip(name: str):
+    def ai_bundle_build(name: str):
         t = load_target(name)
         evidence = request.form.get("evidence", "complete")
         if evidence not in ai_files.EVIDENCE_FILTERS:
             abort(400)
         scrub = bool(request.form.get("scrub"))
-        res = ai_files.agent_bundle_zip(cfg, db, cat, store, t, evidence=evidence, scrub=scrub)
-        if not res["tests"]:
+        if not ai_files.bundle_tests(cfg, db, cat, store, t, evidence):
             flash("No AI prompts to bundle yet; collect evidence first, or choose all tests.")
             return redirect(url_for("wstg_index", name=t.name) + "#ai-bulk")
-        return send_file(io.BytesIO(res["zip"]), mimetype="application/zip",
+        # The build can take minutes (re-render prompts, copy evidence, zip); run it in the
+        # background so the tester can keep working and download the zip when it is ready.
+        try:
+            bundle_run.start(cfg, t, evidence=evidence, scrub=scrub, actor=g.user["username"])
+        except bundle_run.BundleRunError as e:
+            flash(str(e))
+            return redirect(url_for("wstg_index", name=t.name) + "#ai-bulk")
+        flash("Building the evidence bundle in the background. Reload to see when it is ready to download.")
+        return redirect(url_for("wstg_index", name=t.name) + "#ai-bulk")
+
+    @app.get("/t/<name>/ai/bundle-download")
+    @admin_required
+    def ai_bundle_download(name: str):
+        t = load_target(name)
+        st = bundle_run.status(cfg, t)
+        if not st or not st.get("ready"):
+            flash("No finished bundle to download yet.")
+            return redirect(url_for("wstg_index", name=t.name) + "#ai-bulk")
+        return send_file(bundle_run.zip_path(cfg, t), mimetype="application/zip",
                          as_attachment=True, download_name=f"{t.name}-ai-bundle.zip")
 
     @app.post("/t/<name>/ai/deanonymize")

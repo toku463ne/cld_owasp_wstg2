@@ -159,14 +159,57 @@ def test_agent_bundle_scrub_redacts_secrets_only(cfg, db, env):
     assert "www.example.com" in joined
 
 
-def test_web_agent_bundle_download(admin_client, cfg, db):
+def test_write_bundle_is_atomic_file(cfg, db, env, tmp_path):
+    t, cat, store = env
+    _commit(store, t, "http-root-https", {"stdout.txt": "HTTP/1.1 200 OK\n"})
+    out = tmp_path / "b.zip"
+    res = ai_files.write_bundle(cfg, db, cat, store, t, out, evidence="all")
+    assert out.is_file() and not out.with_name(".b.zip.tmp").exists()
+    assert res["tests"] and "WSTG-INFO-02" in res["tests"]
+    with zipfile.ZipFile(out) as z:
+        assert "README-for-AI.md" in z.namelist()
+
+
+def test_bundle_run_background_build_and_status(cfg, db, env):
+    from wstg import bundle_run
+    t, cat, store = env
+    _commit(store, t, "http-root-https", {"stdout.txt": "HTTP/1.1 200 OK\n"})
+    assert bundle_run.status(cfg, t) is None   # never built
+
+    class FakeProc:
+        pid = 999999   # not a live pid
+
+    def fake_popen(argv, **kw):   # build synchronously, like wstg ai-bundle does
+        ai_files.write_bundle(cfg, db, cat, store, t, bundle_run.zip_path(cfg, t), evidence="all")
+        return FakeProc()
+
+    bundle_run.start(cfg, t, evidence="all", scrub=False, actor="tester", popen=fake_popen)
+    st = bundle_run.status(cfg, t)
+    assert st["ready"] and not st["running"] and not st["failed"] and st["size"] > 0
+
+
+def test_web_bundle_build_and_download(admin_client, cfg, db, monkeypatch):
+    from wstg import bundle_run, catalog as catmod, evidence as evmod
+
     def post(url, **d):
         d["csrf"] = csrf_of(admin_client)
         return admin_client.post(url, data=d)
 
     post("/targets/new", name="example.com", type="domain")
     post("/targets/new", name="www.example.com", type="fqdn", parent="example.com")
-    r = post("/t/www.example.com/ai/bundle-zip", evidence="all")
+    t = tm.get(db, "www.example.com")
+    store = evmod.Store(cfg, db)
+    _commit(store, t, "http-root-https", {"stdout.txt": "HTTP/1.1 200 OK\n"})
+
+    def fake_popen(argv, **kw):   # the web start() builds in the background; do it in-process
+        class FakeProc:
+            pid = 999999
+        ai_files.write_bundle(cfg, db, catmod.load(), store, t, bundle_run.zip_path(cfg, t), evidence="all")
+        return FakeProc()
+    monkeypatch.setattr(bundle_run, "_POPEN", fake_popen)
+
+    assert post("/t/www.example.com/ai/bundle-build", evidence="all").status_code == 302
+    r = admin_client.get("/t/www.example.com/ai/bundle-download")
     assert r.status_code == 200 and r.mimetype == "application/zip"
     with zipfile.ZipFile(__import__("io").BytesIO(r.get_data())) as z:
         assert "README-for-AI.md" in z.namelist()

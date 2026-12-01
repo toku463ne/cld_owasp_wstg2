@@ -377,14 +377,13 @@ def cmd_ai_bundle(args) -> int:
     from . import ai_files
     r = _runner(_cfg())
     t = _target(r, args.target)
-    res = ai_files.agent_bundle_zip(r.cfg, r.db, r.cat, r.store, t,
-                                    evidence=args.evidence, existing="overwrite", scrub=args.scrub)
-    if not res["tests"]:
+    if not ai_files.bundle_tests(r.cfg, r.db, r.cat, r.store, t, args.evidence):
         print("no AI prompts to bundle; collect evidence first, or use --evidence all")
         return 1
     out = Path(args.out).expanduser() if args.out else ai_files.folder(r.cfg, t) / f"{t.name}-ai-bundle.zip"
-    out.write_bytes(res["zip"])
-    mb = len(res["zip"]) / 1e6
+    res = ai_files.write_bundle(r.cfg, r.db, r.cat, r.store, t, out,
+                                evidence=args.evidence, scrub=args.scrub)
+    mb = out.stat().st_size / 1e6
     print(f"  bundled {len(res['tests'])} prompt(s) with {res['evidence_count']} evidence file(s)"
           f"{' (secrets scrubbed)' if args.scrub else ''}")
     print(f"  zip  {out}  ({mb:.1f} MB; REAL identifiers - only for a sanctioned AI)")

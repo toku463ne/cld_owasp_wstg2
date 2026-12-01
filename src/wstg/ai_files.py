@@ -444,67 +444,115 @@ def _referenced_evidence(steps: list[dict], store: evmod.Store) -> list[tuple[st
     return out
 
 
-def agent_bundle_zip(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store,
-                     t: tmod.Target, *, evidence: str = "complete", existing: str = "overwrite",
-                     scrub: bool = False, max_file: int = BUNDLE_MAX_FILE,
-                     max_total: int = BUNDLE_MAX_TOTAL) -> dict:
-    """Raw prompts plus the evidence folders they reference, as one zip (bytes), for a
-    sanctioned file-reading AI. No anonymization. `scrub=True` redacts cookie/token/e-mail
-    values from text evidence (off by default; see anonymize.scrub_secrets).
+def bundle_tests(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store,
+                 t: tmod.Target, evidence: str, have: dict | None = None) -> list[str]:
+    """The tests a bundle (or the save of prompts) would include for this evidence filter.
+    Cheap: no prompt rendering."""
+    have = collected(db, cat, store, t) if have is None else have
+    return [tid for tid in tests_with_scenarios(cat, t)
+            if _wanted(evidence_state(cat, tid, have), evidence)]
 
-    Returns {"zip": bytes, "tests": [ids], "evidence_count": n, "bytes": copied,
-    "skipped": [notes]}."""
-    save_prompts(cfg, db, cat, store, t, evidence=evidence, existing=existing)
+
+def bundle_items(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store,
+                 t: tmod.Target, *, evidence: str = "complete", scrub: bool = False,
+                 max_file: int = BUNDLE_MAX_FILE, max_total: int = BUNDLE_MAX_TOTAL,
+                 stats: dict | None = None):
+    """Yield (archive name, bytes) for each file of the agent bundle, one at a time, so a
+    caller can zip and stream it without building the whole thing first. Also refreshes the
+    raw prompts on disk (like save_prompts). `stats` is filled as it goes:
+    {"tests", "evidence_count", "bytes", "skipped"}."""
+    base = folder(cfg, t)
+    (base / "answers").mkdir(mode=0o700, parents=True, exist_ok=True)
     have = collected(db, cat, store, t)
+    wanted = bundle_tests(cfg, db, cat, store, t, evidence, have)
 
     def maybe_scrub(data: bytes, name: str) -> bytes:
         if not scrub or not name.lower().endswith(prompt.TEXT_SUFFIXES):
             return data
         return anon.scrub_secrets(data.decode(errors="replace")).encode()
 
-    buf = io.BytesIO()
-    tests, skipped, total, ev_total = [], [], 0, 0
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        copied_ev: set[str] = set()
-        for tid in tests_with_scenarios(cat, t):
-            if not _wanted(evidence_state(cat, tid, have), evidence):
+    note = ("Cookie, token and e-mail values have been redacted from text evidence."
+            if scrub else
+            "Cookie and token values are present because the session and integrity tests"
+            " are judged on them.")
+    yield "README-for-AI.md", AI_README_BUNDLE.format(count=len(wanted), scrub_note=note).encode()
+
+    tests, skipped, total, ev_total, copied_ev = [], [], 0, 0, set()
+    for tid in wanted:
+        steps = steps_for(cfg, db, cat, store, t, tid, have)
+        raw = build_prompt(cfg, db, cat, store, t, tid, steps, for_file=True)
+        _write(base / "prompts" / f"{tid}.md", raw)   # refresh the on-disk prompt (re-take)
+        body = raw.split(HOST_FOOTER, 1)[0].rstrip() + "\n"   # drop host-local path list
+        # The rendered command lines still carry the evidence root as an absolute path
+        # (the tester's host layout); the in-zip footer is the real pointer, so neutralize it.
+        body = body.replace(str(cfg.evidence_root), "/evidence")
+        refs = _referenced_evidence(steps, store)
+        yield (f"prompts/{tid}.md",
+               maybe_scrub(body.encode(), "x.md") + _bundle_footer([e for e, _ in refs], tid).encode())
+        tests.append(tid)
+        for eid, v in refs:
+            if eid in copied_ev:
                 continue
-            steps = steps_for(cfg, db, cat, store, t, tid, have)
-            body = build_prompt(cfg, db, cat, store, t, tid, steps, for_file=True)
-            body = body.split(HOST_FOOTER, 1)[0].rstrip() + "\n"   # drop host-local path list
-            # The rendered command lines still carry the evidence root as an absolute path
-            # (the tester's host layout); the in-zip footer is the real pointer, so neutralize it.
-            body = body.replace(str(cfg.evidence_root), "/evidence")
-            refs = _referenced_evidence(steps, store)
-            z.writestr(f"prompts/{tid}.md",
-                       maybe_scrub(body.encode(), "x.md") + _bundle_footer([e for e, _ in refs], tid).encode())
-            tests.append(tid)
-            for eid, v in refs:
-                if eid in copied_ev:
+            copied_ev.add(eid)
+            for f in sorted(p for p in v.path.rglob("*") if p.is_file() and not p.is_symlink()):
+                if f.name.startswith("."):
                     continue
-                copied_ev.add(eid)
-                for f in sorted(p for p in v.path.rglob("*") if p.is_file() and not p.is_symlink()):
-                    if f.name.startswith("."):
-                        continue
-                    size = f.stat().st_size
-                    rel = f"evidence/{eid}/{f.relative_to(v.path).as_posix()}"
-                    if size > max_file:
-                        skipped.append(f"{rel} ({size} bytes, over {max_file})")
-                        continue
-                    if total + size > max_total:
-                        skipped.append(f"{rel} (total size cap {max_total} reached)")
-                        continue
-                    data = maybe_scrub(f.read_bytes(), f.name)
-                    z.writestr(rel, data)
-                    total += len(data)
-                    ev_total += 1
-        note = ("Cookie, token and e-mail values have been redacted from text evidence."
-                if scrub else
-                "Cookie and token values are present because the session and integrity tests"
-                " are judged on them.")
-        z.writestr("README-for-AI.md", AI_README_BUNDLE.format(count=len(tests), scrub_note=note))
-    return {"zip": buf.getvalue(), "tests": tests, "evidence_count": ev_total,
-            "bytes": total, "skipped": skipped}
+                size = f.stat().st_size
+                rel = f"evidence/{eid}/{f.relative_to(v.path).as_posix()}"
+                if size > max_file:
+                    skipped.append(f"{rel} ({size} bytes, over {max_file})")
+                    continue
+                if total + size > max_total:
+                    skipped.append(f"{rel} (total size cap {max_total} reached)")
+                    continue
+                data = maybe_scrub(f.read_bytes(), f.name)
+                yield rel, data
+                total += len(data)
+                ev_total += 1
+    _write(base / "README.md", README.format(target=t.name, saved=dbmod.utcnow()))
+    if stats is not None:
+        stats.update(tests=tests, evidence_count=ev_total, bytes=total, skipped=skipped)
+
+
+def write_bundle(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store,
+                 t: tmod.Target, out: Path, *, evidence: str = "complete", scrub: bool = False,
+                 max_file: int = BUNDLE_MAX_FILE, max_total: int = BUNDLE_MAX_TOTAL) -> dict:
+    """Build the bundle zip to `out` on disk, atomically (write a .tmp, then rename), so a
+    reader only ever sees a finished file. Streams each entry to disk, so a large bundle
+    does not sit in memory. Returns the stats {"tests", "evidence_count", "bytes", "skipped"}."""
+    out = Path(out)
+    out.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = out.with_name(f".{out.name}.tmp")
+    stats: dict = {}
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+            for name, data in bundle_items(cfg, db, cat, store, t, evidence=evidence, scrub=scrub,
+                                           max_file=max_file, max_total=max_total, stats=stats):
+                z.writestr(name, data)
+        os.replace(tmp, out)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return stats
+
+
+def agent_bundle_zip(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store,
+                     t: tmod.Target, *, evidence: str = "complete", existing: str = "overwrite",
+                     scrub: bool = False, max_file: int = BUNDLE_MAX_FILE,
+                     max_total: int = BUNDLE_MAX_TOTAL) -> dict:
+    """Raw prompts plus the evidence folders they reference, as one zip (bytes), for a
+    sanctioned file-reading AI. No anonymization. `scrub=True` redacts cookie/token/e-mail
+    values from text evidence (off by default; see anonymize.scrub_secrets). `existing` is
+    accepted for symmetry; the bundle always refreshes the prompts it ships.
+
+    Returns {"zip": bytes, "tests": [ids], "evidence_count": n, "bytes": copied,
+    "skipped": [notes]}."""
+    stats: dict = {}
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in bundle_items(cfg, db, cat, store, t, evidence=evidence, scrub=scrub,
+                                       max_file=max_file, max_total=max_total, stats=stats):
+            z.writestr(name, data)
+    return {"zip": buf.getvalue(), **stats}
 
 
 def deanonymize_answers(cfg: Config, t: tmod.Target) -> dict:
