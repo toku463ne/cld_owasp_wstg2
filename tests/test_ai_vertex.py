@@ -136,6 +136,54 @@ def test_proxy_client_args_prefers_explicit_then_env_then_direct(cfg):
     assert ai_vertex.proxy_client_args(cfg, {}) == {"trust_env": False}
 
 
+class FlakyClient(FakeClient):
+    """Raises `fail_with` on the first `fails` generate calls, then behaves normally."""
+
+    def __init__(self, cat, *, fails, fail_with):
+        super().__init__(cat)
+        self.fails, self.fail_with, self.calls = fails, fail_with, 0
+
+    def generate(self, model, parts):
+        self.calls += 1
+        if self.calls <= self.fails:
+            raise RuntimeError(self.fail_with)
+        return super().generate(model, parts)
+
+
+def test_is_transient_matches_server_deadline_and_overload():
+    assert ai_vertex._is_transient(RuntimeError("504 DEADLINE_EXCEEDED"))
+    assert ai_vertex._is_transient(RuntimeError("503 UNAVAILABLE, overloaded"))
+    assert ai_vertex._is_transient(RuntimeError("429 RESOURCE_EXHAUSTED"))
+    assert not ai_vertex._is_transient(RuntimeError("400 INVALID_ARGUMENT: bad request"))
+    assert not ai_vertex._is_transient(RuntimeError("403 PERMISSION_DENIED"))
+
+
+def test_run_retries_a_transient_error_then_succeeds(cfg, db, env, monkeypatch):
+    monkeypatch.setattr(ai_vertex.time, "sleep", lambda *_: None)
+    t, cat, store = env
+    _commit(store, t, "http-root-https", {"stdout.txt": "HTTP/1.1 200 OK\n"})
+    client = FlakyClient(cat, fails=1, fail_with="504 DEADLINE_EXCEEDED")
+    res = ai_vertex.run(cfg, db, cat, store, t, client, "cli", evidence="all", limit=1)
+    assert res["written"] == 1 and res["errors"] == 0 and client.calls == 2
+
+
+def test_run_does_not_retry_a_non_transient_error(cfg, db, env, monkeypatch):
+    monkeypatch.setattr(ai_vertex.time, "sleep", lambda *_: None)
+    t, cat, store = env
+    client = FlakyClient(cat, fails=5, fail_with="400 INVALID_ARGUMENT")
+    res = ai_vertex.run(cfg, db, cat, store, t, client, "cli", evidence="all", limit=1)
+    assert res["errors"] == 1 and client.calls == 1 and "INVALID_ARGUMENT" in res["results"][0]["message"]
+
+
+def test_run_gives_up_after_configured_retries(cfg, db, env, monkeypatch):
+    monkeypatch.setattr(ai_vertex.time, "sleep", lambda *_: None)
+    cfg = replace(cfg, vertex_retries=2)
+    t, cat, store = env
+    client = FlakyClient(cat, fails=9, fail_with="504 DEADLINE_EXCEEDED")
+    res = ai_vertex.run(cfg, db, cat, store, t, client, "cli", evidence="all", limit=1)
+    assert res["errors"] == 1 and client.calls == 3   # 1 try + 2 retries
+
+
 def test_run_saves_raw_and_errors_on_invalid_json(cfg, db, env):
     t, cat, store = env
     client = FakeClient(cat, bad=True)

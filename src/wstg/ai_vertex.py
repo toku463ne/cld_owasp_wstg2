@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import mimetypes
 import os
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -173,6 +174,36 @@ def estimate(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.
             "cost": _cost(cfg, total, 0), "currency": cfg.vertex_currency}
 
 
+# Transient server/transport failures worth retrying: rate limit, backend overload, and the
+# deadline/unavailable errors Vertex returns under load (e.g. 504 DEADLINE_EXCEEDED), which a
+# same-sized request succeeds through on a second try.
+_TRANSIENT = ("429", "500", "502", "503", "504", "deadline", "unavailable",
+              "resource_exhausted", "resource exhausted", "overloaded", "internal error",
+              "timed out", "timeout", "connection")
+
+
+def _is_transient(exc: Exception) -> bool:
+    return any(tok in str(exc).lower() for tok in _TRANSIENT)
+
+
+def _generate_with_retries(client, model: str, parts, retries: int, on_retry=None):
+    """Call client.generate, retrying a transient failure up to `retries` times with a short
+    backoff. A non-transient error (e.g. invalid argument, auth) is raised on the first try."""
+    attempts = max(1, retries + 1)
+    err: Exception | None = None
+    for attempt in range(attempts):
+        try:
+            return client.generate(model, parts)
+        except Exception as e:                       # noqa: BLE001 - any SDK/transport error
+            err = e
+            if attempt + 1 >= attempts or not _is_transient(e):
+                raise
+            if on_retry:
+                on_retry(attempt + 1, attempts - 1, e)
+            time.sleep(min(30, 5 * (attempt + 1)))
+    raise err                                         # unreachable, keeps type checkers happy
+
+
 def run(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store,
         t: tmod.Target, client, actor: str, *, evidence: str = "complete", scrub: bool = False,
         limit: int | None = None, overwrite: bool = False, progress=None) -> dict:
@@ -196,8 +227,14 @@ def run(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store
             res.update(status="skipped", message="answer file exists (--overwrite to redo)")
             continue
         req = build_request(cfg, db, cat, store, t, tid, scrub=scrub)
+
+        def _note_retry(n, of, e, _tid=tid):
+            if progress:
+                progress(f"{_tid} retry {n}/{of} after {e.__class__.__name__}")
+
         try:
-            text, usage = client.generate(cfg.vertex_model, req.parts)
+            text, usage = _generate_with_retries(client, cfg.vertex_model, req.parts,
+                                                 cfg.vertex_retries, _note_retry)
         except Exception as e:                       # noqa: BLE001 - any SDK/transport error
             res["message"] = f"generate failed: {e}"
             continue

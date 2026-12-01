@@ -141,6 +141,7 @@ class Config:
     vertex_currency: str = "USD"
     vertex_proxy: str = ""
     vertex_timeout: int = 180
+    vertex_retries: int = 2
 
     def guarded_paths(self) -> dict[str, Path]:
         return {"evidence root": self.evidence_root, "database": self.db_path}
@@ -248,6 +249,7 @@ def load(env: dict[str, str] | None = None, check_repo: bool = True) -> Config:
         vertex_currency=env.get("WSTG_VERTEX_CURRENCY", "").strip() or "USD",
         vertex_proxy=env.get("WSTG_VERTEX_PROXY", "").strip(),
         vertex_timeout=_int(env, "WSTG_VERTEX_TIMEOUT", 180),
+        vertex_retries=_int(env, "WSTG_VERTEX_RETRIES", 2),
     )
     if not 0 <= cfg.pause <= 60:
         raise ConfigError("WSTG_PAUSE must be 0..60 seconds")

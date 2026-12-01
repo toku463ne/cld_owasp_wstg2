@@ -484,6 +484,13 @@ call per test, on a cheap model by default.
   many tests parses each HAR once; `HAR_MAX_BYTES` (64 MB) skips a capture too large to parse
   inline. `har_summary` keeps the per-prompt `budget` truncation over the cached lines. This
   speeds the WSTG page and ai-bundle too, not just ai-run.
+- First real end-to-end run on Kali (`--limit 3`, through the Squid proxy) succeeded: the
+  estimate+cost line prints, the proxy carries multi-hundred-KB uploads, and valid answers are
+  written (APIT-01 26k in / 331 out; ATHN-02 364k in / 404 out). One test failed with a
+  server-side `504 DEADLINE_EXCEEDED` while a larger test in the same run succeeded - a
+  transient backend-deadline error. Fix: `run()` now retries a transient failure
+  (429/5xx/deadline/unavailable/overload/dropped connection) with a short backoff,
+  `WSTG_VERTEX_RETRIES` times (default 2); a non-transient error (400/403) is not retried.
 - Not yet done on Kali (needs real creds + the real evidence): an actual Vertex call end to end,
   the real token/cost figures on a cheap model vs the flagship, and whether Flash-tier judgement
   is close enough to the chat result (2 net-new findings) to be worth it.
