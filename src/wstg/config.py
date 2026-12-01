@@ -44,6 +44,8 @@ repository. Explicit environment variables win over the file.
                             (not read from http_proxy/https_proxy, which some proxies reject on
                             the SDK's code path). Unset = use the environment proxy explicitly;
                             "direct"/"none"/"off" = go direct, ignoring any environment proxy
+    WSTG_VERTEX_TIMEOUT     seconds to wait for one Vertex request before giving up, so a stalled
+                            upload fails instead of hanging (default 180)
 """
 
 from __future__ import annotations
@@ -138,6 +140,7 @@ class Config:
     vertex_output_price: float = 0.0
     vertex_currency: str = "USD"
     vertex_proxy: str = ""
+    vertex_timeout: int = 180
 
     def guarded_paths(self) -> dict[str, Path]:
         return {"evidence root": self.evidence_root, "database": self.db_path}
@@ -244,6 +247,7 @@ def load(env: dict[str, str] | None = None, check_repo: bool = True) -> Config:
         vertex_output_price=_float(env, "WSTG_VERTEX_OUTPUT_PRICE", 0.0),
         vertex_currency=env.get("WSTG_VERTEX_CURRENCY", "").strip() or "USD",
         vertex_proxy=env.get("WSTG_VERTEX_PROXY", "").strip(),
+        vertex_timeout=_int(env, "WSTG_VERTEX_TIMEOUT", 180),
     )
     if not 0 <= cfg.pause <= 60:
         raise ConfigError("WSTG_PAUSE must be 0..60 seconds")

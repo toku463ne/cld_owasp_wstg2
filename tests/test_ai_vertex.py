@@ -82,21 +82,19 @@ def test_build_request_scrub_redacts_evidence(cfg, db, env):
     assert "abc123secret" not in joined and "SID=[REDACTED]" in joined
 
 
-def test_estimate_counts_tokens_without_generating(cfg, db, env):
+def test_estimate_is_local_and_needs_no_client(cfg, db, env):
     t, cat, store = env
     _commit(store, t, "http-root-https", {"stdout.txt": "HTTP/1.1 200 OK\n"})
-    client = FakeClient(cat)
-    est = ai_vertex.estimate(cfg, db, cat, store, t, client, evidence="all", limit=3)
-    assert len(est["tests"]) == 3 and est["in_tokens"] > 0
+    # No client argument: the estimate is computed locally, so it sends nothing.
+    est = ai_vertex.estimate(cfg, db, cat, store, t, evidence="all", limit=3)
+    assert len(est["tests"]) == 3 and est["in_tokens"] > 0 and est["approx"] is True
     assert est["model"] == cfg.vertex_model and est["cost"] is None   # no prices configured
-    assert client.generated == []                                     # nothing was sent
 
 
 def test_estimate_cost_uses_configured_prices(cfg, db, env):
     t, cat, store = env
     cfg = replace(cfg, vertex_input_price=2.0, vertex_currency="JPY")
-    client = FakeClient(cat)
-    est = ai_vertex.estimate(cfg, db, cat, store, t, client, evidence="all", limit=1)
+    est = ai_vertex.estimate(cfg, db, cat, store, t, evidence="all", limit=1)
     assert est["currency"] == "JPY"
     assert est["cost"] == pytest.approx(est["in_tokens"] / 1e6 * 2.0)
 

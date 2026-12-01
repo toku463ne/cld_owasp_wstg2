@@ -408,29 +408,19 @@ def cmd_ai_run(args) -> int:
     if not ai_files.bundle_tests(r.cfg, r.db, r.cat, r.store, t, args.evidence):
         print("no tests to review; collect evidence first, or use --evidence all")
         return 1
-    try:
-        client = ai_vertex.VertexClient(r.cfg)
-    except ai_vertex.VertexError as e:
-        raise config.ConfigError(str(e))
 
-    try:
-        est = ai_vertex.estimate(r.cfg, r.db, r.cat, r.store, t, client,
-                                 evidence=args.evidence, scrub=args.scrub, limit=args.limit)
-    except Exception as e:                           # noqa: BLE001 - surface any SDK/auth/proxy error cleanly
-        raise config.ConfigError(
-            f"Vertex AI request failed: {type(e).__name__}: {e}\n"
-            "  - credentials: run `gcloud auth application-default login` or set "
-            "GOOGLE_APPLICATION_CREDENTIALS to a service-account key\n"
-            "  - project/region: WSTG_VERTEX_PROJECT, WSTG_VERTEX_LOCATION\n"
-            "  - proxy: if you are behind one, set WSTG_VERTEX_PROXY (or 'direct' to go direct)")
-    print(f"  model {est['model']}: {len(est['tests'])} test(s), {est['in_tokens']} input token(s)"
-          f"{' (secrets scrubbed)' if args.scrub else ''}")
+    # The estimate is local (no API call, no large upload, no credentials needed).
+    est = ai_vertex.estimate(r.cfg, r.db, r.cat, r.store, t,
+                             evidence=args.evidence, scrub=args.scrub, limit=args.limit)
+    print(f"  model {est['model']}: {len(est['tests'])} test(s), ~{est['in_tokens']} input token(s)"
+          f" (approx){' (secrets scrubbed)' if args.scrub else ''}")
     if args.verbose:
         for row in est["tests"]:
-            print(f"    {row['test']:<16} {row['in_tokens']:>8} tok  {len(row['evidence'])} evidence")
+            sk = f"  ({len(row['skipped'])} evidence file(s) too big, skipped)" if row["skipped"] else ""
+            print(f"    {row['test']:<16} ~{row['in_tokens']:>8} tok  {len(row['evidence'])} evidence{sk}")
     cost = _vertex_cost_line(est)
     if cost:
-        print(cost + " (input only; output adds to it)")
+        print(cost + " (approx, input only; output adds to it)")
     if args.estimate:
         return 0
     if not args.yes:
@@ -439,6 +429,10 @@ def cmd_ai_run(args) -> int:
             print("aborted")
             return 0
 
+    try:
+        client = ai_vertex.VertexClient(r.cfg)
+    except ai_vertex.VertexError as e:
+        raise config.ConfigError(str(e))
     res = ai_vertex.run(r.cfg, r.db, r.cat, r.store, t, client, args.actor,
                         evidence=args.evidence, scrub=args.scrub, limit=args.limit,
                         overwrite=args.overwrite, progress=lambda tid: print(f"  ... {tid}", flush=True))

@@ -460,6 +460,16 @@ call per test, on a cheap model by default.
   `proxy_client_args` uses `WSTG_VERTEX_PROXY` when set, else the environment proxy passed
   explicitly, and `direct`/`none`/`off` to ignore the environment proxy. CLI wraps the first
   call so an auth/proxy/permission failure prints one clean line, not a traceback.
+- Model + payload (found on the owner's Kali): `models.list()` returns the publisher catalog, not
+  what a project/region actually serves, so a listed id can still 404; the owner's models are the
+  3.x/4.x generation and are served from `location=global`. With a valid (global, gemini-3.x-flash)
+  pair the call stopped 404ing but then stalled while uploading the request body through the Squid
+  proxy, because `--estimate` was sending every test's full evidence just to count tokens. Fixes:
+  `estimate()` is now LOCAL (a ~4-chars-per-token approximation, no API call, no upload, no
+  credentials - `--estimate` is an offline preflight); per-request evidence is capped far below
+  the bundle (`REQUEST_MAX_FILE` 1.5 MB / `REQUEST_MAX_TOTAL` 3 MB, big HARs skipped - the prompt
+  carries their summary); and the client has a request timeout (`WSTG_VERTEX_TIMEOUT`, default
+  180 s) so a stalled upload fails per test instead of hanging.
 - Not yet done on Kali (needs real creds + the real evidence): an actual Vertex call end to end,
   the real token/cost figures on a cheap model vs the flagship, and whether Flash-tier judgement
   is close enough to the chat result (2 net-new findings) to be worth it.

@@ -39,6 +39,12 @@ from .config import Config
 _TEXT_SUFFIXES = ai_files.prompt.TEXT_SUFFIXES + (".har", ".jsonl")
 _IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
 
+# One API request carries one test, so the evidence it attaches is capped far below the whole
+# bundle: a request must fit the model's context and upload in a sane time (big HARs are skipped,
+# the prompt already carries their summary). Not the bundle's 200 MB.
+REQUEST_MAX_FILE = 1_500_000      # per evidence file attached to one request
+REQUEST_MAX_TOTAL = 3_000_000     # all evidence of one request together
+
 
 class VertexError(Exception):
     pass
@@ -73,8 +79,8 @@ def _evidence_footer(test_id: str, ev_ids: list[str]) -> str:
 
 def build_request(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store,
                   t: tmod.Target, test_id: str, steps: list[dict] | None = None, *,
-                  scrub: bool = False, max_file: int = ai_files.BUNDLE_MAX_FILE,
-                  max_total: int = ai_files.BUNDLE_MAX_TOTAL) -> Request:
+                  scrub: bool = False, max_file: int = REQUEST_MAX_FILE,
+                  max_total: int = REQUEST_MAX_TOTAL) -> Request:
     """The prompt text plus the referenced evidence files, as parts for one Gemini call.
     Mirrors one test of `ai_files.bundle_items`: same prompt (host paths neutralized) and
     the same evidence files, but kept as parts instead of zip entries."""
@@ -131,21 +137,34 @@ def _wanted_tests(cfg, db, cat, store, t, evidence, limit) -> list[str]:
     return ids[:limit] if limit else ids
 
 
+def approx_tokens(parts: list[Part]) -> int:
+    """A local, offline token estimate for a request: ~4 characters per token for text, a flat
+    cost per image. Rough on purpose - the real run reports the exact usage - but it needs no
+    network, so `--estimate` neither uploads the evidence nor needs credentials."""
+    n = 0
+    for p in parts:
+        if p.text is not None:
+            n += max(1, len(p.text) // 4)
+        elif p.data is not None:
+            n += 300
+    return n
+
+
 def estimate(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store,
-             t: tmod.Target, client, *, evidence: str = "complete", scrub: bool = False,
+             t: tmod.Target, *, evidence: str = "complete", scrub: bool = False,
              limit: int | None = None) -> dict:
-    """Count input tokens per test without generating anything. Returns
-    {"tests": [{test, in_tokens, ev_bytes, evidence, skipped}], "in_tokens", "model",
-    "cost": float|None, "currency"}. `cost` is the input-only estimate (output is unknown
-    until the run); it is None when no prices are configured."""
+    """Estimate input tokens per test locally (no API call, so no large upload and no
+    credentials needed). Returns {"tests": [{test, in_tokens, ev_bytes, evidence, skipped}],
+    "in_tokens", "model", "cost": float|None, "currency", "approx": True}. `cost` is the
+    input-only estimate (output is unknown until the run); None when no prices are configured."""
     rows, total = [], 0
     for tid in _wanted_tests(cfg, db, cat, store, t, evidence, limit):
         req = build_request(cfg, db, cat, store, t, tid, scrub=scrub)
-        n = client.count_tokens(cfg.vertex_model, req.parts)
+        n = approx_tokens(req.parts)
         total += n
         rows.append({"test": tid, "in_tokens": n, "ev_bytes": req.ev_bytes,
                      "evidence": req.evidence, "skipped": req.skipped})
-    return {"tests": rows, "in_tokens": total, "model": cfg.vertex_model,
+    return {"tests": rows, "in_tokens": total, "model": cfg.vertex_model, "approx": True,
             "cost": _cost(cfg, total, 0), "currency": cfg.vertex_currency}
 
 
@@ -239,7 +258,9 @@ class VertexClient:
         except ImportError as e:
             raise VertexError("the google-genai package is not installed; run `uv sync`") from e
         self._genai = genai
-        http_options = genai.types.HttpOptions(client_args=proxy_client_args(cfg))
+        http_options = genai.types.HttpOptions(
+            client_args=proxy_client_args(cfg),
+            timeout=max(1, int(cfg.vertex_timeout)) * 1000)   # HttpOptions.timeout is milliseconds
         self._client = genai.Client(vertexai=True, project=cfg.vertex_project,
                                     location=cfg.vertex_location, http_options=http_options)
 
