@@ -41,6 +41,28 @@
       <label><input type="radio" name="existing" value="skip" checked> skip</label>
       <label><input type="radio" name="existing" value="overwrite"> overwrite</label></div>
     <div><button>Save AI prompts</button></div></form>
+  <hr>
+  <p class="muted small">Or hand the prompts to a cloud AI without exposing the target.
+    The zip holds anonymized prompts (the target domain, hosts, IPs, organization name, and
+    e-mail domains replaced with placeholders) and an instruction sheet; the real-value map
+    stays on this host in <code>{{ ai_folder }}/anon-map.json</code> and is never in the zip.
+    Add one term per line below (a second domain, an internal host name) to redact more;
+    they are kept in <code>{{ ai_folder }}/anon-extra.txt</code>. After the AI answers, drop its
+    <code>WSTG-XXXX-NN.json</code> files into <code>{{ ai_folder }}/answers/</code>, press
+    <em>De-anonymize answers</em>, then import.</p>
+  <form method="post" class="stack" action="{{ url_for('ai_anonymized_zip', name=target.name) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div>Tests:
+      <label><input type="radio" name="evidence" value="complete" checked> evidence complete ({{ ev_counts.complete }})</label>
+      <label><input type="radio" name="evidence" value="any"> some evidence collected ({{ ev_counts.complete + ev_counts.partial }})</label>
+      <label><input type="radio" name="evidence" value="all"> all tests ({{ ai_prompts }})</label></div>
+    <div><label class="small">Extra terms to redact (optional):<br>
+      <textarea name="extra" rows="2" cols="40" placeholder="other-brand.example&#10;internal-host-name"></textarea></label></div>
+    <div><button>Download anonymized ZIP</button></div></form>
+  <form method="post" class="inline" action="{{ url_for('ai_deanonymize', name=target.name) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button>De-anonymize answers</button>
+    <span class="muted small">(restore real values in answers/ from the map)</span></form>
   <form method="post" class="inline" action="{{ url_for('ai_answers_import', name=target.name) }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label><input type="checkbox" name="overwrite" value="1"> Overwrite tester verdicts</label>

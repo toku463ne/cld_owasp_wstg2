@@ -1,0 +1,134 @@
+import json
+import zipfile
+
+from conftest import csrf_of
+
+from wstg import ai_files
+from wstg import anonymize as A
+from wstg import catalog as catmod
+from wstg import evidence as evmod
+from wstg import targets as tm
+
+import pytest
+
+
+TEXT = (
+    "Review of www.brastel.com and wwwtest.brastel.com at 198.51.100.23, 198.51.100.24.\n"
+    "Second host 10.9.8.7. Contact abuse@brastel.com and noc@partner.example.org.\n"
+    "Registrant: Brastel Co., Ltd. See brastel.community (a different domain).\n"
+)
+
+
+def test_build_apply_reverse_round_trip():
+    m = A.build("brastel.com", TEXT, org_names=["Brastel Co., Ltd."], extra=["brastel.community"])
+    anon = m.apply(TEXT)
+    # Domain and all its subdomains are gone; the organization name is gone.
+    assert "brastel.com" not in anon
+    assert "Brastel Co" not in anon
+    assert "www.example-target.test" in anon and "wwwtest.example-target.test" in anon
+    # IP host octet kept, network prefix replaced (10.9.8 -> a doc prefix).
+    assert "10.9.8.7" not in anon and anon.count(".7") >= 1
+    # External e-mail domain replaced; the extra second domain redacted.
+    assert "partner.example.org" not in anon and "brastel.community" not in anon
+    # Exact round trip.
+    assert m.reverse(anon) == TEXT
+
+
+def test_domain_boundary_does_not_mangle_longer_tld():
+    m = A.build("brastel.com", "brastel.community only", extra=[])
+    # brastel.community is a different registrable domain: the .com rule must not touch it.
+    assert m.apply("brastel.community only") == "brastel.community only"
+
+
+def test_ip_prefixes_get_distinct_doc_ranges_and_skip_doc_and_loopback():
+    m = A.build(None, "a 203.0.113.5 b 127.0.0.1 c 100.64.1.2 d 100.64.9.9", extra=[])
+    kinds = {e.kind for e in m.entries}
+    # 203.0.113.x is already a doc range, 127.0.0.1 is loopback: neither is mapped.
+    reals = {e.real for e in m.entries if e.kind == "ip-prefix"}
+    assert reals == {"100.64.1", "100.64.9"}
+    out = m.apply("a 203.0.113.5 b 127.0.0.1 c 100.64.1.2 d 100.64.9.9")
+    assert "203.0.113.5" in out and "127.0.0.1" in out          # untouched
+    assert "100.64.1.2" not in out and "100.64.9.9" not in out   # replaced, host kept
+    assert out.rstrip().endswith(".9")
+
+
+def test_org_names_from_rdap_and_whois():
+    rdap = json.dumps({"entities": [{"vcardArray": ["vcard", [["version", {}, "text", "4.0"],
+                                                               ["fn", {}, "text", "Example Org LLC"]]]}]})
+    names = A.org_names_from_evidence(rdap, "Registrant Organization: Acme Inc.\nRegistrant Country: JP\n")
+    assert "Example Org LLC" in names and "Acme Inc." in names
+    assert "JP" not in names   # the Country line is not an org name
+
+
+def test_map_file_is_saved_private(tmp_path):
+    p = tmp_path / "anon-map.json"
+    A.save_map(p, A.build("example.com", "x@example.com", extra=[]))
+    assert (p.stat().st_mode & 0o777) == 0o600
+    assert A.load_map(p).entries[0].real == "example.com"
+
+
+@pytest.fixture
+def env(cfg, db):
+    tm.create(db, cfg, "example.com", "domain")
+    t = tm.create(db, cfg, "www.example.com", "fqdn", parent="example.com")
+    return t, catmod.load(), evmod.Store(cfg, db)
+
+
+def test_anonymized_zip_hides_identifiers_and_keeps_map_local(cfg, db, env):
+    t, cat, store = env
+    base = cfg.evidence_root / "www.example.com" / "_ai"
+    (base).mkdir(parents=True, exist_ok=True)
+    (base / "anon-extra.txt").write_text("internal-box\n# a comment\n")
+    res = ai_files.anonymized_zip(cfg, db, cat, store, t, extra=["other-brand.test"], evidence="all")
+    assert res["tests"], "there should be prompts to anonymize"
+    assert res["map_path"].exists() and (res["map_path"].stat().st_mode & 0o777) == 0o600
+
+    with zipfile.ZipFile(__import__("io").BytesIO(res["zip"])) as z:
+        names = z.namelist()
+        assert "README-for-AI.md" in names
+        assert any(n.startswith("WSTG-") and n.endswith(".md") for n in names)
+        assert "anon-map.json" not in names   # the map must never travel in the zip
+        joined = "".join(z.read(n).decode() for n in names)
+    # The target domain and its hosts, and the extra terms, are gone from the zip.
+    assert "www.example.com" not in joined and "example.com" not in joined
+    assert "other-brand.test" not in joined and "internal-box" not in joined
+    # The host-local evidence-folder footer was dropped (no absolute paths handed out).
+    assert "Evidence folders on this host" not in joined
+    assert str(cfg.evidence_root) not in joined
+
+
+def test_deanonymize_answers_restores_real_values(cfg, db, env):
+    t, cat, store = env
+    base = cfg.evidence_root / "www.example.com" / "_ai"
+    ai_files.anonymized_zip(cfg, db, cat, store, t, evidence="all")  # writes the map
+    ans = base / "answers"
+    ans.mkdir(parents=True, exist_ok=True)
+    (ans / "WSTG-INFO-02.json").write_text(
+        json.dumps({"wstg_review": {"test": "WSTG-INFO-02", "target": "www.example-target.test",
+                                    "overall": "-", "summary": "s", "steps": [], "findings": []}}))
+    res = ai_files.deanonymize_answers(cfg, t)
+    assert "WSTG-INFO-02.json" in res["restored"]
+    restored = json.loads((ans / "WSTG-INFO-02.json").read_text())
+    assert restored["wstg_review"]["target"] == "www.example.com"
+
+
+def test_web_anonymized_zip_and_deanonymize(admin_client, cfg, db):
+    def post(url, **d):
+        d["csrf"] = csrf_of(admin_client)
+        return admin_client.post(url, data=d)
+
+    post("/targets/new", name="example.com", type="domain")
+    post("/targets/new", name="www.example.com", type="fqdn", parent="example.com")
+
+    r = post("/t/www.example.com/ai/anonymized-zip", evidence="all", extra="secret-host")
+    assert r.status_code == 200 and r.mimetype == "application/zip"
+    assert b"www.example.com" not in r.get_data() and b"secret-host" not in r.get_data()
+
+    ans = cfg.evidence_root / "www.example.com" / "_ai" / "answers"
+    ans.mkdir(parents=True, exist_ok=True)
+    (ans / "WSTG-INFO-02.json").write_text(json.dumps(
+        {"wstg_review": {"test": "WSTG-INFO-02", "target": "www.example-target.test",
+                         "overall": "-", "summary": "s", "steps": [], "findings": []}}))
+    r = post("/t/www.example.com/ai/deanonymize")
+    assert r.status_code == 302
+    assert "www.example.com" in (ans / "WSTG-INFO-02.json").read_text()

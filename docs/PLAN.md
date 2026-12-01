@@ -361,6 +361,36 @@ auto check; cross-reference instead of a manual step). Operational follow-up (no
 Active-probes batch + per-test AI judge actually ran for a target before reading zero-finding classes
 as clean.
 
+### Anonymized AI prompts for a cloud AI (owner request, 2026-12-01): delivered
+
+The owner runs the AI judgement on an external service (antigravity), which is costly
+(~2000 JPY for ~90 tests) and on a personal account. They want to hand the prompts to a
+cloud AI without exposing the target's identity. The raw prompts under `_ai/prompts/` are
+unchanged; a new layer produces an anonymized copy.
+
+- `src/wstg/anonymize.py`: a replacement `Mapping` (real <-> placeholder) with `apply`
+  (anonymize) and `reverse` (restore). Auto sources: the target's registrable domain
+  (`example-target.test`, which also covers every host under it), each e-mail domain in the
+  prompts, each public IPv4 by /24 prefix (host octet kept, doc ranges/loopback skipped),
+  the organization name from the domain's RDAP/WHOIS (`org_names_from_evidence`), plus the
+  evidence-root path (`/evidence`, so no host layout/user name leaks). Manual extra terms come
+  from `_ai/anon-extra.txt` and the `--extra`/form field. Domain replacement has a right-side
+  boundary so `brastel.com` does not match inside `brastel.community`.
+- `ai_files.anonymized_zip` refreshes the raw prompts, builds and saves the map to
+  `_ai/anon-map.json` (mode 0600, never in the zip), and returns a zip of the anonymized
+  `WSTG-*.md` (host-local evidence-folder footer stripped) plus `README-for-AI.md` (an AI
+  instruction sheet: keep placeholders, judge from the prompt text only, return the
+  `{"wstg_review": {...}}` JSON files). `deanonymize_answers` restores real values in
+  `_ai/answers/WSTG-*.json` before `ai-import`.
+- Web (WSTG index, AI-in-bulk box): "Download anonymized ZIP" (with evidence filter + extra
+  terms) and "De-anonymize answers" buttons. CLI: `wstg ai-anonymize` / `wstg ai-deanonymize`.
+- Flow: Download ZIP -> hand to the cloud AI -> drop its JSON answers into `_ai/answers/` ->
+  De-anonymize -> Import. Tests in `tests/test_anonymize.py` (map round-trip, boundary, IP
+  prefixes, org extraction, 0600 map, zip hides identifiers, web + de-anon round-trip).
+- Residual (documented to the owner): free-text identifiers not in the auto set (a cert CN,
+  an internal host name, a second brand domain) are only removed via the extra-terms list;
+  a personal-name e-mail local part is not masked. DKIM selectors stay manual.
+
 ### Open items carried forward
 - Check on Kali: katana `-sr -srd` (store responses) and the responses folder layout; gitleaks package and `detect --no-git --redact --report-format json` output fields (RuleID, File, StartLine, Match); the jump host (Ubuntu 24.04) with real whois/traceroute/nmap/sslscan; RDAP for the target's TLD; the proxy options of each tool (openssl, testssl, whatweb, nikto, ffuf, katana, subfinder, wafw00f) behind the real proxy; Kali package names in `catalog/tools.yaml` (katana, padbuster, theharvester); browser clipboard paste into the capture box, the worker with real tools against a lab target (tool options such as katana `-ct`), backup.
 - M1 is complete (all 94 scenarios). Remaining catalog work is refinement against real lab targets, not new categories.

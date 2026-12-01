@@ -355,6 +355,40 @@ def cmd_ai_import(args) -> int:
     return 1 if any(x["status"] == "error" for x in results) else 0
 
 
+def cmd_ai_anonymize(args) -> int:
+    from . import ai_files
+    r = _runner(_cfg())
+    t = _target(r, args.target)
+    res = ai_files.anonymized_zip(r.cfg, r.db, r.cat, r.store, t,
+                                  extra=args.extra or [], evidence=args.evidence,
+                                  existing="overwrite")
+    if not res["tests"]:
+        print("no AI prompts to anonymize; run `wstg ai-prompts` first")
+        return 1
+    out = Path(args.out).expanduser() if args.out else ai_files.folder(r.cfg, t) / f"{t.name}-ai-anon.zip"
+    out.write_bytes(res["zip"])
+    print(f"  anonymized {len(res['tests'])} prompt(s), {res['entries']} replacement(s)")
+    print(f"  zip  {out}  (hand this to the AI; it has no real identifiers)")
+    print(f"  map  {res['map_path']}  (stays here; restores real values - never share it)")
+    return 0
+
+
+def cmd_ai_deanonymize(args) -> int:
+    from . import ai_files
+    r = _runner(_cfg())
+    t = _target(r, args.target)
+    try:
+        res = ai_files.deanonymize_answers(r.cfg, t)
+    except FileNotFoundError as e:
+        raise config.ConfigError(str(e))
+    for f in res["restored"]:
+        print(f"  restored   {f}")
+    for f in res["unchanged"]:
+        print(f"  unchanged  {f} (no placeholder found)")
+    print(f"{len(res['restored'])} restored, {len(res['unchanged'])} unchanged; now `wstg ai-import {t.name}`")
+    return 0
+
+
 def cmd_backup(args) -> int:
     """Consistent copy of the database (SQLite online backup), keeping the newest N.
     Evidence folders are append-only versions: copy them with rsync."""
@@ -484,6 +518,21 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--findings", action="store_true", help="create the findings the AI proposes")
     s.add_argument("--actor", default="cli", help="recorded as ai:<actor> (default: cli)")
     s.set_defaults(func=cmd_ai_import)
+
+    s = sub.add_parser("ai-anonymize",
+                       help="make a zip of anonymized AI prompts (identifiers replaced) to hand to a cloud AI")
+    s.add_argument("target")
+    s.add_argument("--extra", action="append",
+                   help="an extra term to redact (repeatable); added to _ai/anon-extra.txt terms")
+    s.add_argument("--evidence", choices=("complete", "any", "all"), default="complete",
+                   help="which tests to include, like ai-prompts (default: complete)")
+    s.add_argument("--out", help="write the zip here (default: <evidence>/<target>/_ai/<target>-ai-anon.zip)")
+    s.set_defaults(func=cmd_ai_anonymize)
+
+    s = sub.add_parser("ai-deanonymize",
+                       help="restore real values in _ai/answers/WSTG-*.json from _ai/anon-map.json before import")
+    s.add_argument("target")
+    s.set_defaults(func=cmd_ai_deanonymize)
 
     s = sub.add_parser("backup", help="copy the database to a backup folder (keeps the newest N)")
     s.add_argument("--dest", help="backup folder (default: <data dir>/backup)")

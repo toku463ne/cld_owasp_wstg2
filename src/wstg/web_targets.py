@@ -6,9 +6,11 @@ URLs: /t/<target>/ (WSTG index), /t/<target>/findings, /t/<target>/manual,
 
 from __future__ import annotations
 
+import io
 import re
 
-from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
+from flask import (Flask, abort, flash, g, redirect, render_template, request,
+                   send_file, session, url_for)
 from markupsafe import Markup, escape
 
 from . import catalog as catmod
@@ -508,6 +510,34 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             flash(f"No answer files in {ai_files.folder(cfg, t) / 'answers'}")
         for r in results:
             flash(f"{r['file']}: {r['status']}" + (f" ({r['message']})" if r["message"] else ""))
+        return redirect(url_for("wstg_index", name=t.name) + "#ai-bulk")
+
+    @app.post("/t/<name>/ai/anonymized-zip")
+    @admin_required
+    def ai_anonymized_zip(name: str):
+        t = load_target(name)
+        extra = [x for x in request.form.get("extra", "").splitlines() if x.strip()]
+        evidence = request.form.get("evidence", "complete")
+        if evidence not in ai_files.EVIDENCE_FILTERS:
+            abort(400)
+        res = ai_files.anonymized_zip(cfg, db, cat, store, t, extra=extra, evidence=evidence)
+        if not res["tests"]:
+            flash("No AI prompts to anonymize yet; save the AI prompts first.")
+            return redirect(url_for("wstg_index", name=t.name) + "#ai-bulk")
+        return send_file(io.BytesIO(res["zip"]), mimetype="application/zip",
+                         as_attachment=True, download_name=f"{t.name}-ai-anon.zip")
+
+    @app.post("/t/<name>/ai/deanonymize")
+    @admin_required
+    def ai_deanonymize(name: str):
+        t = load_target(name)
+        try:
+            res = ai_files.deanonymize_answers(cfg, t)
+        except FileNotFoundError as e:
+            flash(str(e))
+            return redirect(url_for("wstg_index", name=t.name) + "#ai-bulk")
+        flash(f"De-anonymized {len(res['restored'])} answer file(s), "
+              f"{len(res['unchanged'])} already real. Now import the answers.")
         return redirect(url_for("wstg_index", name=t.name) + "#ai-bulk")
 
     @app.post("/t/<name>/wstg/<test_id>/reset")

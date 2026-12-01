@@ -16,12 +16,15 @@ an evidence ID: those use lower-case letters, digits, and "-" only.)
 
 from __future__ import annotations
 
+import io
 import os
 import re
+import zipfile
 from pathlib import Path
 
 from . import ai_review
 from . import analysis
+from . import anonymize as anon
 from . import catalog as catmod
 from . import db as dbmod
 from . import evidence as evmod
@@ -269,6 +272,129 @@ def summary(res: dict) -> str:
     if res["skipped_evidence"]:
         parts.append(f"{len(res['skipped_evidence'])} skipped (evidence not collected)")
     return ", ".join(parts)
+
+
+# ---- anonymized prompts for a cloud AI -----------------------------------------
+
+MAP_FILE = "anon-map.json"
+EXTRA_FILE = "anon-extra.txt"
+HOST_FOOTER = "\nEvidence folders on this host"   # build_prompt(for_file=True) appends this
+
+AI_README_ANON = """# Anonymized OWASP WSTG review ({count} tests)
+
+Each `WSTG-XXXX-NN.md` file in this zip is one OWASP WSTG test to judge. Real
+identifiers - the target domain and its hosts, IP addresses, the organization
+name, and e-mail domains - have been replaced with placeholders such as
+`{domain_ph}`, `192.0.2.x`, and `Example Organization`. Keep every placeholder
+exactly as written: do NOT guess or restore real values.
+
+You do NOT have the evidence folders. Judge each test only from the prompt text,
+which already includes the relevant evidence excerpts. Do not send any request to
+any host.
+
+For each prompt file `WSTG-XXXX-NN.md`:
+
+1. Read it and follow its instructions.
+2. A missing or failed collection is never a pass: use "-" when the evidence is
+   missing or not enough to decide.
+3. Produce one answer file `WSTG-XXXX-NN.json` holding ONLY the JSON object the
+   prompt asks for - `{{"wstg_review": {{...}}}}` - as valid JSON with no code
+   fences or other text. One entry per step; "findings" carry a full CVSS 3.1
+   vector, or [] when there is none. Give each finding a "kind" and a "subject" as
+   the prompt describes; when a finding is the same problem as one already listed,
+   set "same_as" to its number, and reuse the same kind and subject for it.
+
+Return every `WSTG-XXXX-NN.json` file (a zip is fine). The tester restores the real
+values from the local map and imports them.
+"""
+
+
+def _org_names(db: dbmod.Database, store: evmod.Store, t: tmod.Target) -> list[str]:
+    """Organization / registrant names from the domain's RDAP and WHOIS evidence."""
+    domain_name = t.domain
+    if not domain_name:
+        return []
+
+    def text(eid: str, fname: str) -> str | None:
+        v = store.load(domain_name, eid)
+        if not v:
+            return None
+        f = v.path / fname
+        try:
+            return f.read_text(errors="replace")
+        except OSError:
+            return None
+
+    return anon.org_names_from_evidence(text("dns-rdap", "rdap.json"), text("dns-whois", "stdout.txt"))
+
+
+def _raw_prompts(cfg: Config, t: tmod.Target) -> dict[str, str]:
+    """{WSTG-id: raw prompt text} from the already-saved prompts/ files."""
+    pdir = folder(cfg, t) / "prompts"
+    out = {}
+    for p in sorted(pdir.glob("WSTG-*.md")):
+        out[p.stem] = p.read_text(errors="replace")
+    return out
+
+
+def build_mapping(cfg: Config, db: dbmod.Database, store: evmod.Store, t: tmod.Target,
+                  raw: dict[str, str], extra: list[str] | None = None) -> anon.Mapping:
+    """Replacement map from the target, its RDAP/WHOIS org name, the e-mail domains and
+    IPs in the prompts, and the extra terms (argument + _ai/anon-extra.txt)."""
+    combined = "\n".join(raw.values())
+    terms = anon.read_extra(folder(cfg, t) / EXTRA_FILE) + list(extra or [])
+    m = anon.build(t.domain or t.name, combined, org_names=_org_names(db, store, t), extra=terms)
+    # The rendered commands embed the evidence root as an absolute path, which leaks the
+    # host's layout (and often a user name). Replace it with a neutral root.
+    root = str(cfg.evidence_root)
+    m.entries.insert(0, anon.Entry(root, "/evidence", "path"))
+    return m
+
+
+def anonymized_zip(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store,
+                   t: tmod.Target, *, extra: list[str] | None = None,
+                   evidence: str = "complete", existing: str = "overwrite") -> dict:
+    """Save/refresh the raw prompts, build and store the anonymization map, and return a
+    zip (bytes) of the anonymized prompts plus an instruction sheet for the AI.
+
+    Returns {"zip": bytes, "map_path": Path, "entries": int, "tests": [ids]}.
+    The map is written to _ai/anon-map.json (mode 0600) and never put in the zip."""
+    save_prompts(cfg, db, cat, store, t, evidence=evidence, existing=existing)
+    raw = _raw_prompts(cfg, t)
+    mapping = build_mapping(cfg, db, store, t, raw, extra)
+    map_path = folder(cfg, t) / MAP_FILE
+    anon.save_map(map_path, mapping)
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("README-for-AI.md", mapping.apply(
+            AI_README_ANON.format(count=len(raw), domain_ph=anon.DOMAIN_PLACEHOLDER)))
+        for tid, text in raw.items():
+            body = text.split(HOST_FOOTER, 1)[0].rstrip() + "\n"   # drop host-local paths
+            z.writestr(f"{tid}.md", mapping.apply(body))
+    return {"zip": buf.getvalue(), "map_path": map_path, "entries": len(mapping.entries),
+            "tests": list(raw)}
+
+
+def deanonymize_answers(cfg: Config, t: tmod.Target) -> dict:
+    """Restore real values in _ai/answers/WSTG-*.json using _ai/anon-map.json, in place.
+    Returns {"restored": [files], "unchanged": [files], "map": Path}. Idempotent: a file
+    with no placeholder left is reported unchanged."""
+    base = folder(cfg, t)
+    map_path = base / MAP_FILE
+    if not map_path.exists():
+        raise FileNotFoundError(f"no anonymization map at {map_path}; make the anonymized zip first")
+    mapping = anon.load_map(map_path)
+    res = {"restored": [], "unchanged": [], "map": map_path}
+    for p in sorted((base / "answers").glob("WSTG-*.json")):
+        text = p.read_text(errors="replace")
+        restored = mapping.reverse(text)
+        if restored != text:
+            _write(p, restored)
+            res["restored"].append(p.name)
+        else:
+            res["unchanged"].append(p.name)
+    return res
 
 
 def answer_files(cfg: Config, t: tmod.Target) -> list[Path]:
