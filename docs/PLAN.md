@@ -375,7 +375,7 @@ unchanged; a new layer produces an anonymized copy.
   the organization name from the domain's RDAP/WHOIS (`org_names_from_evidence`), plus the
   evidence-root path (`/evidence`, so no host layout/user name leaks). Manual extra terms come
   from `_ai/anon-extra.txt` and the `--extra`/form field. Domain replacement has a right-side
-  boundary so `brastel.com` does not match inside `brastel.community`.
+  boundary so `example.com` does not match inside `example.community`.
 - `ai_files.anonymized_zip` refreshes the raw prompts, builds and saves the map to
   `_ai/anon-map.json` (mode 0600, never in the zip), and returns a zip of the anonymized
   `WSTG-*.md` (host-local evidence-folder footer stripped) plus `README-for-AI.md` (an AI

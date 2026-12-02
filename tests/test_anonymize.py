@@ -13,31 +13,31 @@ import pytest
 
 
 TEXT = (
-    "Review of www.brastel.com and wwwtest.brastel.com at 198.51.100.23, 198.51.100.24.\n"
-    "Second host 10.9.8.7. Contact abuse@brastel.com and noc@partner.example.org.\n"
-    "Registrant: Brastel Co., Ltd. See brastel.community (a different domain).\n"
+    "Review of www.example.com and wwwtest.example.com at 198.51.100.23, 198.51.100.24.\n"
+    "Second host 10.9.8.7. Contact abuse@example.com and noc@partner.example.org.\n"
+    "Registrant: Example Co., Ltd. See example.community (a different domain).\n"
 )
 
 
 def test_build_apply_reverse_round_trip():
-    m = A.build("brastel.com", TEXT, org_names=["Brastel Co., Ltd."], extra=["brastel.community"])
+    m = A.build("example.com", TEXT, org_names=["Example Co., Ltd."], extra=["example.community"])
     anon = m.apply(TEXT)
     # Domain and all its subdomains are gone; the organization name is gone.
-    assert "brastel.com" not in anon
-    assert "Brastel Co" not in anon
+    assert "example.com" not in anon
+    assert "Example Co" not in anon
     assert "www.example-target.test" in anon and "wwwtest.example-target.test" in anon
     # IP host octet kept, network prefix replaced (10.9.8 -> a doc prefix).
     assert "10.9.8.7" not in anon and anon.count(".7") >= 1
     # External e-mail domain replaced; the extra second domain redacted.
-    assert "partner.example.org" not in anon and "brastel.community" not in anon
+    assert "partner.example.org" not in anon and "example.community" not in anon
     # Exact round trip.
     assert m.reverse(anon) == TEXT
 
 
 def test_domain_boundary_does_not_mangle_longer_tld():
-    m = A.build("brastel.com", "brastel.community only", extra=[])
-    # brastel.community is a different registrable domain: the .com rule must not touch it.
-    assert m.apply("brastel.community only") == "brastel.community only"
+    m = A.build("example.com", "example.community only", extra=[])
+    # example.community is a different registrable domain: the .com rule must not touch it.
+    assert m.apply("example.community only") == "example.community only"
 
 
 def test_ip_prefixes_get_distinct_doc_ranges_and_skip_doc_and_loopback():
