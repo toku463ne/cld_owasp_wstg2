@@ -495,6 +495,26 @@ call per test, on a cheap model by default.
   the real token/cost figures on a cheap model vs the flagship, and whether Flash-tier judgement
   is close enough to the chat result (2 net-new findings) to be worth it.
 
+### Anonymized evidence bundle for an AI not cleared for the target's identity (owner request, 2026-12-02): delivered
+Vertex AI (Gemini) hit its safety guard on the evidence, and the per-run cost was high. The
+test environment holds no real user data, so the owner decided that replacing the IP
+addresses and the company name is enough to hand the evidence to another AI agent.
+- `wstg ai-bundle TARGET --anonymize [--extra TERM]`: the agent bundle (prompts + referenced
+  evidence folders) with identifiers replaced in the prompts, the evidence files AND the file
+  names (`ai_files.anon_bundle_items`). The map is built from the target domain, the brand label
+  (first label of the domain as a bare word, `brand=True`), the RDAP/WHOIS organization name,
+  `_ai/anon-extra.txt` / `--extra` terms, and every e-mail domain, IPv4 /24 prefix and IPv6
+  address found in any text file of the bundle (`anonymize.scan`, so the scan does not need the
+  files joined in memory). Non-text files (images, archives) cannot be rewritten and are left
+  out and listed. The map is saved to `_ai/anon-map.json`; `ai-deanonymize` + `ai-import` are
+  unchanged.
+- `Mapping.apply` is now single-pass (private-use tokens first, placeholders last), so one
+  entry can no longer rewrite another entry's placeholder.
+- Known limits: identifiers inside base64/compressed content (HAR `encoding: base64` bodies)
+  are not seen; a company name written another way (Japanese name, abbreviation) needs a line
+  in `_ai/anon-extra.txt`. Check the zip with a grep for the real names before handing it over.
+- Not yet done on Kali: build the anonymized bundle from the real evidence and review it.
+
 ### Open items carried forward
 - Check on Kali: katana `-sr -srd` (store responses) and the responses folder layout; gitleaks package and `detect --no-git --redact --report-format json` output fields (RuleID, File, StartLine, Match); the jump host (Ubuntu 24.04) with real whois/traceroute/nmap/sslscan; RDAP for the target's TLD; the proxy options of each tool (openssl, testssl, whatweb, nikto, ffuf, katana, subfinder, wafw00f) behind the real proxy; Kali package names in `catalog/tools.yaml` (katana, padbuster, theharvester); browser clipboard paste into the capture box, the worker with real tools against a lab target (tool options such as katana `-ct`), backup.
 - M1 is complete (all 94 scenarios). Remaining catalog work is refinement against real lab targets, not new categories.

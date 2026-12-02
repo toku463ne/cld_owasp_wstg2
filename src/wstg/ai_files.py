@@ -414,7 +414,7 @@ This zip is for an AI agent that can unzip files and read them in a sandbox. It 
 - `prompts/WSTG-XXXX-NN.md` - one OWASP WSTG v4.2 test to judge, with the criteria, the
   steps, excerpts of the evidence, and the findings already recorded.
 - `evidence/<id>/...` - the evidence folders the prompts reference (latest complete
-  version). Identifiers are REAL and not anonymized; this environment is cleared for them.
+  version). {ident_note}
   {scrub_note}
 
 ## Work in small batches (important)
@@ -442,9 +442,18 @@ For each prompt file `prompts/WSTG-XXXX-NN.md`:
    the same problem as one already recorded, set "same_as" to its number and reuse the
    same kind and subject. Keep "test" and "target" as given.
 
-Return every `WSTG-XXXX-NN.json` file (a zip is fine). The tester drops them into
-`_ai/answers/` and imports them directly (no de-anonymization needed).
+Return every `WSTG-XXXX-NN.json` file (a zip is fine). {return_note}
 """
+
+IDENT_REAL = "Identifiers are REAL and not anonymized; this environment is cleared for them."
+IDENT_ANON = ("Identifiers are anonymized: the target domain, organization name, IP addresses "
+              "and e-mail domains are\n  replaced with placeholders (`example-target.test`, "
+              "`exampleorg`, documentation IP ranges).\n  Use the placeholders as they are; do "
+              "not guess the real values. Binary files are left out.")
+RETURN_REAL = ("The tester drops them into\n`_ai/answers/` and imports them directly "
+               "(no de-anonymization needed).")
+RETURN_ANON = ("The tester restores the real\nvalues from the local map "
+               "(`wstg ai-deanonymize`) and imports them.")
 
 
 def _bundle_footer(ev_ids: list[str], test_id: str) -> str:
@@ -484,11 +493,12 @@ def bundle_tests(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: ev
 def bundle_items(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store,
                  t: tmod.Target, *, evidence: str = "complete", scrub: bool = False,
                  max_file: int = BUNDLE_MAX_FILE, max_total: int = BUNDLE_MAX_TOTAL,
-                 stats: dict | None = None):
+                 stats: dict | None = None, anonymized: bool = False):
     """Yield (archive name, bytes) for each file of the agent bundle, one at a time, so a
     caller can zip and stream it without building the whole thing first. Also refreshes the
     raw prompts on disk (like save_prompts). `stats` is filled as it goes:
-    {"tests", "evidence_count", "bytes", "skipped"}."""
+    {"tests", "evidence_count", "bytes", "skipped"}. `anonymized` only switches the README
+    wording; the replacement itself is done by anon_bundle_items()."""
     base = folder(cfg, t)
     (base / "answers").mkdir(mode=0o700, parents=True, exist_ok=True)
     have = collected(db, cat, store, t)
@@ -503,7 +513,10 @@ def bundle_items(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: ev
             if scrub else
             "Cookie and token values are present because the session and integrity tests"
             " are judged on them.")
-    yield "README-for-AI.md", AI_README_BUNDLE.format(count=len(wanted), scrub_note=note).encode()
+    yield "README-for-AI.md", AI_README_BUNDLE.format(
+        count=len(wanted), scrub_note=note,
+        ident_note=IDENT_ANON if anonymized else IDENT_REAL,
+        return_note=RETURN_ANON if anonymized else RETURN_REAL).encode()
 
     tests, skipped, total, ev_total, copied_ev = [], [], 0, 0, set()
     for tid in wanted:
@@ -542,20 +555,77 @@ def bundle_items(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: ev
         stats.update(tests=tests, evidence_count=ev_total, bytes=total, skipped=skipped)
 
 
+def anon_bundle_items(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store,
+                      t: tmod.Target, *, evidence: str = "complete", scrub: bool = False,
+                      extra: list[str] | None = None, max_file: int = BUNDLE_MAX_FILE,
+                      max_total: int = BUNDLE_MAX_TOTAL, stats: dict | None = None):
+    """The agent bundle with identifiers replaced in the prompts AND the evidence files, for
+    an AI that is not cleared for the target's identity. Yields (archive name, bytes).
+
+    The map is built from the target, its RDAP/WHOIS organization name, the brand label of
+    the domain, the extra terms, and every e-mail domain and IP address found in any text
+    file of the bundle; it is saved to _ai/anon-map.json (never yielded). Files that are not
+    UTF-8 text (images, archives) cannot be rewritten, so they are left out and listed in
+    stats["skipped"]. File names are anonymized too. The items are held in memory between the
+    scan and the rewrite (bounded by max_total)."""
+    inner: dict = {}
+    texts: list[tuple[str, str]] = []
+    binary: list[str] = []
+    digest: list[str] = []
+    for name, data in bundle_items(cfg, db, cat, store, t, evidence=evidence, scrub=scrub,
+                                   max_file=max_file, max_total=max_total, stats=inner,
+                                   anonymized=True):
+        try:
+            # A prompt is always text (it may quote a NUL-byte payload); an evidence file
+            # with many NUL bytes is binary even when it happens to decode.
+            if not name.startswith("prompts/") and data.count(b"\0") * 100 > len(data):
+                raise ValueError("binary")
+            text = data.decode("utf-8")
+        except ValueError:
+            binary.append(name)
+            continue
+        texts.append((name, text))
+        digest.append(anon.scan(text))
+    terms = anon.read_extra(folder(cfg, t) / EXTRA_FILE) + list(extra or [])
+    mapping = anon.build(t.domain or t.name, "\n".join(digest), org_names=_org_names(db, store, t),
+                         extra=terms, brand=True)
+    mapping.entries.insert(0, anon.Entry(str(cfg.evidence_root), "/evidence", "path"))
+    map_path = folder(cfg, t) / MAP_FILE
+    anon.save_map(map_path, mapping)
+    total = 0
+    while texts:
+        name, text = texts.pop(0)
+        data = mapping.apply(text).encode()
+        total += len(data)
+        yield mapping.apply(name), data
+    if stats is not None:
+        # Binary names are reported by evidence id only: the file name may hold a host name.
+        skipped = [mapping.apply(s) for s in inner.get("skipped", [])]
+        skipped += [f"{mapping.apply(n)} (not text, cannot be anonymized)" for n in binary]
+        stats.update(tests=inner.get("tests", []), bytes=total, skipped=skipped,
+                     evidence_count=inner.get("evidence_count", 0) - len(binary),
+                     entries=len(mapping.entries), map_path=map_path)
+
+
 def write_bundle(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store,
                  t: tmod.Target, out: Path, *, evidence: str = "complete", scrub: bool = False,
-                 max_file: int = BUNDLE_MAX_FILE, max_total: int = BUNDLE_MAX_TOTAL) -> dict:
+                 max_file: int = BUNDLE_MAX_FILE, max_total: int = BUNDLE_MAX_TOTAL,
+                 anonymize: bool = False, extra: list[str] | None = None) -> dict:
     """Build the bundle zip to `out` on disk, atomically (write a .tmp, then rename), so a
     reader only ever sees a finished file. Streams each entry to disk, so a large bundle
-    does not sit in memory. Returns the stats {"tests", "evidence_count", "bytes", "skipped"}."""
+    does not sit in memory. Returns the stats {"tests", "evidence_count", "bytes", "skipped"}.
+    `anonymize=True` writes the anonymized bundle instead (see anon_bundle_items; the stats
+    then also carry "entries" and "map_path")."""
     out = Path(out)
     out.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = out.with_name(f".{out.name}.tmp")
     stats: dict = {}
+    kw = dict(evidence=evidence, scrub=scrub, max_file=max_file, max_total=max_total, stats=stats)
+    items = (anon_bundle_items(cfg, db, cat, store, t, extra=extra, **kw) if anonymize
+             else bundle_items(cfg, db, cat, store, t, **kw))
     try:
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
-            for name, data in bundle_items(cfg, db, cat, store, t, evidence=evidence, scrub=scrub,
-                                           max_file=max_file, max_total=max_total, stats=stats):
+            for name, data in items:
                 z.writestr(name, data)
         os.replace(tmp, out)
     finally:

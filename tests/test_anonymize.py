@@ -116,7 +116,7 @@ def _commit(store, t, eid, files):
     tmp = store.begin(t, eid)
     items = []
     for name, content in files.items():
-        (tmp / name).write_text(content)
+        (tmp / name).write_bytes(content if isinstance(content, bytes) else content.encode())
         items.append(evmod.Item("text", name, "", 0))
     return store.commit(t, eid, tmp, source="auto", actor="test", summary="collected",
                         items=items, extra_meta={"argv": ["curl", "https://www.example.com/"], "exit_code": 0})
@@ -141,6 +141,45 @@ def test_agent_bundle_ships_raw_prompts_and_evidence(cfg, db, env):
     assert "SID=abc123secret" in joined and "admin@example.com" in joined
     # The in-zip footer points at the bundled folder, and no host-absolute path leaks.
     assert "evidence/http-root-https/" in joined and str(cfg.evidence_root) not in joined
+
+
+def test_ipv6_and_brand_label_are_replaced_and_restored():
+    text = ("AAAA 2606:4700:10::6816:1a2b and again 2606:4700:10::6816:1a2b; doc 2001:db8::5; "
+            "time 12:34:56; css a::before; loopback ::1\n<title>Example Shop</title> bucket example-assets\n")
+    m = A.build("example.com", A.scan(text), brand=True)
+    out = m.apply(text)
+    assert "2606:4700" not in out and "2001:db8::1" in out
+    assert "2001:db8::5" in out and "12:34:56" in out and "a::before" in out and "::1" in out
+    assert "Example Shop" not in out and "exampleorg Shop" in out and "exampleorg-assets" in out
+    assert "2606:4700:10::6816:1a2b" in m.reverse(out)
+    # Without brand=True the bare label is left alone (the prompt-only zip keeps its behaviour).
+    assert "Example Shop" in A.build("example.com", text).apply(text)
+
+
+def test_anonymized_bundle_rewrites_evidence_files_and_names(cfg, db, env, tmp_path):
+    t, cat, store = env   # t is www.example.com (fqdn)
+    _commit(store, t, "http-root-https",
+            {"stdout.txt": "HTTP/1.1 200 OK\nServer at 8.8.4.4 and 2606:4700::1111\n"
+                           "Contact: admin@partner.example.org\n",
+             "www.example.com.html": "<title>Example Portal</title><a href=//cdn.example.com/x>",
+             "shot.png": b"\x89PNG\r\n\x1a\n\0\0 www.example.com"})
+    out = tmp_path / "anon.zip"
+    stats = ai_files.write_bundle(cfg, db, cat, store, t, out, evidence="all", anonymize=True,
+                                  extra=["Portal"])
+    with zipfile.ZipFile(out) as z:
+        names = z.namelist()
+        joined = "".join(z.read(n).decode() for n in names) + "".join(names)
+    assert "evidence/http-root-https/www.example-target.test.html" in names
+    assert not any(n.endswith(".png") for n in names)
+    assert any("shot.png" in s and "not text" in s for s in stats["skipped"])
+    for real in ("example.com", "8.8.4.4", "2606:4700", "partner.example.org", "Example Portal",
+                 str(cfg.evidence_root)):
+        assert real not in joined
+    assert "example-target.test" in joined and "anonymized" in joined
+    # The map stays on the host and restores the real values.
+    assert stats["map_path"].exists() and "anon-map" not in "".join(names)
+    m = A.load_map(stats["map_path"])
+    assert "www.example.com" in m.reverse("www.example-target.test")
 
 
 def test_agent_bundle_scrub_redacts_secrets_only(cfg, db, env):

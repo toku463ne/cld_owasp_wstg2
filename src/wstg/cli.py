@@ -380,13 +380,19 @@ def cmd_ai_bundle(args) -> int:
     if not ai_files.bundle_tests(r.cfg, r.db, r.cat, r.store, t, args.evidence):
         print("no AI prompts to bundle; collect evidence first, or use --evidence all")
         return 1
-    out = Path(args.out).expanduser() if args.out else ai_files.folder(r.cfg, t) / f"{t.name}-ai-bundle.zip"
+    kind = "ai-anon-bundle" if args.anonymize else "ai-bundle"
+    out = Path(args.out).expanduser() if args.out else ai_files.folder(r.cfg, t) / f"{t.name}-{kind}.zip"
     res = ai_files.write_bundle(r.cfg, r.db, r.cat, r.store, t, out,
-                                evidence=args.evidence, scrub=args.scrub)
+                                evidence=args.evidence, scrub=args.scrub,
+                                anonymize=args.anonymize, extra=args.extra or [])
     mb = out.stat().st_size / 1e6
     print(f"  bundled {len(res['tests'])} prompt(s) with {res['evidence_count']} evidence file(s)"
           f"{' (secrets scrubbed)' if args.scrub else ''}")
-    print(f"  zip  {out}  ({mb:.1f} MB; REAL identifiers - only for a sanctioned AI)")
+    if args.anonymize:
+        print(f"  zip  {out}  ({mb:.1f} MB; identifiers replaced, {res['entries']} replacement(s))")
+        print(f"  map  {res['map_path']}  (stays here; restores real values - never share it)")
+    else:
+        print(f"  zip  {out}  ({mb:.1f} MB; REAL identifiers - only for a sanctioned AI)")
     for s in res["skipped"]:
         print(f"  skipped evidence file: {s}")
     return 0
@@ -612,7 +618,15 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--scrub", action="store_true",
                    help="redact cookie/token/e-mail values from text evidence (off by default: the "
                         "session and integrity tests are judged on those values)")
-    s.add_argument("--out", help="write the zip here (default: <evidence>/<target>/_ai/<target>-ai-bundle.zip)")
+    s.add_argument("--anonymize", action="store_true",
+                   help="replace the target domain, brand label, organization name, IP addresses and "
+                        "e-mail domains in the prompts and the evidence files (binary files are left "
+                        "out); the map stays in _ai/anon-map.json for ai-deanonymize")
+    s.add_argument("--extra", action="append",
+                   help="with --anonymize: an extra term to redact (repeatable); added to "
+                        "_ai/anon-extra.txt terms")
+    s.add_argument("--out", help="write the zip here (default: <evidence>/<target>/_ai/<target>-ai-bundle.zip, "
+                                 "or -ai-anon-bundle.zip with --anonymize)")
     s.set_defaults(func=cmd_ai_bundle)
 
     s = sub.add_parser("ai-run",

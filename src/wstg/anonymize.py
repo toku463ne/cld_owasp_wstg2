@@ -5,12 +5,16 @@ The raw prompts under ``_ai/prompts/`` are never changed. A separate step builds
 replacement map from values that are known for the target and rewrites a copy of
 each prompt:
 
-* the registrable domain of the target (``brastel.com``), which also anonymizes
-  every host under it (``www.brastel.com`` -> ``www.example-target.test``);
+* the registrable domain of the target (``example.com``), which also anonymizes
+  every host under it (``www.example.com`` -> ``www.example-target.test``);
 * the domain part of every e-mail address in the prompt text;
 * every public IPv4 address, by network prefix (host octet kept, so the AI can
   still tell two addresses on one network apart);
 * the organization name read from the domain's RDAP / WHOIS record;
+* every public IPv6 address, one placeholder per address;
+* optionally (``brand=True``, used by the anonymized evidence bundle) the first label
+  of the domain as a bare word, so the brand name is also replaced where it appears
+  without the TLD (page titles, bucket names, cookie names);
 * any extra term the tester lists in ``_ai/anon-extra.txt`` (one per line), for a
   second domain or an internal host name the automatic set does not catch.
 
@@ -33,13 +37,18 @@ DOC_PREFIXES = ("192.0.2", "198.51.100", "203.0.113")   # RFC 5737 documentation
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})")
 IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+# Candidates only; ipaddress decides (a time "12:34:56" or a MAC address is not valid).
+IPV6_RE = re.compile(r"(?<![\w:.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])")
+IPV6_DOC = ipaddress.ip_network("2001:db8::/32")
+BRAND_PLACEHOLDER = "exampleorg"
+BRAND_MIN_LEN = 4
 
 
 @dataclass
 class Entry:
     real: str
     placeholder: str
-    kind: str          # domain | email-domain | ip-prefix | org | extra
+    kind: str          # domain | email-domain | ip-prefix | ipv6 | org | brand | extra | path
 
 
 @dataclass
@@ -59,19 +68,27 @@ class Mapping:
 
     def apply(self, text: str) -> str:
         """Replace every real value with its placeholder (real -> anonymized)."""
-        for e in self._reals_longest_first():
+        # Each hit first becomes a private-use token and the tokens become placeholders at
+        # the end, so a later entry can never rewrite an earlier entry's placeholder (the
+        # brand label "example" inside "example-target.test").
+        order = self._reals_longest_first()
+        tokens = [f"\ue000{chr(0xE100 + i)}\ue001" for i in range(len(order))]
+        for e, tok in zip(order, tokens):
             if e.kind in ("domain", "email-domain"):
                 # Replace the domain wherever it appears (so subdomains are caught too),
                 # but not when the TLD runs straight into more letters/digits/'-'
-                # (brastel.com must not match inside brastel.community).
-                text = re.sub(re.escape(e.real) + r"(?![A-Za-z0-9-])", e.placeholder,
-                              text, flags=re.IGNORECASE)
+                # (example.com must not match inside example.community).
+                text = re.sub(re.escape(e.real) + r"(?![A-Za-z0-9-])", tok, text, flags=re.IGNORECASE)
             elif e.kind == "ip-prefix":
                 # e.real is a /24 prefix ("198.51.100"); keep the host octet.
-                text = re.sub(r"\b" + re.escape(e.real) + r"\.(\d{1,3})\b",
-                              e.placeholder + r".\1", text)
+                text = re.sub(r"\b" + re.escape(e.real) + r"\.(\d{1,3})\b", tok + r".\1", text)
+            elif e.kind == "ipv6":
+                text = re.sub(r"(?<![\w:])" + re.escape(e.real) + r"(?![\w:])", tok,
+                              text, flags=re.IGNORECASE)
             else:
-                text = re.sub(re.escape(e.real), e.placeholder, text, flags=re.IGNORECASE)
+                text = re.sub(re.escape(e.real), tok, text, flags=re.IGNORECASE)
+        for e, tok in zip(order, tokens):
+            text = text.replace(tok, e.placeholder)
         return text
 
     def reverse(self, text: str) -> str:
@@ -96,14 +113,41 @@ def _skip_ip(addr: str) -> bool:
     return any(ip in ipaddress.ip_network(f"{p}.0/24") for p in DOC_PREFIXES)
 
 
+def _ipv6_addresses(text: str) -> list[str]:
+    """Public IPv6 addresses in the text, as written, in first-seen order."""
+    out: list[str] = []
+    for cand in IPV6_RE.findall(text):
+        try:
+            ip = ipaddress.IPv6Address(cand)
+        except ValueError:
+            continue
+        if ip.is_loopback or ip.is_unspecified or ip in IPV6_DOC:
+            continue
+        if cand.lower() not in out:
+            out.append(cand.lower())
+    return out
+
+
+def scan(text: str) -> str:
+    """Only the values build() looks for in free text (e-mail addresses, IPv4 and IPv6
+    addresses), one per line. Lets a caller scan many large files and hand build() a
+    small digest instead of the files themselves."""
+    found = [m.group(0) for m in EMAIL_RE.finditer(text)]
+    found += [a for a in IPV4_RE.findall(text) if not _skip_ip(a)]
+    found += _ipv6_addresses(text)
+    return "\n".join(dict.fromkeys(found))
+
+
 def build(domain: str | None, text: str, *, org_names: list[str] | None = None,
-          extra: list[str] | None = None) -> Mapping:
+          extra: list[str] | None = None, brand: bool = False) -> Mapping:
     """Build the replacement map for a target.
 
-    domain: the target's registrable domain (``brastel.com``); None for a bare FQDN
+    domain: the target's registrable domain (``example.com``); None for a bare FQDN
             with no parent domain, in which case the whole name is treated as the domain.
     text:   the combined prompt text, scanned for e-mail domains and IPv4 addresses.
     org_names / extra: known organization names and tester-supplied extra terms.
+    brand:  also replace the first label of the domain as a bare word (``example``),
+            when it is at least BRAND_MIN_LEN characters long.
     """
     m = Mapping()
     seen_real: set[str] = set()
@@ -144,6 +188,14 @@ def build(domain: str | None, text: str, *, org_names: list[str] | None = None,
     for i, prefix in enumerate(prefixes):
         doc = DOC_PREFIXES[i] if i < len(DOC_PREFIXES) else f"192.0.{10 + i}"
         add(prefix, doc, "ip-prefix")
+
+    for i, addr in enumerate(_ipv6_addresses(text), 1):
+        add(addr, f"2001:db8::{i:x}", "ipv6")
+
+    if brand and domain:
+        label = domain.lower().split(".", 1)[0]
+        if len(label) >= BRAND_MIN_LEN:
+            add(label, BRAND_PLACEHOLDER, "brand")
 
     for i, term in enumerate(extra or [], 1):
         term = term.strip()
