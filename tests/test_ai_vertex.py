@@ -246,13 +246,35 @@ def test_plan_cache_groups_tests_by_shared_big_evidence():
     plan = ai_vertex.plan_cache(refs, lambda eid, v: size[eid], min_tokens=8_000)
     assert plan == {"T1": ("har",), "T2": ("har",), "T3": ("har",)}
 
-    # Two tests with the same pair share one cache holding both, in a fixed order.
+    # A second har+crawl test: a separate har+crawl cache would upload har again, which costs
+    # more than sending the smaller crawl inline twice, so all four read the har cache.
     refs["T6"] = [("crawl", crawl), ("har", har)]
     plan = ai_vertex.plan_cache(refs, lambda eid, v: size[eid], min_tokens=8_000)
-    assert plan["T3"] == plan["T6"] == ("crawl", "har") and plan["T1"] == ("har",)
+    assert {plan[x] for x in ("T1", "T2", "T3", "T6")} == {("har",)}
+
+    # With many har+crawl tests the bigger cache pays off, next to the har one.
+    for n in (7, 8, 9):
+        refs[f"T{n}"] = [("har", har), ("crawl", crawl)]
+    plan = ai_vertex.plan_cache(refs, lambda eid, v: size[eid], min_tokens=8_000)
+    assert plan["T3"] == plan["T6"] == plan["T9"] == ("crawl", "har") and plan["T1"] == ("har",)
 
     # A single test is never cached: the cache would cost the full price and save nothing.
     assert ai_vertex.plan_cache({"T1": refs["T1"]}, lambda eid, v: size[eid]) == {}
+
+
+def test_plan_cache_shares_the_common_part_of_near_identical_sets():
+    """Tests whose big evidence differs only by a small extra must not each upload a copy."""
+    crawl, a, b, c = (_V(f"/e/{n}/1") for n in ("crawl", "a", "b", "c"))
+    size = {"crawl": 680_000, "a": 21_000, "b": 9_000, "c": 23_000}
+    refs = {f"C{i}": [("crawl", crawl)] for i in range(10)}
+    refs.update({f"A{i}": [("crawl", crawl), ("a", a)] for i in range(8)})
+    refs.update({f"B{i}": [("b", b), ("crawl", crawl)] for i in range(4)})
+    refs.update({"AB": [("crawl", crawl), ("a", a), ("b", b)]})
+    refs.update({f"S{i}": [("c", c)] for i in range(2)})
+    plan = ai_vertex.plan_cache(refs, lambda eid, v: size[eid])
+    assert {plan[t] for t in refs if not t.startswith("S")} == {("crawl",)}
+    assert plan["S0"] == plan["S1"] == ("c",)
+    assert len(set(plan.values())) == 2                  # crawl is uploaded once, not four times
 
 
 def test_build_request_first_gives_every_test_the_same_prefix(cfg, db, env):

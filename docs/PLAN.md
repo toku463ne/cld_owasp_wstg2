@@ -519,10 +519,13 @@ addresses and the company name is enough to hand the evidence to another AI agen
 A full run cost about USD 27 for one target, because many tests each sent the same big
 evidence (har-browse, katana-crawl) at the full input price. The owner chose context caching
 over a lower attachment cap or a batch run.
-- `ai_vertex.plan_cache`: groups the tests of a run by the exact set of big shared evidence
-  they reference (>= `CACHE_MIN_TOKENS` approx tokens, used by two tests or more). A test alone
-  in its group joins the largest group or single evidence contained in its own set; a group of
-  one is not cached.
+- `ai_vertex.plan_cache`: chooses the caches by the tokens they save. A test can read any
+  cache whose evidence is a subset of its own big shared evidence (>= `CACHE_MIN_TOKENS` approx
+  tokens, used by two tests or more) and sends the rest inline. Candidates are the tests' own
+  sets, the overlaps of two sets and each single evidence; greedily the one that saves most is
+  added (upload once at full price, each read at `CACHE_READ_RATIO`). The first version grouped
+  by the exact set, and the first real estimate (78 tests) showed 11 caches with six near-copies
+  of the ~680k-token crawl (4.6M tokens uploaded); the common part is now uploaded once.
 - `build_request(first=...)` puts the group's evidence first; `_evidence_blocks` builds the
   parts of an evidence from its version only (memoized per run), so every test of a group has
   a byte-identical prefix. The per-request size cap is applied in that same order.

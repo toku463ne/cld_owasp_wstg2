@@ -173,17 +173,26 @@ def build_request(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: e
     return req
 
 
+# What reading a token from a context cache costs, relative to sending it (Gemini 2.5: 10%).
+# Only used to choose the caches; the money estimate uses the configured prices.
+CACHE_READ_RATIO = 0.1
+
+
 def plan_cache(refs: dict[str, list[tuple[str, evmod.Version]]], tokens,
-               min_tokens: int = CACHE_MIN_TOKENS) -> dict[str, tuple[str, ...]]:
+               min_tokens: int = CACHE_MIN_TOKENS,
+               read_ratio: float = CACHE_READ_RATIO) -> dict[str, tuple[str, ...]]:
     """Decide which tests share a context cache. `refs` maps each test to its referenced
     (evidence id, version); `tokens(eid, version)` gives the size of an evidence. Returns
     {test: evidence ids of its cached prefix} for the tests that get one.
 
-    One request can use one cache, and a cache is one fixed prefix, so tests are grouped by
-    the exact set of big shared evidence they reference (big: >= min_tokens; shared: used by
-    two tests or more). A test left alone in its group joins the largest existing group, or
-    single evidence, whose set is contained in its own. A group of one is not cached: the
-    cache would cost the full price once and save nothing."""
+    One request can use one cache, and a cache is one fixed prefix, so a test can read any
+    cache whose evidence is a subset of its own big shared evidence (big: >= min_tokens;
+    shared: used by two tests or more) and sends the rest inline. A cache costs its size once
+    (the upload) and `read_ratio` of its size per test that reads it. The caches are chosen
+    greedily by the tokens they save: candidates are the tests' own sets, the overlaps of two
+    such sets, and each single evidence; the one that lowers the total most is added until
+    none lowers it. So tests whose sets differ only by a small evidence share one cache of the
+    common part instead of each uploading a near-copy. A cache needs two readers to pay off."""
     users: dict[tuple, int] = {}
     size: dict[tuple, int] = {}
     for rs in refs.values():
@@ -193,21 +202,46 @@ def plan_cache(refs: dict[str, list[tuple[str, evmod.Version]]], tokens,
             if k not in size:
                 size[k] = tokens(eid, v)
     heavy = {k for k in users if users[k] >= 2 and size[k] >= min_tokens}
-    keys = {tid: tuple(sorted(k for k in {(e, str(v.path)) for e, v in rs} if k in heavy))
+    keys = {tid: frozenset(k for k in {(e, str(v.path)) for e, v in rs} if k in heavy)
             for tid, rs in refs.items()}
-    groups: dict[tuple, list[str]] = {}
-    for tid, key in keys.items():
-        if key:
-            groups.setdefault(key, []).append(tid)
-    weight = lambda key: sum(size[k] for k in key)          # noqa: E731
-    candidates = [k for k, tids in groups.items() if len(tids) >= 2] + [(k,) for k in heavy]
-    for key in [k for k, tids in groups.items() if len(tids) < 2]:
-        fits = [c for c in candidates if c != key and set(c) <= set(key)]
-        if fits:
-            best = max(fits, key=lambda c: (weight(c), c))
-            groups.setdefault(best, []).append(groups.pop(key)[0])
-    return {tid: tuple(eid for eid, _ in key)
-            for key, tids in groups.items() if len(tids) >= 2 for tid in tids}
+    keys = {tid: key for tid, key in keys.items() if key}
+    own = set(keys.values())
+    candidates = own | {a & b for a in own for b in own if a & b} | {frozenset([k]) for k in heavy}
+    candidates = sorted(candidates, key=sorted)
+    weight = {c: sum(size[k] for k in c) for c in candidates}
+
+    def assign(chosen: list) -> dict[str, frozenset]:
+        """Each test reads the biggest chosen cache it can (the one saving it most)."""
+        out = {}
+        for tid, key in keys.items():
+            fits = [c for c in chosen if c <= key]
+            if fits:
+                out[tid] = max(fits, key=lambda c: (weight[c], sorted(c)))
+        return out
+
+    def saved(chosen: list) -> float:
+        got = assign(chosen)
+        return (sum(weight[c] * (1 - read_ratio) for c in got.values())
+                - sum(weight[c] for c in set(got.values())))
+
+    chosen: list = []
+    best = 0.0
+    while True:
+        gains = [(saved(chosen + [c]), c) for c in candidates if c not in chosen]
+        if not gains:
+            break
+        top, pick = max(gains, key=lambda g: g[0])       # first of equals: stable order
+        if top <= best:
+            break
+        chosen.append(pick)
+        best = top
+    while True:                                          # a cache left with one reader goes
+        got = assign(chosen)
+        lonely = [c for c in chosen if sum(1 for x in got.values() if x == c) < 2]
+        if not lonely:
+            break
+        chosen = [c for c in chosen if c not in lonely]
+    return {tid: tuple(eid for eid, _ in sorted(c)) for tid, c in got.items()}
 
 
 def _planned(cfg, db, cat, store, t, tests: list[str], *, scrub: bool, run_auto: bool,
