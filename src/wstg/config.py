@@ -39,6 +39,13 @@ repository. Explicit environment variables win over the file.
                             or a stronger one with --model)
     WSTG_VERTEX_INPUT_PRICE  optional price per 1,000,000 input tokens, for the cost estimate
     WSTG_VERTEX_OUTPUT_PRICE optional price per 1,000,000 output tokens, for the cost estimate
+    WSTG_VERTEX_CACHE       context caching for `wstg ai-run` (default on; "off"/"0"/"no" to
+                            disable): evidence shared by several tests is uploaded once as a
+                            Vertex context cache and read at the cached-input price
+    WSTG_VERTEX_CACHED_PRICE optional price per 1,000,000 cached input tokens, for the cost
+                            estimate (default: 10% of WSTG_VERTEX_INPUT_PRICE)
+    WSTG_VERTEX_CACHE_TTL   seconds a context cache may live if the run dies before deleting
+                            it (default 3600); storage is billed per token-hour until then
     WSTG_VERTEX_CURRENCY    currency label shown with the estimate (default USD)
     WSTG_VERTEX_PROXY       proxy for the Vertex AI calls, passed to the client explicitly
                             (not read from http_proxy/https_proxy, which some proxies reject on
@@ -142,6 +149,9 @@ class Config:
     vertex_proxy: str = ""
     vertex_timeout: int = 180
     vertex_retries: int = 2
+    vertex_cache: bool = True
+    vertex_cached_price: float = 0.0
+    vertex_cache_ttl: int = 3600
 
     def guarded_paths(self) -> dict[str, Path]:
         return {"evidence root": self.evidence_root, "database": self.db_path}
@@ -250,6 +260,10 @@ def load(env: dict[str, str] | None = None, check_repo: bool = True) -> Config:
         vertex_proxy=env.get("WSTG_VERTEX_PROXY", "").strip(),
         vertex_timeout=_int(env, "WSTG_VERTEX_TIMEOUT", 180),
         vertex_retries=_int(env, "WSTG_VERTEX_RETRIES", 2),
+        vertex_cache=env.get("WSTG_VERTEX_CACHE", "").strip().lower()
+        not in ("off", "0", "no", "false", "none"),
+        vertex_cached_price=_float(env, "WSTG_VERTEX_CACHED_PRICE", 0.0),
+        vertex_cache_ttl=_int(env, "WSTG_VERTEX_CACHE_TTL", 3600),
     )
     if not 0 <= cfg.pause <= 60:
         raise ConfigError("WSTG_PAUSE must be 0..60 seconds")

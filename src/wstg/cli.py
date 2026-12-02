@@ -423,10 +423,17 @@ def cmd_ai_run(args) -> int:
     if args.verbose:
         for row in est["tests"]:
             sk = f"  ({len(row['skipped'])} evidence file(s) too big, skipped)" if row["skipped"] else ""
-            print(f"    {row['test']:<16} ~{row['in_tokens']:>8} tok  {len(row['evidence'])} evidence{sk}")
+            ch = f"  (~{row['cached_tokens']} cached)" if row["cached_tokens"] else ""
+            print(f"    {row['test']:<16} ~{row['in_tokens']:>8} tok{ch}  {len(row['evidence'])} evidence{sk}")
+    if est["caches"]:
+        print(f"  context cache: {est['caches']} cache(s) of shared evidence, "
+              f"~{est['cache_create_tokens']} token(s) uploaded once; "
+              f"~{est['cached_tokens']} of the input token(s) are read from a cache")
     cost = _vertex_cost_line(est)
     if cost:
         print(cost + " (approx, input only; output adds to it)")
+        if est["caches"]:
+            print(f"  without the context cache: {est['cost_no_cache']:.4f} {est['currency']}")
     if args.estimate:
         return 0
     if not args.yes:
@@ -446,6 +453,9 @@ def cmd_ai_run(args) -> int:
         print(f"  {x['status']:<8} {x['test']:<16} {x['message']}")
     print(f"{res['written']} written, {res['errors']} error(s); "
           f"{res['in_tokens']} in / {res['out_tokens']} out token(s)")
+    if res["caches"]:
+        print(f"  context cache: {res['caches']} cache(s) created ({res['cache_create_tokens']} "
+              f"token(s)), {res['cached_tokens']} input token(s) read from a cache")
     final = _vertex_cost_line(res)
     if final:
         print(final)

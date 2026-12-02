@@ -193,3 +193,179 @@ def test_run_saves_raw_and_errors_on_invalid_json(cfg, db, env):
     raws = list(answers.glob("WSTG-*.json.raw"))
     assert len(raws) == 1 and not list(answers.glob("WSTG-*.json"))   # no good answer written
     assert "invalid answer" in res["results"][0]["message"]
+
+
+# ---- context caching -------------------------------------------------------------
+
+BIG = "HTTP/1.1 200 OK\n" + "X-Filler: 0123456789abcdef\n" * 2000      # ~13,500 approx tokens
+
+
+class CachingClient(FakeClient):
+    """A fake with the cache seam: records what was cached and what each request carried."""
+
+    def __init__(self, cat, *, create_fails=False, cached_fails_with=None):
+        super().__init__(cat)
+        self.create_fails, self.cached_fails_with = create_fails, cached_fails_with
+        self.caches, self.deleted, self.requests = {}, [], []
+
+    def create_cache(self, model, parts, ttl):
+        if self.create_fails:
+            raise RuntimeError("400 INVALID_ARGUMENT: cached content is too small")
+        name = f"cachedContents/{len(self.caches) + 1}"
+        self.caches[name] = list(parts)
+        return name, 5000
+
+    def delete_cache(self, name):
+        self.deleted.append(name)
+
+    def generate(self, model, parts, cached=None):
+        if cached and self.cached_fails_with:
+            raise RuntimeError(self.cached_fails_with)
+        self.requests.append((cached, list(parts)))
+        text, usage = super().generate(model, parts)
+        # like the API, in_tokens counts the cached tokens too
+        return text, dict(usage, in_tokens=5100 if cached else 100,
+                          cached_tokens=5000 if cached else 0)
+
+
+class _V:
+    def __init__(self, path):
+        self.path = path
+
+
+def test_plan_cache_groups_tests_by_shared_big_evidence():
+    har, crawl, small, own = _V("/e/har/1"), _V("/e/crawl/1"), _V("/e/small/1"), _V("/e/own/1")
+    size = {"har": 50_000, "crawl": 30_000, "small": 100, "own": 90_000}
+    refs = {
+        "T1": [("har", har), ("small", small)],
+        "T2": [("small", small), ("har", har)],
+        "T3": [("har", har), ("crawl", crawl)],          # alone with har+crawl: joins the har group
+        "T4": [("own", own)],                             # big but used by one test only
+        "T5": [("small", small)],                         # shared but too small
+    }
+    plan = ai_vertex.plan_cache(refs, lambda eid, v: size[eid], min_tokens=8_000)
+    assert plan == {"T1": ("har",), "T2": ("har",), "T3": ("har",)}
+
+    # Two tests with the same pair share one cache holding both, in a fixed order.
+    refs["T6"] = [("crawl", crawl), ("har", har)]
+    plan = ai_vertex.plan_cache(refs, lambda eid, v: size[eid], min_tokens=8_000)
+    assert plan["T3"] == plan["T6"] == ("crawl", "har") and plan["T1"] == ("har",)
+
+    # A single test is never cached: the cache would cost the full price and save nothing.
+    assert ai_vertex.plan_cache({"T1": refs["T1"]}, lambda eid, v: size[eid]) == {}
+
+
+def test_build_request_first_gives_every_test_the_same_prefix(cfg, db, env):
+    t, cat, store = env
+    _commit(store, t, "http-root-https", {"stdout.txt": BIG, "body.html": "<title>Example</title>"})
+    memo = {}
+    a = ai_vertex.build_request(cfg, db, cat, store, t, "WSTG-CONF-10",
+                                first=("http-root-https",), memo=memo)
+    b = ai_vertex.build_request(cfg, db, cat, store, t, "WSTG-INFO-10",
+                                first=("http-root-https",), memo=memo)
+    assert a.shared == b.shared == 3            # stdout.txt, body.html and the meta.json
+    pa, pb = a.parts[1:1 + a.shared], b.parts[1:1 + b.shared]
+    assert [p.text for p in pa] == [p.text for p in pb]
+    assert all(p.text.startswith("=== evidence/http-root-https/") for p in pa)
+    # Without `first`, nothing is marked as shared and the content is the same as before.
+    plain = ai_vertex.build_request(cfg, db, cat, store, t, "WSTG-CONF-10")
+    assert plain.shared == 0 and plain.ev_bytes == a.ev_bytes
+
+
+def _shared_tests(cfg, db, cat, store, t):
+    est = ai_vertex.estimate(cfg, db, cat, store, t, evidence="any")
+    return est, [r["test"] for r in est["tests"] if r["cached_tokens"]]
+
+
+def test_estimate_counts_cached_tokens_and_a_lower_cost(cfg, db, env):
+    t, cat, store = env
+    _commit(store, t, "http-root-https", {"stdout.txt": BIG})
+    cfg = replace(cfg, vertex_input_price=1.0)
+    est, shared = _shared_tests(cfg, db, cat, store, t)
+    assert len(shared) >= 2 and est["caches"] == 1
+    assert est["cache_create_tokens"] * len(shared) == est["cached_tokens"]
+    assert est["cost"] < est["cost_no_cache"] == pytest.approx(est["in_tokens"] / 1e6)
+    # cached tokens at 10% of the input price, plus one upload of the cache at the full price
+    fresh = est["in_tokens"] - est["cached_tokens"] + est["cache_create_tokens"]
+    assert est["cost"] == pytest.approx((fresh + est["cached_tokens"] * 0.1) / 1e6)
+    # An explicit cached price wins; turning the cache off gives the plain cost.
+    dear = ai_vertex.estimate(replace(cfg, vertex_cached_price=0.5), db, cat, store, t, evidence="any")
+    assert dear["cost"] == pytest.approx((fresh + est["cached_tokens"] * 0.5) / 1e6)
+    off = ai_vertex.estimate(replace(cfg, vertex_cache=False), db, cat, store, t, evidence="any")
+    assert off["caches"] == 0 and off["cached_tokens"] == 0 and off["cost"] == off["cost_no_cache"]
+
+
+def test_run_sends_shared_evidence_once_through_a_cache(cfg, db, env):
+    t, cat, store = env
+    _commit(store, t, "http-root-https", {"stdout.txt": BIG})
+    _, shared = _shared_tests(cfg, db, cat, store, t)
+    client = CachingClient(cat)
+    res = ai_vertex.run(cfg, db, cat, store, t, client, "cli", evidence="any")
+    assert res["errors"] == 0 and res["written"] == len(res["results"])
+    # One cache, holding the big evidence, read by every test that shares it, then deleted.
+    assert res["caches"] == 1 and list(client.caches) == ["cachedContents/1"]
+    assert any(BIG in p.text for p in client.caches["cachedContents/1"])
+    cached = [parts for name, parts in client.requests if name]
+    assert len(cached) == len(shared)
+    assert all(BIG not in (p.text or "") for parts in cached for p in parts)
+    assert all("Test: WSTG-" in parts[0].text for parts in cached)   # the prompt still leads
+    assert client.deleted == ["cachedContents/1"]
+    assert res["cached_tokens"] == 5000 * len(shared) and res["cache_create_tokens"] == 5000
+    assert {r["test"] for r in res["results"] if r["cached_tokens"]} == set(shared)
+
+
+def test_run_cost_bills_cached_tokens_at_the_cached_price(cfg, db, env):
+    t, cat, store = env
+    _commit(store, t, "http-root-https", {"stdout.txt": BIG})
+    cfg = replace(cfg, vertex_input_price=1.0, vertex_output_price=2.0)
+    res = ai_vertex.run(cfg, db, cat, store, t, CachingClient(cat), "cli", evidence="any")
+    fresh = res["in_tokens"] - res["cached_tokens"] + res["cache_create_tokens"]
+    assert res["cost"] == pytest.approx(
+        (fresh + res["cached_tokens"] * 0.1 + res["out_tokens"] * 2.0) / 1e6)
+
+
+def test_run_falls_back_inline_when_the_cache_cannot_be_created(cfg, db, env):
+    t, cat, store = env
+    _commit(store, t, "http-root-https", {"stdout.txt": BIG})
+    _, shared = _shared_tests(cfg, db, cat, store, t)
+    client = CachingClient(cat, create_fails=True)
+    notes = []
+    res = ai_vertex.run(cfg, db, cat, store, t, client, "cli", evidence="any", progress=notes.append)
+    assert res["errors"] == 0 and res["caches"] == 0 and res["cached_tokens"] == 0
+    assert all(name is None for name, _ in client.requests)
+    inline = [parts for _, parts in client.requests if any(BIG in (p.text or "") for p in parts)]
+    assert len(inline) == len(shared)                      # the evidence still reaches the model
+    assert sum("not created" in n for n in notes) == 1     # tried once, not once per test
+
+
+def test_run_resends_inline_when_the_cache_is_gone(cfg, db, env):
+    t, cat, store = env
+    _commit(store, t, "http-root-https", {"stdout.txt": BIG})
+    client = CachingClient(cat, cached_fails_with="404 NOT_FOUND: cached content expired")
+    res = ai_vertex.run(cfg, db, cat, store, t, client, "cli", evidence="any")
+    assert res["errors"] == 0 and res["written"] == len(res["results"])
+    assert all(name is None for name, _ in client.requests)
+    assert len(client.caches) == 2                         # created again once, then given up
+    assert sorted(client.deleted) == sorted(client.caches)  # none left behind
+
+
+def test_run_does_not_resend_inline_on_an_unrelated_error(cfg, db, env):
+    t, cat, store = env
+    _commit(store, t, "http-root-https", {"stdout.txt": BIG})
+    _, shared = _shared_tests(cfg, db, cat, store, t)
+    client = CachingClient(cat, cached_fails_with="400 INVALID_ARGUMENT: blocked by safety")
+    res = ai_vertex.run(cfg, db, cat, store, t, client, "cli", evidence="any")
+    assert res["errors"] == len(shared)
+    assert all(BIG not in (p.text or "") for _, parts in client.requests for p in parts)
+    assert client.deleted == ["cachedContents/1"]
+
+
+def test_run_without_cache_support_or_with_cache_off_sends_inline(cfg, db, env):
+    t, cat, store = env
+    _commit(store, t, "http-root-https", {"stdout.txt": BIG})
+    res = ai_vertex.run(cfg, db, cat, store, t, FakeClient(cat), "cli", evidence="any")
+    assert res["errors"] == 0 and res["caches"] == 0        # a client with no create_cache
+    client = CachingClient(cat)
+    res = ai_vertex.run(replace(cfg, vertex_cache=False), db, cat, store, t, client, "cli",
+                        evidence="any", overwrite=True)
+    assert res["errors"] == 0 and client.caches == {} and res["cached_tokens"] == 0

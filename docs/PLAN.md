@@ -515,6 +515,32 @@ addresses and the company name is enough to hand the evidence to another AI agen
   in `_ai/anon-extra.txt`. Check the zip with a grep for the real names before handing it over.
 - Not yet done on Kali: build the anonymized bundle from the real evidence and review it.
 
+### Context caching for `wstg ai-run` (owner request, 2026-12-02): delivered
+A full run cost about USD 27 for one target, because many tests each sent the same big
+evidence (har-browse, katana-crawl) at the full input price. The owner chose context caching
+over a lower attachment cap or a batch run.
+- `ai_vertex.plan_cache`: groups the tests of a run by the exact set of big shared evidence
+  they reference (>= `CACHE_MIN_TOKENS` approx tokens, used by two tests or more). A test alone
+  in its group joins the largest group or single evidence contained in its own set; a group of
+  one is not cached.
+- `build_request(first=...)` puts the group's evidence first; `_evidence_blocks` builds the
+  parts of an evidence from its version only (memoized per run), so every test of a group has
+  a byte-identical prefix. The per-request size cap is applied in that same order.
+- `run` sends the tests group by group: creates the cache at the group's first test, sends
+  the prompt + the test's own evidence with `cached_content`, deletes the cache after the
+  group's last test (and in a `finally`, so an interrupted run leaves none). A cache that
+  cannot be created, or a cached request failing with a cache error (expired, not found), is
+  sent inline instead; a group retries creation at most once.
+- Cost: `_cost` bills cached tokens at `WSTG_VERTEX_CACHED_PRICE` (default 10% of the input
+  price) and each cache creation once at the input price. `--estimate` shows the cost with and
+  without the cache. Cache storage (per token-hour) is not in the estimate; it is small because
+  a cache lives only for its group.
+- Config: `WSTG_VERTEX_CACHE` (default on), `WSTG_VERTEX_CACHED_PRICE`, `WSTG_VERTEX_CACHE_TTL`.
+- Tests: `tests/test_ai_vertex.py` (grouping, identical prefix, cached run, inline fallbacks,
+  cache deletion, estimate).
+- Not yet done on Kali (needs real creds): confirm the real `cached_content_token_count`, that
+  cache creation is billed at the input price as assumed, and the model's minimum cache size.
+
 ### Open items carried forward
 - Check on Kali: katana `-sr -srd` (store responses) and the responses folder layout; gitleaks package and `detect --no-git --redact --report-format json` output fields (RuleID, File, StartLine, Match); the jump host (Ubuntu 24.04) with real whois/traceroute/nmap/sslscan; RDAP for the target's TLD; the proxy options of each tool (openssl, testssl, whatweb, nikto, ffuf, katana, subfinder, wafw00f) behind the real proxy; Kali package names in `catalog/tools.yaml` (katana, padbuster, theharvester); browser clipboard paste into the capture box, the worker with real tools against a lab target (tool options such as katana `-ct`), backup.
 - M1 is complete (all 94 scenarios). Remaining catalog work is refinement against real lab targets, not new categories.
