@@ -292,13 +292,15 @@ def _wanted_tests(cfg, db, cat, store, t, evidence, limit) -> list[str]:
 
 
 def approx_tokens(parts: list[Part]) -> int:
-    """A local, offline token estimate for a request: ~4 characters per token for text, a flat
-    cost per image. Rough on purpose - the real run reports the exact usage - but it needs no
+    """A local, offline token estimate for a request: ~2.75 characters per token for text, a
+    flat cost per image. The ratio is what a real run measured on this tool's evidence (HTML,
+    JSON, HAR and headers tokenize far denser than prose: 4 chars/token was 45% too low).
+    Rough on purpose - the real run reports the exact usage - but it needs no
     network, so `--estimate` neither uploads the evidence nor needs credentials."""
     n = 0
     for p in parts:
         if p.text is not None:
-            n += max(1, len(p.text) // 4)
+            n += max(1, len(p.text) * 4 // 11)
         elif p.data is not None:
             n += 300
     return n
@@ -601,5 +603,7 @@ class VertexClient:
         return (r.text or ""), {
             "in_tokens": getattr(usage, "prompt_token_count", 0) if usage else 0,
             "cached_tokens": getattr(usage, "cached_content_token_count", 0) if usage else 0,
-            "out_tokens": getattr(usage, "candidates_token_count", 0) if usage else 0,
+            # thinking tokens are billed as output too
+            "out_tokens": ((getattr(usage, "candidates_token_count", 0) or 0)
+                           + (getattr(usage, "thoughts_token_count", 0) or 0)) if usage else 0,
         }

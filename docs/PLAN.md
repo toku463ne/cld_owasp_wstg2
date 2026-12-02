@@ -541,6 +541,10 @@ over a lower attachment cap or a batch run.
 - Config: `WSTG_VERTEX_CACHE` (default on), `WSTG_VERTEX_CACHED_PRICE`, `WSTG_VERTEX_CACHE_TTL`.
 - Tests: `tests/test_ai_vertex.py` (grouping, identical prefix, cached run, inline fallbacks,
   cache deletion, estimate).
+- First real run (8 tests, 2026-12-02): the cache was created and read (5 tests, 986k cached
+  tokens each), all 8 answers valid. Real tokens were 1.45x the local estimate, so
+  `approx_tokens` now uses ~2.75 chars/token instead of 4; reported output tokens now include
+  thinking tokens. A request with the crawl is ~1.02M real tokens, close to a 1M-token limit.
 - Not yet done on Kali (needs real creds): confirm the real `cached_content_token_count`, that
   cache creation is billed at the input price as assumed, and the model's minimum cache size.
 
