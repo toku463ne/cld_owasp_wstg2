@@ -570,3 +570,21 @@ def test_curl_fail_retry_records_a_5xx_as_failed(cfg, db, site):
         assert v["status"] == "failed"
     finally:
         srv.shutdown()
+
+
+def test_bulk_recollect_with_force_reruns_completed_evidence(cfg, db, site):
+    """The bulk run skips a completed evidence by default; with force=True (the web
+    "Collect again" checkbox) it collects every evidence of the mode again, keeping the
+    earlier versions - used to re-run a whole tier after a probe is fixed."""
+    r, store = make(cfg, db, ev("hello", [PY, "-c", "print('x')"]))
+    assert run(r, site)["hello"]["status"] == "complete"
+    # default bulk run: already-collected is skipped, no new version
+    assert run(r, site)["hello"]["status"] == "skipped"
+    assert [h["version"] for h in store.history(site, "hello")] == [1]
+    # force bulk run: collected again, a second version is added
+    job = rmod.enqueue(r.db, r.cat, site, "light", "test", force=True)
+    assert r.claim() == job
+    r.run_job(job)
+    item = {i["evidence_id"]: i for i in rmod.job_items(r.db, job)}["hello"]
+    assert item["status"] == "complete"
+    assert [h["version"] for h in store.history(site, "hello")] == [2, 1]

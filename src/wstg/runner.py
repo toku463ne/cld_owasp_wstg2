@@ -343,9 +343,11 @@ def enqueue(db: dbmod.Database, cat: catmod.Catalog, target: tmod.Target, mode: 
     """Queue a collection job: every automatic evidence of the mode, or with `evidence_id`
     that one only (mode = its level). Light/Full are read-only reconnaissance; the `active`
     mode is the Active probes tier (every self-driving active probe, run together). `force`
-    collects it even when a complete version exists (a new version is added; older ones are
-    kept). `agreed` confirms the owner's agreement, required for the `active` mode and for any
-    `mutating` or active-level evidence; those are never part of a Light/Full run."""
+    collects again even when a complete version exists (a new version is added; older ones are
+    kept) - with `evidence_id` that one, otherwise every evidence of the mode (used to re-run a
+    whole tier after a tool change). `agreed` confirms the owner's agreement, required for the
+    `active` mode and for any `mutating` or active-level evidence; those are never part of a
+    Light/Full run."""
     problems = tmod.scope_problems(tmod.get_scope(db, target))
     if problems:
         raise RunError(f"set the scope record of {target.name} first: {'; '.join(problems)}")
@@ -366,7 +368,6 @@ def enqueue(db: dbmod.Database, cat: catmod.Catalog, target: tmod.Target, mode: 
         if mode == "active" and not agreed:
             raise RunError("the Active probes run sends active payloads; collect it only with the owner's agreement")
         evs = plan(cat, target, mode)
-        force = False
     if not evs:
         raise RunError(f"no automatic evidence for {target.type} targets in {mode} mode")
     return _insert_job(db, target, mode, actor, evs, evidence_id=evidence_id, force=force)

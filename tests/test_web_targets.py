@@ -356,3 +356,23 @@ def test_stale_evidence_is_shown_and_collected_again(admin_client, guest_client,
     job = rmod.last_job(db, t)
     assert job["stale"] == 1 and [i["evidence_id"] for i in rmod.job_items(db, job["id"])] == ["reflection-check"]
     assert "stale evidence again" in admin_client.get("/t/www.example.com/auto").get_data(as_text=True)
+
+
+def test_auto_collect_recollect_checkbox_forces_the_job(admin_client, db, cfg):
+    from wstg import runner as rmod
+    t = tm.create(db, cfg, "www.example.com", "fqdn")
+    tm.update_scope(db, t, allowed_hosts="www.example.com", allowed_ports="80,443",
+                    base_url="https://www.example.com", authorization_ref="Contract 2026-001",
+                    valid_from="2000-01-01", valid_until="2099-12-31", actor="test")
+    page = admin_client.get("/t/www.example.com/auto").get_data(as_text=True)
+    assert 'name="recollect"' in page                                   # the checkbox is offered
+    # without it, the job does not force (completed evidence is skipped)
+    post(admin_client, "/t/www.example.com/auto/collect", mode="light")
+    first = rmod.last_job(db, t)
+    assert first["force"] == 0
+    with db.tx() as conn:                                               # finish it so the next can queue
+        conn.execute("UPDATE jobs SET status = 'done' WHERE id = ?", (first["id"],))
+    r = post(admin_client, "/t/www.example.com/auto/collect", mode="light", recollect="1")
+    job = rmod.last_job(db, t)
+    assert job["id"] != first["id"] and job["force"] == 1
+    assert "collected again" in admin_client.get("/t/www.example.com/auto").get_data(as_text=True)

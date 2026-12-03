@@ -610,6 +610,16 @@ reported where real identifiers survived. Fixed in `anonymize.py`:
   verdicts are auditable - the earlier note was wrong. A capture that reaches the production
   `www` host while the target is `wwwtest` is already reported: `capture.record_session` lists
   the out-of-scope hosts it contacted and notes the count in the evidence caption.
+### Re-collect from the web, ignoring the skip (2026-12-04): delivered
+The bulk auto-collect run skips evidence that already has a complete version, so after a probe
+is fixed there was no one-click way to re-run a whole tier from the web (only per-evidence
+"collect again" or a CLI `--evidence ID --force` loop). The Automatic evidence tab now has a
+"Collect again, including what is already collected" checkbox next to the run buttons; it sets
+`force` on the bulk job (`runner.enqueue` no longer forces it off for the mode runs), so every
+evidence of the chosen tier is collected again and the earlier versions are kept. Used to re-run
+the Active probes tier after this session's probe fixes. Tests in `test_runner.py` and
+`test_web_targets.py`.
+
 ### Wire the ATHN/IDNT steps to the soft-404 baseline (2026-12-04): delivered
 New `wstg-authpages` (auto-run local tool, reads files only, in `analysis.LOCAL_TOOLS`): `lines
 EVDIR` prints the auth-pages `stdout.txt` lines of real pages (drops 404/000, the baseline probe,

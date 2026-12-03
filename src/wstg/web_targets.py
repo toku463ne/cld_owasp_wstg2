@@ -314,12 +314,16 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         mode = request.form.get("mode", "light")
         # The Active probes run needs the owner's agreement (the test-window checkbox).
         agreed = bool(request.form.get("agree"))
+        # Re-collect: collect again even what is already complete (e.g. to re-run a whole tier
+        # with an updated probe), instead of skipping it.
+        recollect = bool(request.form.get("recollect"))
         if mode == "active" and not agreed:
             flash("Active probes send active payloads: tick the owner-agreement box before collecting them.")
             return redirect(url_for("auto_tab", name=t.name))
         try:
-            job = rmod.enqueue(db, cat, t, mode, g.user["username"], agreed=agreed)
-            flash(f"Job {job} queued. Evidence that is already collected is skipped.")
+            job = rmod.enqueue(db, cat, t, mode, g.user["username"], agreed=agreed, force=recollect)
+            flash(f"Job {job} queued. " + ("Everything is collected again; earlier versions are kept."
+                                           if recollect else "Evidence that is already collected is skipped."))
         except rmod.RunError as e:
             flash(str(e))
         return redirect(url_for("auto_tab", name=t.name))

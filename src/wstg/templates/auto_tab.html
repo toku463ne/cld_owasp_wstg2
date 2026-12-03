@@ -24,6 +24,7 @@
     <label style="display:block; margin:.25em 0"><input type="radio" name="mode" value="full"> Recon (full) ({{ full_count }}): also slow and heavy tools (nikto, port scans, crawls)</label>
     <label style="display:block; margin:.25em 0"><input type="radio" name="mode" value="active"> Active probes ({{ active_count }}): sends active payloads, needs the owner's agreement</label>
     <label class="small" style="display:block; margin:.5em 0 .25em 1.6em"><input type="checkbox" name="agree" value="1"> I have agreed the test window with the owner (required for Active probes)</label>
+    <label class="small" style="display:block; margin:.25em 0 .25em 1.6em" title="By default a collected evidence is skipped. Tick this to collect every evidence of the chosen run again - for example to re-run the Active probes after a tool update. Earlier versions are kept."><input type="checkbox" name="recollect" value="1"> Collect again, including what is already collected (ignore the skip)</label>
     <button style="display:block" {{ 'disabled' if active or scope_problems }}>Collect</button>
   </form>
   {% if scope_problems %}<p class="note warn">Collect is disabled until the scope record is complete:
