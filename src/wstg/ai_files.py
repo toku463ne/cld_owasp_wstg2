@@ -701,7 +701,7 @@ def anon_bundle_items(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, stor
     total = 0
     while texts:
         name, text = texts.pop(0)
-        data = mapping.apply(text).encode()
+        data = (mapping.apply(text) if name.startswith("prompts/") else mapping.apply_deep(text)).encode()
         total += len(data)
         yield mapping.apply(name), data
     if stats is not None:

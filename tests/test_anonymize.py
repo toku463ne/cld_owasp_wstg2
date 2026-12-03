@@ -405,3 +405,27 @@ def test_web_anonymized_zip_and_deanonymize(admin_client, cfg, db):
     r = post("/t/www.example.com/ai/deanonymize")
     assert r.status_code == 302
     assert "www.example.com" in (ans / "WSTG-INFO-02.json").read_text()
+
+
+def test_hyphenated_ip_versions_certificates_and_base64_values():
+    import base64
+    origin = base64.urlsafe_b64encode(b"https://www.example.com:443").decode().rstrip("=")
+    text = ("Nmap scan report for ec2-8-8-4-4.ap.compute.amazonaws.test (8.8.4.4)\n"
+            "User-Agent: Mozilla/5.0 Chrome/131.0.0.0 Safari/537.36\n"
+            "<script src=/js/jquery.scrollTo-1.4.3.1-min.js></script> AjaxPro version 9.2.17.1\n"
+            "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUd3d3LmV4YW1wbGUuY29t\n-----END CERTIFICATE-----\n"
+            f"https://captcha.test/anchor?co={origin}.&hl=en\n"
+            "not base64 text: GenericFiles/Responsive/assets/js/base/main\n")
+    m = A.build("example.com", A.scan(text))
+    out = m.apply_deep(text)
+    # The address is replaced in both spellings; the host octet is kept.
+    assert "8.8.4.4" not in out and "8-8-4-4" not in out and "ec2-192-0-2-4." in out and "(192.0.2.4)" in out
+    # Versions are not addresses.
+    assert "Chrome/131.0.0.0" in out and "scrollTo-1.4.3.1-min.js" in out and "version 9.2.17.1" in out
+    # The certificate body is gone, its frame stays.
+    assert "MIIBsz" not in out and "-----BEGIN CERTIFICATE----- [removed by anonymization]" in out
+    # A base64 value that holds the host is rewritten, still base64 and still unpadded.
+    new = out.split("co=")[1].split(".&")[0]
+    assert new != origin and base64.urlsafe_b64decode(new + "=" * (-len(new) % 4)) == b"https://www.example-target.test:443"
+    assert "GenericFiles/Responsive/assets/js/base/main" in out
+    assert "ec2-8-8-4-4" in m.reverse(out)

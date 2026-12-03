@@ -9,7 +9,9 @@ each prompt:
   every host under it (``www.example.com`` -> ``www.example-target.test``);
 * the domain part of every e-mail address in the prompt text;
 * every public IPv4 address, by network prefix (host octet kept, so the AI can
-  still tell two addresses on one network apart);
+  still tell two addresses on one network apart), also where it is written with
+  hyphens (a cloud reverse-DNS name); four dotted numbers that are a version in their
+  context (``Chrome/131.0.0.0``, ``plugin-1.4.3.1.js``) are not taken for an address;
 * the organization name read from the domain's RDAP / WHOIS record;
 * every public IPv6 address, one placeholder per address;
 * optionally (``brand=True``, used by the anonymized evidence bundle) the first label
@@ -26,6 +28,8 @@ so de-anonymizing an answer is a plain placeholder -> real replacement.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import ipaddress
 import json
 import re
@@ -37,6 +41,13 @@ DOC_PREFIXES = ("192.0.2", "198.51.100", "203.0.113")   # RFC 5737 documentation
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})")
 IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+# Four dotted numbers that are a version, not an address: a product token (Chrome/131.0.0.0),
+# a number glued into a file name (plugin-1.4.3.1-min.js), or one announced as a version.
+_VERSION_BEFORE_RE = re.compile(r"(?i)(?:[a-z]/|[a-z0-9][-_]|\b(?:version|ver|rev|build|release|v)[\s.=:\"']*)$")
+_VERSION_AFTER_RE = re.compile(r"[-_.][A-Za-z]")
+# A PEM block holds the target's names inside base64 DER, where no text replacement reaches.
+_PEM_RE = re.compile(r"(-----BEGIN ([A-Z0-9 ]+)-----).*?(-----END \2-----)", re.S)
+_B64_RE = re.compile(r"[A-Za-z0-9+/_-]{16,}={0,2}")
 # Candidates only; ipaddress decides (a time "12:34:56" or a MAC address is not valid).
 IPV6_RE = re.compile(r"(?<![\w:.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])")
 IPV6_DOC = ipaddress.ip_network("2001:db8::/32")
@@ -82,6 +93,10 @@ class Mapping:
             elif e.kind == "ip-prefix":
                 # e.real is a /24 prefix ("198.51.100"); keep the host octet.
                 text = re.sub(r"\b" + re.escape(e.real) + r"\.(\d{1,3})\b", tok + r".\1", text)
+                # The same address written with hyphens, as in a cloud reverse-DNS name
+                # (ec2-198-51-100-7.compute.example): replaced in place, hyphens kept.
+                text = re.sub(r"(?<!\d)" + re.escape(e.real.replace(".", "-")) + r"-(\d{1,3})(?!\d)",
+                              e.placeholder.replace(".", "-") + r"-\1", text)
             elif e.kind == "ipv6":
                 text = re.sub(r"(?<![\w:])" + re.escape(e.real) + r"(?![\w:])", tok,
                               text, flags=re.IGNORECASE)
@@ -91,12 +106,43 @@ class Mapping:
             text = text.replace(tok, e.placeholder)
         return text
 
+    def apply_deep(self, text: str) -> str:
+        """apply() for evidence files: first empties PEM blocks (a certificate carries the
+        target's names inside base64 DER) and rewrites base64 values that decode to text
+        holding a real value (for example the origin a CAPTCHA widget puts in its URL)."""
+        text = _PEM_RE.sub(lambda m: f"{m.group(1)} [removed by anonymization] {m.group(3)}", text)
+        if "_quick" not in self.__dict__:
+            reals = [re.escape(e.real) for e in self.entries if len(e.real) >= 4 and e.kind != "ip-prefix"]
+            self.__dict__["_quick"] = re.compile("|".join(reals), re.I) if reals else None
+        quick = self.__dict__["_quick"]
+
+        def encoded(m: re.Match) -> str:
+            tok = m.group(0)
+            urlsafe = "-" in tok or "_" in tok
+            body = tok.rstrip("=")
+            try:
+                raw = base64.b64decode(body + "=" * (-len(body) % 4),
+                                       altchars=b"-_" if urlsafe else None, validate=True)
+                plain = raw.decode("utf-8")
+            except (binascii.Error, ValueError):
+                return tok
+            if not quick.search(plain) or sum(c.isprintable() or c in "\r\n\t" for c in plain) < len(plain) * 0.9:
+                return tok
+            out = (base64.urlsafe_b64encode if urlsafe else base64.b64encode)(self.apply(plain).encode()).decode()
+            return out if tok.endswith("=") else out.rstrip("=")
+
+        if quick is not None:
+            text = _B64_RE.sub(encoded, text)
+        return self.apply(text)
+
     def reverse(self, text: str) -> str:
         """Replace every placeholder with its real value (anonymized -> real)."""
         for e in sorted(self.entries, key=lambda e: len(e.placeholder), reverse=True):
             if e.kind == "ip-prefix":
                 text = re.sub(r"\b" + re.escape(e.placeholder) + r"\.(\d{1,3})\b",
                               e.real + r".\1", text)
+                text = re.sub(r"(?<!\d)" + re.escape(e.placeholder.replace(".", "-")) + r"-(\d{1,3})(?!\d)",
+                              e.real.replace(".", "-") + r"-\1", text)
             else:
                 text = text.replace(e.placeholder, e.real)
         return text
@@ -111,6 +157,20 @@ def _skip_ip(addr: str) -> bool:
     if ip.is_loopback or ip.is_unspecified:
         return True
     return any(ip in ipaddress.ip_network(f"{p}.0/24") for p in DOC_PREFIXES)
+
+
+def _ipv4_addresses(text: str) -> list[str]:
+    """Public IPv4 addresses in the text, as written. Four dotted numbers that are clearly a
+    version in their context are left out, so a component version is not rewritten."""
+    out = []
+    for m in IPV4_RE.finditer(text):
+        if _skip_ip(m.group(0)):
+            continue
+        if _VERSION_BEFORE_RE.search(text[max(0, m.start() - 12):m.start()]) \
+                or _VERSION_AFTER_RE.match(text, m.end()):
+            continue
+        out.append(m.group(0))
+    return out
 
 
 def _ipv6_addresses(text: str) -> list[str]:
@@ -133,7 +193,7 @@ def scan(text: str) -> str:
     addresses), one per line. Lets a caller scan many large files and hand build() a
     small digest instead of the files themselves."""
     found = [m.group(0) for m in EMAIL_RE.finditer(text)]
-    found += [a for a in IPV4_RE.findall(text) if not _skip_ip(a)]
+    found += _ipv4_addresses(text)
     found += _ipv6_addresses(text)
     return "\n".join(dict.fromkeys(found))
 
@@ -179,9 +239,7 @@ def build(domain: str | None, text: str, *, org_names: list[str] | None = None,
 
     # IPv4 addresses, by /24 network prefix.
     prefixes: list[str] = []
-    for addr in IPV4_RE.findall(text):
-        if _skip_ip(addr):
-            continue
+    for addr in _ipv4_addresses(text):
         prefix = addr.rsplit(".", 1)[0]
         if prefix not in prefixes:
             prefixes.append(prefix)

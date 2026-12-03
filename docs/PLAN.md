@@ -553,7 +553,30 @@ in the zip (a capture is over the 5 MB per-file cap), the HAR summary in the pro
   section and asks for each problem to be reported once, in the best-fitting test.
 - Token use: prompt caching is done by the AI agent's own client, not by the bundle; what the
   bundle controls is how much the AI has to read, which is what this change reduces.
-- Not yet done on Kali: rebuild the bundle from the real evidence and compare the prompt size.
+- Done on Kali (2026-12-03): the rebuilt bundle holds the HARs (0.3-2.0 MB each) and its prompts
+  are 1.0 MB together (5.8 MB before).
+
+### Anonymization leaks found by the first full review of the bundle (2026-12-03): delivered
+An AI agent reviewed all 92 tests of the anonymized bundle (19 new findings proposed) and
+reported where real identifiers survived. Fixed in `anonymize.py`:
+- An IPv4 address written with hyphens (a cloud reverse-DNS name, `ec2-a-b-c-d...`) is replaced
+  like the dotted form, and restored by `reverse`.
+- Four dotted numbers that are a version in their context (`Chrome/131.0.0.0`,
+  `plugin-1.4.3.1-min.js`, `version 9.2.17.1`) are no longer taken for an address, so component
+  versions stay readable (`_ipv4_addresses`).
+- `Mapping.apply_deep` (used for the bundle's evidence files): PEM blocks are emptied (a
+  certificate holds the target's names inside base64 DER), and a base64 value that decodes to
+  text holding a real value (the origin in a CAPTCHA widget URL) is decoded, replaced and
+  encoded again.
+- Still the tester's job, through `_ai/anon-extra.txt`: names of third-party services the site
+  uses (chat vendor host, storage bucket), analytics and CAPTCHA site IDs, payment merchant
+  IDs. Numbers in SVG path data can still look like an address.
+- Open items from the same review, not done: the probe evidence (injection packs, SSRF, race,
+  limit) stores result lines only, so a "clean" or "SUSPECTED" label cannot be checked offline,
+  and the 73 skipped parameters are not named; several step commands grep `auth-pages`, which
+  on a site that answers 200 for unknown paths holds only the error page; the browser probes
+  ran on a URL list that was mostly static files; the listed prompt does not show the saved
+  crawl responses of katana-crawl.
 
 ### Context caching for `wstg ai-run` (owner request, 2026-12-02): delivered
 A full run cost about USD 27 for one target, because many tests each sent the same big
