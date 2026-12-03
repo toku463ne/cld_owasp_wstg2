@@ -191,7 +191,9 @@ def _listing(ev_id: str, version: evmod.Version) -> list[str]:
     (the evidence bundle): it opens what it needs instead of reading a quoted excerpt."""
     items = [it for it in version.items if it.type != "image"]
     images = len(version.items) - len(items)
-    names = [f"{it.file} ({_size(it.size or 0)})" for it in items[:LIST_FILES]]
+    # A HAR is shipped as a slimmed copy, so its original size would mislead.
+    names = [f"{it.file} (slimmed copy)" if it.file.lower().endswith(".har")
+             else f"{it.file} ({_size(it.size or 0)})" for it in items[:LIST_FILES]]
     more = f", and {len(items) - LIST_FILES} more" if len(items) > LIST_FILES else ""
     out = [f"   - {len(items)} file(s) in evidence/{ev_id}/: {', '.join(names) or '-'}{more}"]
     if images:
@@ -255,7 +257,8 @@ def build(*, test: catmod.Test, scenario: catmod.Scenario, target, steps: list[d
                 lines.append(f"   Command output: {auto.note}")
             elif ".har" in s["step"].command and not masked_har_view(s["step"].command):
                 lines.append("   Command output: not included (it reads HAR files, which hold cookies and tokens;"
-                             " see the HAR summary below)")
+                             + (" see the HAR summary below)" if excerpts else
+                                " read the *.har files of the evidence listed below instead)"))
             elif budget[0] > 0:
                 cut = min(PER_FILE, budget[0])
                 text = auto.output or "(no output)"
