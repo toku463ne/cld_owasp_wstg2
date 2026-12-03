@@ -100,11 +100,12 @@ evidence:
     level: light
     passive: true
     description: Certificates issued for the domain and its subdomains, as JSON from crt.sh.
-    argv: [curl, -sS, --max-time, "90", -o, "{out}/crtsh.json", -w, "%{http_code}\n",
+    argv: [curl, -sS, --fail, --retry, "3", --retry-delay, "3", --retry-all-errors,
+           --max-time, "90", -o, "{out}/crtsh.json", -w, "%{http_code}\n",
            "https://crt.sh/?q=%25.{domain}&output=json"]
     files: [crtsh.json]
-    timeout: 120
-    load_note: crt.sh is a shared public service and is often slow or fails with HTTP 502/503. An empty or failed result is not "no certificates"; collect again later.
+    timeout: 180
+    load_note: crt.sh is a shared public service and is often slow or fails with HTTP 502/503. --retry rides out a transient failure, and --fail makes a persistent one a non-zero exit so it is recorded as failed (not an error page stored as certificates) and collected again later; an empty or failed result is not "no certificates".
 
   - id: subdomains-subfinder
     title: Subdomains (subfinder)
@@ -126,10 +127,12 @@ evidence:
     level: light
     passive: true
     description: URLs of the domain and its subdomains known to the Wayback Machine (up to 5000).
-    argv: [curl, -sS, --max-time, "120", -o, "{out}/wayback.txt", -w, "%{http_code}\n",
+    argv: [curl, -sS, --fail, --retry, "3", --retry-delay, "3", --retry-all-errors,
+           --max-time, "120", -o, "{out}/wayback.txt", -w, "%{http_code}\n",
            "https://web.archive.org/cdx/search/cdx?url=*.{domain}/*&fl=original&collapse=urlkey&limit=5000"]
     files: [wayback.txt]
-    timeout: 180
+    timeout: 240
+    load_note: The Wayback Machine CDX API is a shared public service and can answer HTTP 503. --retry rides out a transient failure and --fail records a persistent one as failed (collected again later) instead of storing an error page as archived URLs.
 
   - id: search-dorks
     title: Search engine dork results

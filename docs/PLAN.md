@@ -596,12 +596,23 @@ reported where real identifiers survived. Fixed in `anonymize.py`:
   katana-crawl's `responses/` (the saved HTTP responses) and a capture's `dom-*.jsonl` -
   instead of naming only the short index files (`prompt._extra_dirs`).
 
-- Open items from the same review, not done: several step commands grep `auth-pages`, which
-  on a site that answers 200 for unknown paths holds only the error page (catalog/criteria
-  data, per test); some HARs were recorded against the production `www` host rather than
-  `wwwtest`; a few collections (ct-crtsh, wayback) returned 502/503. The `race`/`limit`/
-  `misuse` probes keep only result lines - the same transcript treatment they need is not
-  applied yet.
+### Remaining review items (2026-12-03): resolved or closed
+- Transient public-service failures: `ct-crtsh` and `wayback-urls` now `curl --fail --retry 3
+  --retry-delay 3 --retry-all-errors`, so a 502/503 is retried and a persistent one is recorded
+  as a failed (resumable) collection instead of an error page stored as certificates/URLs. The
+  runner already marks a non-zero exit failed; the test proves a local 503 is never stored
+  complete (`test_runner.test_curl_fail_retry_records_a_5xx_as_failed`).
+- Soft-404 on login enumeration: `auth-pages` now fetches a `_soft404-baseline.html` from a
+  path that cannot exist, so a step (or the AI judge reading the evidence) can tell the site's
+  catch-all 200 page from a real login/registration page instead of treating every 200 as a hit.
+- Checked and already handled, no code change: the `race`/`limit`/`misuse` probes already print a
+  per-request transcript (status/size/body-hash and the defence signal per request), so their
+  verdicts are auditable - the earlier note was wrong. A capture that reaches the production
+  `www` host while the target is `wwwtest` is already reported: `capture.record_session` lists
+  the out-of-scope hosts it contacted and notes the count in the evidence caption.
+- Still open, catalog data per test: the individual ATHN/IDNT step greps do not yet compare each
+  200 against the new `auth-pages` soft-404 baseline; the baseline is collected and described,
+  but wiring each step's grep to use it is per-WSTG work left for when the real steps are tuned.
 
 ### Context caching for `wstg ai-run` (owner request, 2026-12-02): delivered
 A full run cost about USD 27 for one target, because many tests each sent the same big

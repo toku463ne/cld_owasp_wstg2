@@ -13,9 +13,13 @@ evidence:
       One GET per common login, registration, and password reset path, and per public
       user list of common CMSs (WordPress REST users, ?author=1). stdout.txt has
       "code size content-type URL -> redirect" per path; bodies are under pages/ (forms
-      and their fields). No form is submitted.
+      and their fields). No form is submitted. The first line is a soft-404 baseline: a GET
+      of a path that cannot exist (_soft404-baseline). A real page differs from it; a path
+      whose code, size and body match the baseline is the site's catch-all "not found" page
+      answering 200, not a login/registration page - compare before treating a 200 as a hit.
     argv: [curl, -sS, -k, --max-time, "10", --create-dirs,
            -w, "%{http_code} %{size_download} %{content_type} %{url_effective} -> %{redirect_url}\n",
+           -o, "{out}/pages/_soft404-baseline.html", "{base_url}/wstg-nonexistent-9c3f1a-soft404-probe",
            -o, "{out}/pages/login.html", "{base_url}/login",
            -o, "{out}/pages/signin.html", "{base_url}/signin",
            -o, "{out}/pages/account-login.html", "{base_url}/account/login",

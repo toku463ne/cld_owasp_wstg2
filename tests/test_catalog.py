@@ -427,3 +427,22 @@ def test_ask_owner_refused_on_auto(tmp_path):
             argv: [curl, "{base_url}/"]
         """)
     assert "ask_owner is for manual evidence" in p
+
+
+def test_public_curl_collections_retry_and_fail_on_transient_errors():
+    """ct-crtsh and wayback-urls hit shared public services that answer 502/503. They must
+    --retry a transient error and --fail a persistent one, so an error page is never stored as
+    a complete result (see test_runner.test_curl_fail_retry_records_a_5xx_as_failed)."""
+    c = catalog.load()
+    for eid in ("ct-crtsh", "wayback-urls"):
+        argv = c.evidence[eid].argv
+        assert "--fail" in argv and "--retry" in argv and "--retry-all-errors" in argv, eid
+
+
+def test_auth_pages_collects_a_soft_404_baseline():
+    """A site that answers 200 for unknown paths makes every probed login/registration path
+    look like a hit; the baseline of a path that cannot exist lets a step tell a real page apart."""
+    argv = catalog.load().evidence["auth-pages"].argv
+    assert "{out}/pages/_soft404-baseline.html" in argv
+    i = argv.index("{out}/pages/_soft404-baseline.html")
+    assert "soft404" in argv[i + 1] and argv[i + 1].startswith("{base_url}/")

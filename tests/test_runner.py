@@ -533,3 +533,40 @@ def test_stale_plan_leaves_out_mutating_and_waiting_captures(cfg, db, site):
     plan, notes = rmod.stale_plan(r.cat, store, cfg, site, "full")
     assert [e.id for e in plan] == ["needs-login"] and any("mut is stale but may change" in n for n in notes)
     assert [e.id for e in rmod.stale_plan(r.cat, store, cfg, site, "full", agreed=True)[0]] == ["mut", "needs-login"]
+
+
+def test_curl_fail_retry_records_a_5xx_as_failed(cfg, db, site):
+    """A curl collection like ct-crtsh/wayback must not store a 502/503 error page as a
+    complete result: --fail makes the 5xx a non-zero exit, so the runner records it failed
+    (and resumable) and no error page is kept as valid evidence."""
+    import shutil
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    if not shutil.which("curl"):
+        pytest.skip("curl not installed")
+
+    class Always503(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            body = b"<html>502 Bad Gateway from a shared public service</html>"
+            self.send_response(503)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Always503)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_port}/q"
+    try:
+        argv = ["curl", "-sS", "--fail", "--retry", "1", "--retry-delay", "0", "--retry-all-errors",
+                "--max-time", "10", "-o", "{out}/result.json", "-w", "%{http_code}\n", url]
+        r, store = make(cfg, db, ev("crtsh-like", argv, files=("result.json",)))
+        items = run(r, site)
+        assert items["crtsh-like"]["status"] == "failed"              # not complete
+        assert store.load(site.name, "crtsh-like") is None            # no latest version served
+        v = store.history(site, "crtsh-like")[0]
+        assert v["status"] == "failed"
+    finally:
+        srv.shutdown()
