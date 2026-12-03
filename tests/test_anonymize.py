@@ -253,6 +253,53 @@ def test_web_bundle_build_and_download(admin_client, cfg, db, monkeypatch):
     with zipfile.ZipFile(__import__("io").BytesIO(r.get_data())) as z:
         assert "README-for-AI.md" in z.namelist()
         assert any(n.startswith("prompts/WSTG-") for n in z.namelist())
+        assert b"no training, no memory" not in z.read("README-for-AI.md")   # cleared AI: not needed
+
+
+def test_web_anonymized_bundle_build_and_download(admin_client, cfg, db, monkeypatch):
+    from wstg import bundle_run, catalog as catmod, evidence as evmod
+
+    def post(url, **d):
+        d["csrf"] = csrf_of(admin_client)
+        return admin_client.post(url, data=d)
+
+    post("/targets/new", name="example.com", type="domain")
+    post("/targets/new", name="www.example.com", type="fqdn", parent="example.com")
+    t = tm.get(db, "www.example.com")
+    store = evmod.Store(cfg, db)
+    _commit(store, t, "http-root-https", {"stdout.txt": "HTTP/1.1 200 OK\nServer: secret-host\n"})
+    seen = {}
+
+    def fake_popen(argv, **kw):   # run what the detached `wstg ai-bundle --anonymize` would
+        class FakeProc:
+            pid = 999999
+        seen["argv"] = argv
+        ai_files.write_bundle(cfg, db, catmod.load(), store, t, bundle_run.zip_path(cfg, t),
+                              evidence="all", anonymize="--anonymize" in argv)
+        return FakeProc()
+    monkeypatch.setattr(bundle_run, "_POPEN", fake_popen)
+
+    r = post("/t/www.example.com/ai/bundle-build", evidence="all", anonymize="1",
+             extra="secret-host\n\n other-brand.test \n")
+    assert r.status_code == 302 and "--anonymize" in seen["argv"]
+    extra = cfg.evidence_root / "www.example.com" / "_ai" / "anon-extra.txt"
+    assert extra.read_text() == "secret-host\nother-brand.test\n"   # terms go by file, not argv
+    assert "secret-host" not in " ".join(seen["argv"])
+    assert bundle_run.status(cfg, t)["anonymize"] is True
+
+    page = admin_client.get("/t/www.example.com/").get_data(as_text=True)
+    assert "Download anonymized evidence bundle" in page and "other-brand.test" in page
+    r = admin_client.get("/t/www.example.com/ai/bundle-download")
+    assert r.status_code == 200 and "ai-anon-bundle.zip" in r.headers["Content-Disposition"]
+    with zipfile.ZipFile(__import__("io").BytesIO(r.get_data())) as z:
+        blob = b"".join(z.read(n) for n in z.namelist()) + " ".join(z.namelist()).encode()
+    assert b"www.example.com" not in blob and b"secret-host" not in blob
+    assert b"no training, no memory" in blob   # the anonymized hand-over states the conditions
+
+    # a plain build afterwards leaves the saved terms alone and is not marked anonymized
+    assert post("/t/www.example.com/ai/bundle-build", evidence="all", extra="").status_code == 302
+    assert "--anonymize" not in seen["argv"] and extra.read_text() == "secret-host\nother-brand.test\n"
+    assert not bundle_run.status(cfg, t)["anonymize"]
 
 
 def test_web_anonymized_zip_and_deanonymize(admin_client, cfg, db):

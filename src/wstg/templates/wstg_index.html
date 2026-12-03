@@ -27,73 +27,52 @@
 {% if can_write %}
 <details class="ai-box" id="ai-bulk">
   <summary>AI review in bulk (for an AI agent)</summary>
-  <p class="muted small">Save the AI prompts of all {{ ai_prompts }} tests with a scenario to
-    <code>{{ ai_folder }}/prompts/</code>. An AI agent (or you, from an AI chat) writes each answer to
-    <code>{{ ai_folder }}/answers/WSTG-XXXX-NN.json</code>; the folder's README.md tells the agent what to do.
-    Then import all answers at once. Answers already imported are skipped.</p>
-  <form method="post" class="stack" action="{{ url_for('ai_prompts_save', name=target.name) }}">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <div>Tests:
-      <label><input type="radio" name="evidence" value="complete" checked> evidence complete ({{ ev_counts.complete }})</label>
-      <label><input type="radio" name="evidence" value="any"> some evidence collected ({{ ev_counts.complete + ev_counts.partial }})</label>
-      <label><input type="radio" name="evidence" value="all"> all tests ({{ ai_prompts }})</label></div>
-    <div>Existing prompt files:
-      <label><input type="radio" name="existing" value="skip" checked> skip</label>
-      <label><input type="radio" name="existing" value="overwrite"> overwrite</label></div>
-    <div><button>Save AI prompts</button></div></form>
-  <hr>
-  <p class="muted small">Or hand the prompts to a cloud AI without exposing the target.
-    The zip holds anonymized prompts (the target domain, hosts, IPs, organization name, and
-    e-mail domains replaced with placeholders) and an instruction sheet; the real-value map
-    stays on this host in <code>{{ ai_folder }}/anon-map.json</code> and is never in the zip.
-    Add one term per line below (a second domain, an internal host name) to redact more;
-    they are kept in <code>{{ ai_folder }}/anon-extra.txt</code>. After the AI answers, drop its
-    <code>WSTG-XXXX-NN.json</code> files into <code>{{ ai_folder }}/answers/</code>, press
-    <em>De-anonymize answers</em>, then import.</p>
-  <form method="post" class="stack" action="{{ url_for('ai_anonymized_zip', name=target.name) }}">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <div>Tests:
-      <label><input type="radio" name="evidence" value="complete" checked> evidence complete ({{ ev_counts.complete }})</label>
-      <label><input type="radio" name="evidence" value="any"> some evidence collected ({{ ev_counts.complete + ev_counts.partial }})</label>
-      <label><input type="radio" name="evidence" value="all"> all tests ({{ ai_prompts }})</label></div>
-    <div><label class="small">Extra terms to redact (optional):<br>
-      <textarea name="extra" rows="2" cols="40" placeholder="other-brand.example&#10;internal-host-name"></textarea></label></div>
-    <div><button>Download anonymized ZIP</button></div></form>
-  <form method="post" class="inline" action="{{ url_for('ai_deanonymize', name=target.name) }}">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button>De-anonymize answers</button>
-    <span class="muted small">(after the AI answers: restore real values in answers/ from the map, then import below)</span></form>
-  <hr>
-  <p class="muted small">Or, for an AI the organization has cleared for this target's data (e.g. an
-    enterprise contract with a DPA) that can unzip and read files: build a bundle of the raw
-    prompts <em>and</em> the evidence folders they reference. No anonymization, so the AI can read
-    the full evidence where a prompt excerpt was cut. It then writes
-    <code>WSTG-XXXX-NN.json</code> answers you drop straight into <code>{{ ai_folder }}/answers/</code>
-    and import (no de-anonymize step). Cookie and token values are kept because the session and
-    integrity tests are judged on them; tick scrub to redact them (those few tests lose coverage).
-    The build runs in the background (it can take minutes with HAR files); reload this page to
-    download it when ready.</p>
+  <p class="muted small">Build a zip of the AI prompts of the {{ ai_prompts }} tests with a scenario
+    <em>and</em> the evidence folders they reference, for an AI agent that can unzip and read files.
+    Each evidence folder is in the zip once and shared by the prompts that use it, so the AI reads
+    the full evidence where a prompt excerpt was cut. The AI writes one
+    <code>WSTG-XXXX-NN.json</code> answer per test (the zip's README tells it how); drop them into
+    <code>{{ ai_folder }}/answers/</code> and import them below. Answers already imported are skipped.</p>
+  <p class="muted small"><b>Without Anonymize</b> the zip holds the real identifiers: only for an AI the
+    organization has cleared for this target's data (e.g. an enterprise contract with a DPA).
+    <b>With Anonymize</b> the target domain, brand label, organization name, IP addresses, and e-mail
+    domains are replaced with placeholders in the prompts, the evidence files, and the file names;
+    binary files (images, archives) are left out. The real-value map stays on this host in
+    <code>{{ ai_folder }}/anon-map.json</code> and is never in the zip. Identifiers inside base64 or
+    compressed content are not seen, and a name written another way (a Japanese name, an
+    abbreviation, a second domain) needs a line in the extra terms: search the zip for the real
+    names before handing it over. After the AI answers, press <em>De-anonymize answers</em>, then import.</p>
+  <p class="muted small">Cookie and token values are kept because the session and integrity tests are
+    judged on them; tick redact to remove them (those few tests lose coverage). The build runs in
+    the background (it can take minutes with HAR files); reload this page to download it when ready.</p>
   <form method="post" class="stack" action="{{ url_for('ai_bundle_build', name=target.name) }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div>Tests:
       <label><input type="radio" name="evidence" value="complete" checked> evidence complete ({{ ev_counts.complete }})</label>
       <label><input type="radio" name="evidence" value="any"> some evidence collected ({{ ev_counts.complete + ev_counts.partial }})</label>
       <label><input type="radio" name="evidence" value="all"> all tests ({{ ai_prompts }})</label></div>
+    <div><label><input type="checkbox" name="anonymize" value="1" {{ 'checked' if bundle and bundle.anonymize }}> Anonymize (replace the target's identifiers)</label></div>
+    <div><label class="small">Extra terms to replace when anonymizing, one per line (saved to <code>{{ ai_folder }}/anon-extra.txt</code>):<br>
+      <textarea name="extra" rows="3" cols="40" placeholder="other-brand.example&#10;internal-host-name">{{ anon_extra }}</textarea></label></div>
     <div><label><input type="checkbox" name="scrub" value="1"> Redact cookie/token/e-mail values from text evidence</label></div>
     <div><button {{ 'disabled' if bundle and bundle.running }}>Build evidence bundle</button>
       <span class="muted small">(runs in the background; reload this page to check it)</span></div></form>
   {% if bundle %}
   <p class="muted small">
     {% if bundle.running %}<span class="status s-started">building</span> for {{ bundle.elapsed }}s
-      ({{ bundle.evidence }}{{ ', scrubbed' if bundle.scrub }}) &mdash; reload to refresh
+      ({{ bundle.evidence }}{{ ', anonymized' if bundle.anonymize }}{{ ', scrubbed' if bundle.scrub }}) &mdash; reload to refresh
     {% elif bundle.ready %}<span class="status s-pass">ready</span>
       {{ (bundle.size / 1048576) | round(1) }} MB &mdash;
-      <a href="{{ url_for('ai_bundle_download', name=target.name) }}">Download evidence bundle</a>
+      <a href="{{ url_for('ai_bundle_download', name=target.name) }}">Download {{ 'anonymized ' if bundle.anonymize }}evidence bundle</a>
     {% else %}<span class="status s-fail">failed</span> &mdash; see the log below{% endif %}
     {% if bundle.log and not bundle.ready %}<br><code class="small">{{ bundle.log }}</code>{% endif %}
   </p>
   {% endif %}
   <hr>
+  <form method="post" class="inline" action="{{ url_for('ai_deanonymize', name=target.name) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button>De-anonymize answers</button>
+    <span class="muted small">(only after an anonymized bundle: restore real values in answers/ from the map, then import)</span></form>
   <form method="post" class="inline" action="{{ url_for('ai_answers_import', name=target.name) }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label><input type="checkbox" name="overwrite" value="1"> Overwrite tester verdicts</label>

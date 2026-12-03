@@ -515,6 +515,24 @@ addresses and the company name is enough to hand the evidence to another AI agen
   in `_ai/anon-extra.txt`. Check the zip with a grep for the real names before handing it over.
 - Not yet done on Kali: build the anonymized bundle from the real evidence and review it.
 
+### Anonymized bundle from the web; prompt-only buttons removed (owner request, 2026-12-03): delivered
+The owner found that the two prompt-only paths (*Save AI prompts*, *Download anonymized ZIP*)
+do not produce good findings, because the prompt excerpts cut the evidence.
+- WSTG index, AI-in-bulk box: one form, *Build evidence bundle*, with an *Anonymize* checkbox
+  and the extra-terms box. The box shows `_ai/anon-extra.txt` and an anonymized build saves it
+  back (`ai_files.extra_text` / `save_extra`), so the terms reach the background
+  `wstg ai-bundle --anonymize` through the file, not the command line. `bundle_run` records
+  `anonymize` in its state; the status line and the download name (`-ai-anon-bundle.zip`) show it.
+- *Save AI prompts* and *Download anonymized ZIP* are no longer on the page. Their CLI commands
+  (`wstg ai-prompts`, `wstg ai-anonymize`) and web endpoints are kept; *De-anonymize answers*
+  stays for the anonymized bundle.
+- The anonymized instruction sheets (`README-for-AI.md` of `ai-bundle --anonymize` and of
+  `ai-anonymize`) open with a "Confidentiality: no training, no memory" section
+  (`ai_files.NO_RETENTION`): no training use, nothing saved to memory or carried to other
+  conversations, nothing sent to other services, stop if it cannot comply. It states the
+  condition; the service's own retention/training settings still have to be set by the tester.
+- Tests: `tests/test_anonymize.py::test_web_anonymized_bundle_build_and_download`.
+
 ### Context caching for `wstg ai-run` (owner request, 2026-12-02): delivered
 A full run cost about USD 27 for one target, because many tests each sent the same big
 evidence (har-browse, katana-crawl) at the full input price. The owner chose context caching

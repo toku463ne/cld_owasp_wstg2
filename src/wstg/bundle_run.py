@@ -90,17 +90,20 @@ def status(cfg: Config, t: tmod.Target) -> dict | None:
     return st
 
 
-def command(t: tmod.Target, *, evidence: str, scrub: bool, out: Path, actor: str) -> list[str]:
+def command(t: tmod.Target, *, evidence: str, scrub: bool, out: Path, actor: str,
+            anonymize: bool = False) -> list[str]:
     exe = Path(sys.executable).with_name("wstg")
     base = [str(exe)] if exe.is_file() else [sys.executable, "-m", "wstg.cli"]
     argv = base + ["ai-bundle", t.name, "--evidence", evidence, "--out", str(out)]
     if scrub:
         argv.append("--scrub")
+    if anonymize:                            # extra terms come from _ai/anon-extra.txt
+        argv.append("--anonymize")
     return argv
 
 
 def start(cfg: Config, t: tmod.Target, *, evidence: str, scrub: bool, actor: str,
-          popen=None) -> dict:
+          anonymize: bool = False, popen=None) -> dict:
     """Start the background build; refuses while one runs for this target. Removes any
     previous zip first, so its reappearance marks this build as finished."""
     if popen is None:
@@ -118,12 +121,13 @@ def start(cfg: Config, t: tmod.Target, *, evidence: str, scrub: bool, actor: str
     env = dict(os.environ, PYTHONUNBUFFERED="1")
     log = d / "bundle.log"
     with open(log, "w") as fh:
-        fh.write(f"# started {dbmod.utcnow()} by {actor}: evidence={evidence} scrub={scrub}\n")
+        fh.write(f"# started {dbmod.utcnow()} by {actor}: evidence={evidence} scrub={scrub} anonymize={anonymize}\n")
         fh.flush()
-        proc = popen(command(t, evidence=evidence, scrub=scrub, out=out, actor=actor),
+        proc = popen(command(t, evidence=evidence, scrub=scrub, out=out, actor=actor,
+                             anonymize=anonymize),
                      stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
                      env=env, start_new_session=True, close_fds=True)
-    st = {"pid": proc.pid, "evidence": evidence, "scrub": scrub, "actor": actor,
+    st = {"pid": proc.pid, "evidence": evidence, "scrub": scrub, "anonymize": anonymize, "actor": actor,
           "started": dbmod.utcnow(), "started_ts": time.time(), "out": str(out)}
     (d / "state.json").write_text(json.dumps(st))
     return st

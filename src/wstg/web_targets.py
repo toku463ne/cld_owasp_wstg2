@@ -233,7 +233,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
                                ev_counts=ev_counts, recon_counts=recon_counts,
                                ai_answers=len(ai_files.answer_files(cfg, t)),
                                ai_prompts=len(ai_files.tests_with_scenarios(cat, t)),
-                               bundle=bundle_run.status(cfg, t))
+                               bundle=bundle_run.status(cfg, t), anon_extra=ai_files.extra_text(cfg, t))
 
     @app.get("/t/<name>/owner-questions")
     @login_required
@@ -537,13 +537,17 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         if evidence not in ai_files.EVIDENCE_FILTERS:
             abort(400)
         scrub = bool(request.form.get("scrub"))
+        anonymize = bool(request.form.get("anonymize"))
         if not ai_files.bundle_tests(cfg, db, cat, store, t, evidence):
             flash("No AI prompts to bundle yet; collect evidence first, or choose all tests.")
             return redirect(url_for("wstg_index", name=t.name) + "#ai-bulk")
         # The build can take minutes (re-render prompts, copy evidence, zip); run it in the
         # background so the tester can keep working and download the zip when it is ready.
         try:
-            bundle_run.start(cfg, t, evidence=evidence, scrub=scrub, actor=g.user["username"])
+            if anonymize:                    # the background build reads the terms from this file
+                ai_files.save_extra(cfg, t, request.form.get("extra", ""))
+            bundle_run.start(cfg, t, evidence=evidence, scrub=scrub, anonymize=anonymize,
+                             actor=g.user["username"])
         except bundle_run.BundleRunError as e:
             flash(str(e))
             return redirect(url_for("wstg_index", name=t.name) + "#ai-bulk")
@@ -559,7 +563,8 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             flash("No finished bundle to download yet.")
             return redirect(url_for("wstg_index", name=t.name) + "#ai-bulk")
         return send_file(bundle_run.zip_path(cfg, t), mimetype="application/zip",
-                         as_attachment=True, download_name=f"{t.name}-ai-bundle.zip")
+                         as_attachment=True,
+                         download_name=f"{t.name}-ai-{'anon-' if st.get('anonymize') else ''}bundle.zip")
 
     @app.post("/t/<name>/ai/deanonymize")
     @admin_required

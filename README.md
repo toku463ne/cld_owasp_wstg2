@@ -110,16 +110,23 @@ curl -s --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}\n' http://127.0
    kind, the same title on the same test counts as a duplicate. The AI chat prompt lists the
    findings of that test; prompts saved for an AI agent list all findings of the target.
 6. **AI review in bulk (AI agent)**: the WSTG index shows per test how much of its evidence is
-   collected (`3/4`; hover for the missing IDs) and whether its prompt is saved. *Save AI prompts*
-   there (or `uv run wstg ai-prompts TARGET [--evidence complete|any|all] [--existing skip|overwrite]`)
-   writes `<evidence>/<target>/_ai/prompts/WSTG-*.md` and a README.md for the agent: by default only
-   for tests whose evidence is complete, skipping prompt files that already exist. The agent, or you from an AI chat, writes each answer to
-   `_ai/answers/WSTG-XXXX-NN.json`. *Import AI answers* (or `uv run wstg ai-import TARGET
-   [--findings]`) imports them all; files already imported are skipped.
+   collected (`3/4`; hover for the missing IDs). *Build evidence bundle* there (or
+   `uv run wstg ai-bundle TARGET [--anonymize] [--evidence complete|any|all] [--scrub]`) builds a
+   zip of the AI prompts plus the evidence folders they reference (each folder once, shared by the
+   prompts that use it) for an AI agent that can unzip and read files. Tick *Anonymize* for an AI
+   that is not cleared for the target's identity: the domain, brand label, organization name, IP
+   addresses, and e-mail domains are replaced in the prompts, the evidence files, and the file
+   names; the extra terms typed there are saved to `_ai/anon-extra.txt`, and the real-value map
+   stays in `_ai/anon-map.json`. Search the zip for the real names before handing it over. The
+   agent writes each answer to `_ai/answers/WSTG-XXXX-NN.json`; after an anonymized bundle press
+   *De-anonymize answers* (or `uv run wstg ai-deanonymize TARGET`). *Import AI answers* (or
+   `uv run wstg ai-import TARGET [--findings]`) imports them all; files already imported are skipped.
+   Prompts alone (no evidence files) are CLI only: `uv run wstg ai-prompts TARGET` and
+   `uv run wstg ai-anonymize TARGET`.
 
 ### Prompt for an AI agent (bulk review)
 
-After *Save AI prompts* (or `uv run wstg ai-prompts TARGET`), start an AI agent that can read
+After `uv run wstg ai-prompts TARGET`, start an AI agent that can read
 and write local files (for example Claude Code on the Kali host) and give it the prompt below.
 Replace `EVIDENCE_ROOT` with the value of `WSTG_EVIDENCE_ROOT` (for example `/srv/wstg2/evidence`)
 and `TARGET` with the target name, or keep `*` to review every target that has saved prompts.

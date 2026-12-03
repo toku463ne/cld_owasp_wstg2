@@ -85,8 +85,9 @@ def test_web_bulk_and_create_finding(admin_client, guest_client, cfg, db, env):
     t, cat, store = env
     tok = csrf_of(admin_client)
     page = admin_client.get("/t/www.example.com/").get_data(as_text=True)
-    assert "Save AI prompts" in page and "Import AI answers (0 files)" in page
-    assert "Save AI prompts" not in guest_client.get("/t/www.example.com/").get_data(as_text=True)
+    assert "Build evidence bundle" in page and "Import AI answers (0 files)" in page
+    assert "Save AI prompts" not in page and "Download anonymized ZIP" not in page
+    assert "Build evidence bundle" not in guest_client.get("/t/www.example.com/").get_data(as_text=True)
     assert guest_client.post("/t/www.example.com/ai/prompts", data={"csrf": csrf_of(guest_client)}).status_code == 403
     assert admin_client.post("/t/www.example.com/ai/prompts", data={"csrf": tok, "evidence": "all"}).status_code == 302
     assert (cfg.evidence_root / "www.example.com" / "_ai" / "prompts" / "WSTG-INFO-02.md").is_file()
@@ -170,7 +171,7 @@ def test_save_prompts_by_evidence_and_existing_files(admin_client, cfg, db, env)
     # the index shows the evidence state and saved prompts; the form passes the options
     page = admin_client.get("/t/www.example.com/").get_data(as_text=True)
     assert 'title="All evidence collected">4/4</span>' in page and "prompt saved" in page
-    assert 'name="evidence" value="complete" checked' in page and 'name="existing" value="skip" checked' in page
+    assert 'name="evidence" value="complete" checked' in page
     prompt.write_text("old")
     admin_client.post("/t/www.example.com/ai/prompts", data={"csrf": csrf_of(admin_client), "evidence": "complete",
                                                              "existing": "skip"})
