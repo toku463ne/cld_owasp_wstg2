@@ -193,3 +193,26 @@ def test_recon_state_excludes_mutating_evidence(cfg, db, env):
     store.add_text(t, "http-methods", "x", "", "admin")
     rs = ai_files.recon_state(cat, "WSTG-CONF-06", ai_files.collected(db, cat, store, t))
     assert rs["state"] == "complete"             # recon done even though the mutating one is not collected
+
+
+def test_web_upload_answers_zip_and_json(admin_client, guest_client, cfg, db, env):
+    import io, json, zipfile
+    good = json.dumps({"wstg_review": {"test": "WSTG-INFO-02"}})
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("answers/WSTG-INFO-02.json", good)            # a folder inside the zip is ignored
+        z.writestr("../../WSTG-INFO-03.json", good)              # no path from the zip is used
+        z.writestr("notes.txt", "x")
+        z.writestr("WSTG-INFO-04.json", "not json")
+    url = "/t/www.example.com/ai/answers-upload"
+    data = lambda c: {"csrf": csrf_of(c), "files": [(io.BytesIO(buf.getvalue()), "a.zip"),
+                                                     (io.BytesIO(good.encode()), "WSTG-INFO-05.json"),
+                                                     (io.BytesIO(b"x"), "evil.sh")]}
+    assert guest_client.post(url, data=data(guest_client), content_type="multipart/form-data").status_code == 403
+    r = admin_client.post(url, data=data(admin_client), content_type="multipart/form-data", follow_redirects=True)
+    page = r.get_data(as_text=True)
+    answers = cfg.evidence_root / "www.example.com" / "_ai" / "answers"
+    assert sorted(p.name for p in answers.iterdir()) == ["WSTG-INFO-02.json", "WSTG-INFO-03.json", "WSTG-INFO-05.json"]
+    assert not (cfg.evidence_root / "WSTG-INFO-03.json").exists()
+    assert "Uploaded 3 answer file(s)" in page and "WSTG-INFO-04.json: not a JSON object" in page
+    assert "evil.sh: not a WSTG-XXXX-NN.json name" in page and "Import AI answers (3 files)" in page

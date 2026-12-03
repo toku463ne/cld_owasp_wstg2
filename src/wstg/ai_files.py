@@ -790,6 +790,60 @@ def answer_files(cfg: Config, t: tmod.Target) -> list[Path]:
     return sorted(p for p in d.iterdir() if TEST_FILE_RE.match(p.name) and p.is_file() and not p.is_symlink())
 
 
+UPLOAD_MAX_FILE = 2 * 1024 * 1024    # one answer file
+UPLOAD_MAX_FILES = 500               # answer files taken from one upload
+
+
+def save_uploaded_answers(cfg: Config, t: tmod.Target, uploads: list[tuple[str, bytes]]) -> dict:
+    """Put uploaded AI answers into _ai/answers/: each upload is one `WSTG-XXXX-NN.json`
+    file or a zip of them (folders inside the zip are ignored). Only names of that form
+    holding a JSON object are kept; an existing answer file of the same name is replaced.
+    Returns {"saved": [names], "rejected": ["name: why"]}."""
+    import json
+    res: dict = {"saved": [], "rejected": []}
+    dest = folder(cfg, t) / "answers"
+
+    def take(name: str, data: bytes) -> None:
+        base = name.replace("\\", "/").rsplit("/", 1)[-1]
+        if not TEST_FILE_RE.match(base):
+            if base and not base.startswith("."):
+                res["rejected"].append(f"{base}: not a WSTG-XXXX-NN.json name")
+            return
+        if len(res["saved"]) >= UPLOAD_MAX_FILES:
+            res["rejected"].append(f"{base}: more than {UPLOAD_MAX_FILES} files")
+            return
+        if len(data) > UPLOAD_MAX_FILE:
+            res["rejected"].append(f"{base}: over {UPLOAD_MAX_FILE} bytes")
+            return
+        try:
+            text = data.decode("utf-8-sig")
+            if not isinstance(json.loads(text), dict):
+                raise ValueError
+        except ValueError:
+            res["rejected"].append(f"{base}: not a JSON object")
+            return
+        _write(dest / base, text)
+        if base not in res["saved"]:
+            res["saved"].append(base)
+
+    for name, data in uploads:
+        if not name.lower().endswith(".zip"):
+            take(name, data)
+            continue
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                for info in z.infolist():
+                    if info.is_dir():
+                        continue
+                    if info.file_size > UPLOAD_MAX_FILE:     # checked before reading (zip bomb)
+                        res["rejected"].append(f"{info.filename}: over {UPLOAD_MAX_FILE} bytes")
+                        continue
+                    take(info.filename, z.read(info))
+        except (zipfile.BadZipFile, OSError, RuntimeError):
+            res["rejected"].append(f"{name}: not a readable zip")
+    return res
+
+
 def import_answers(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store,
                    t: tmod.Target, actor: str, *, overwrite: bool = False,
                    create_findings: bool = False) -> list[dict]:

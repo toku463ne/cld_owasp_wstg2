@@ -556,6 +556,13 @@ in the zip (a capture is over the 5 MB per-file cap), the HAR summary in the pro
 - Done on Kali (2026-12-03): the rebuilt bundle holds the HARs (0.3-2.0 MB each) and its prompts
   are 1.0 MB together (5.8 MB before).
 
+### Upload AI answers from the web (owner request, 2026-12-03): delivered
+The answers of a bundle review come back as files on another machine; the page had no way to
+bring them in. *Upload answers* (WSTG index, AI-in-bulk box) takes `WSTG-XXXX-NN.json` files
+or a zip of them and saves them to `_ai/answers/` (`ai_files.save_uploaded_answers`: only that
+file-name form, base name only, JSON objects only, 2 MB per file, an existing file replaced).
+Then *De-anonymize answers* (after an anonymized bundle) and *Import AI answers* as before.
+
 ### Anonymization leaks found by the first full review of the bundle (2026-12-03): delivered
 An AI agent reviewed all 92 tests of the anonymized bundle (19 new findings proposed) and
 reported where real identifiers survived. Fixed in `anonymize.py`:

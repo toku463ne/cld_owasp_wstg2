@@ -567,6 +567,23 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
                          as_attachment=True,
                          download_name=f"{t.name}-ai-{'anon-' if st.get('anonymize') else ''}bundle.zip")
 
+    @app.post("/t/<name>/ai/answers-upload")
+    @admin_required
+    def ai_answers_upload(name: str):
+        t = load_target(name)
+        uploads = [(f.filename or "", f.read()) for f in request.files.getlist("files") if f and f.filename]
+        if not uploads:
+            flash("Choose the answer files (WSTG-XXXX-NN.json) or a zip of them first.")
+            return redirect(url_for("wstg_index", name=t.name) + "#ai-bulk")
+        res = ai_files.save_uploaded_answers(cfg, t, uploads)
+        flash(f"Uploaded {len(res['saved'])} answer file(s) to {ai_files.folder(cfg, t) / 'answers'}."
+              + (" After an anonymized bundle, press De-anonymize answers before importing." if res["saved"] else ""))
+        for r in res["rejected"][:20]:
+            flash(f"Not uploaded - {r}")
+        if len(res["rejected"]) > 20:
+            flash(f"... and {len(res['rejected']) - 20} more not uploaded")
+        return redirect(url_for("wstg_index", name=t.name) + "#ai-bulk")
+
     @app.post("/t/<name>/ai/deanonymize")
     @admin_required
     def ai_deanonymize(name: str):

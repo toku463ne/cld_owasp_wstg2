@@ -73,6 +73,12 @@
   </p>
   {% endif %}
   <hr>
+  <form method="post" class="inline" enctype="multipart/form-data" action="{{ url_for('ai_answers_upload', name=target.name) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Answers from the AI (<code>WSTG-XXXX-NN.json</code> files, or a zip of them):
+      <input type="file" name="files" accept=".json,.zip" multiple required></label>
+    <button>Upload answers</button>
+    <span class="muted small">(saved to <code>{{ ai_folder }}/answers/</code>; a file of the same name is replaced)</span></form>
   <form method="post" class="inline" action="{{ url_for('ai_deanonymize', name=target.name) }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <button>De-anonymize answers</button>

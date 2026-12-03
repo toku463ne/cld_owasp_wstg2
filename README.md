@@ -122,7 +122,8 @@ curl -s --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}\n' http://127.0
    addresses, and e-mail domains are replaced in the prompts, the evidence files, and the file
    names; the extra terms typed there are saved to `_ai/anon-extra.txt`, and the real-value map
    stays in `_ai/anon-map.json`. Search the zip for the real names before handing it over. The
-   agent writes each answer to `_ai/answers/WSTG-XXXX-NN.json`; after an anonymized bundle press
+   agent writes each answer to `_ai/answers/WSTG-XXXX-NN.json` (or upload the answer files, or a zip
+   of them, with *Upload answers* on the same page); after an anonymized bundle press
    *De-anonymize answers* (or `uv run wstg ai-deanonymize TARGET`). *Import AI answers* (or
    `uv run wstg ai-import TARGET [--findings]`) imports them all; files already imported are skipped.
    Prompts alone (no evidence files) are CLI only: `uv run wstg ai-prompts TARGET` and
