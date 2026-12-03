@@ -85,6 +85,13 @@ def test_run_all_required(capsys):
     assert rc == 2 and "--all" in capsys.readouterr().err
 
 
+def test_run_no_endpoint_is_a_clean_pass(capsys):
+    # a site with no WebSocket: WSTG-CLNT-10 has nothing to test (N/A), a complete collection
+    rc = ws.run(_args("https://site.test", ws=[]), handshake=lambda *a, **k: {"accepted": True})
+    out = capsys.readouterr().out
+    assert rc == 0 and "nothing to probe" in out
+
+
 # ---- the real _handshake over a loopback socket -----------------------------------
 
 def test_real_handshake_101():

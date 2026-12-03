@@ -632,6 +632,18 @@ read `auth-pages` now go through it (`{ev:auth-pages}/stdout.txt` -> `wstg-authp
 longer reported as a login/registration form. Tests: `tests/test_authpages.py`, catalog guards in
 `tests/test_catalog.py`.
 
+### Injection packs declare their request budget so the timeout fits WSTG_PAUSE (2026-12-04): delivered
+`sqli-tests` was killed at the 900 s timeout (exit -15) part-way through 60 candidates under
+`--pause 1`: the sqli pack sends 16 requests per candidate (error + boolean + time), so ~960
+requests one at a time with a 1 s pause need ~1500 s - more than the fixed 900 s. The runner
+already scales a timeout by the pause (`catalog.paused_timeout` → `requests x (pause + 1)`), but
+only when the evidence declares `requests`, and the inject packs declared none. Added a
+`requests` count (MAX_PARAMS 60 x the pack's requests-per-candidate) to every `wstg-inject --pack`
+auto evidence: sqli 960, code 840, cmd 780, xpath 600, ldap 480, ssti 420, crlf 300, ssi 120. At
+`--pause 1` sqli-tests now gets 1920 s (was a fixed 900 s); at pause 0 the fixed timeout is
+unchanged (no pause, ~290 s of requests fits 900 s). Test: `test_catalog.py`
+`test_injection_packs_declare_requests_so_the_timeout_scales_with_pause`.
+
 ### Raw-socket probes go through the proxy with CONNECT (2026-12-04): delivered
 `raw-request-tests` (`wstg-raw`) and `host-header-tests` (`wstg-host`) send malformed/forged
 bytes over a **raw socket** (http.client would normalise them away), and a raw socket does not
@@ -661,9 +673,11 @@ clean result, not a usage error. Every self-discovering probe now returns exit 0
 `# nothing to probe ...` verdict when `--all` finds no candidate, so the collection is recorded
 complete: `openredir`, `ssrf`, `inject`, `errh`, `xxe`, `hostinj`, `rawreq`, `busl`, `busl3`,
 `cres`, `clickjack`, `domxss`, `pmsg_confirm`, `xssi_confirm`, `reflect`, `forge`. The
-agree-gate and out-of-range checks are unchanged (they only follow a non-empty `chosen`). The
-exit-4 "nothing was read at all, collect the crawl first" probes (`cors`, `htmli`, `cssi`, `ws`,
-`flash`, `pmsg`) keep their precondition semantics. Test: `test_openredir.py`
+agree-gate and out-of-range checks are unchanged (they only follow a non-empty `chosen`). `ws`
+(WebSocket) also now treats "no ws(s):// endpoint on the site" as a clean pass (exit 0,
+WSTG-CLNT-10 N/A) instead of exit 4 - a site with no WebSocket has nothing to test, and
+`websocket-tests` was being marked failed for it. The exit-4 "nothing was read at all" probes
+(`cors`, `htmli`, `cssi`, `flash`, `pmsg`) keep their precondition semantics. Test: `test_openredir.py`
 `test_all_with_no_redirect_input_is_a_clean_pass`.
 
 ### Context caching for `wstg ai-run` (owner request, 2026-12-02): delivered

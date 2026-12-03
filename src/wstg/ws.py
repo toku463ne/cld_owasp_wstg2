@@ -152,8 +152,10 @@ def run(args, handshake=_handshake) -> int:
         print("give --all to probe every endpoint (see --list)", file=sys.stderr)
         return 2
     if not endpoints:
-        print("no ws(s):// endpoint found on this host; collect site-assets or pass --ws URL", file=sys.stderr)
-        return 4
+        # no WebSocket on the site: WSTG-CLNT-10 has nothing to test here (a clean pass, not a
+        # failed collection). If the site does use WebSockets, collect site-assets or pass --ws.
+        print("# no ws(s):// endpoint found on this host; nothing to probe (WSTG-CLNT-10 N/A).")
+        return 0
 
     forged = f"https://wsorigin{secrets.token_hex(3)}.example"
     stop = Path(args.stop_file) if args.stop_file else None

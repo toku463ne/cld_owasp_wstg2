@@ -127,6 +127,7 @@ evidence:
     pause_args: [--pause, "{pause}"]
     est: 120
     timeout: 900
+    requests: 960
     load_note: Sends active SQL-injection payloads a WAF may flag; agree the test window with the owner.
     description: >-
       Per parameter/header/cookie, the payloads sent (quote to raise an error, boolean
@@ -146,6 +147,7 @@ evidence:
     pause_args: [--pause, "{pause}"]
     est: 120
     timeout: 900
+    requests: 480
     load_note: Sends active LDAP-injection payloads a WAF may flag; agree the test window with the owner.
     description: >-
       Per LDAP-backed input (login, user search), the payloads sent (*, )(uid=*),
@@ -184,6 +186,7 @@ evidence:
     pause_args: [--pause, "{pause}"]
     est: 120
     timeout: 900
+    requests: 120
     load_note: Sends active SSI payloads a WAF may flag; agree the test window with the owner.
     description: >-
       Per input reflected into an SSI-enabled page (.shtml or configured), the directives
@@ -201,6 +204,7 @@ evidence:
     pause_args: [--pause, "{pause}"]
     est: 120
     timeout: 900
+    requests: 600
     load_note: Sends active XPath-injection payloads a WAF may flag; agree the test window with the owner.
     description: >-
       Per input that reaches an XPath query (often XML-backed login or search), the
@@ -230,6 +234,7 @@ evidence:
     pause_args: [--pause, "{pause}"]
     est: 120
     timeout: 900
+    requests: 840
     load_note: Sends active code-evaluation payloads a WAF may flag; agree the test window with the owner.
     description: >-
       Per input that may be evaluated (eval, deserialization, template, file include),
@@ -249,6 +254,7 @@ evidence:
     pause_args: [--pause, "{pause}"]
     est: 120
     timeout: 900
+    requests: 780
     load_note: Sends active OS-command payloads (harmless sleep/ping) a WAF may flag; agree the test window with the owner.
     description: >-
       Per input that builds an OS command, the separators and payloads sent (; id, | id,
@@ -316,6 +322,7 @@ evidence:
     pause_args: [--pause, "{pause}"]
     est: 120
     timeout: 900
+    requests: 300
     description: >-
       The CRLF response-splitting attempts (payload reflected into a response header) and
       the request-smuggling probes (Content-Length vs Transfer-Encoding discrepancy),
@@ -375,6 +382,7 @@ evidence:
     pause_args: [--pause, "{pause}"]
     est: 120
     timeout: 900
+    requests: 420
     load_note: Sends active template-injection payloads a WAF may flag; agree the test window with the owner.
     description: >-
       Per input that may reach a template, the test expressions sent ({{7*7}}, ${7*7},

@@ -190,6 +190,23 @@ def test_paused_timeout_grows_with_requests():
     assert catalog.paused_timeout(small, 1) == 14400       # the catalog timeout already fits
 
 
+def test_injection_packs_declare_requests_so_the_timeout_scales_with_pause():
+    # a wstg-inject --pack probe sends up to MAX_PARAMS candidates x several payloads each
+    # one request at a time under WSTG_PAUSE; without a `requests` count its fixed timeout is
+    # too short (sqli-tests timed out at 900 s under --pause 1). Every inject pack must declare
+    # requests so paused_timeout extends the window.
+    cat = catalog.load()
+    inject = [e for e in cat.evidence.values()
+              if e.kind == "auto" and list(e.argv[:2]) == ["wstg-inject", "--pack"]]
+    assert inject, "expected wstg-inject pack evidence"
+    for e in inject:
+        assert e.requests > 0, f"{e.id} needs a requests count for paused_timeout"
+    # the heavy packs (many payloads) must get a longer window under a pause
+    sqli = cat.evidence["sqli-tests"]
+    assert catalog.paused_timeout(sqli, 1) >= 1800     # was a fixed 900 s; now ~requests x 2
+    assert catalog.paused_timeout(sqli, 1) > sqli.timeout
+
+
 def test_placeholders_are_checked(tmp_path):
     p = problems_for(tmp_path, """\
         evidence:
