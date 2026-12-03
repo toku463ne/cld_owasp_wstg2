@@ -91,10 +91,11 @@ def status(cfg: Config, t: tmod.Target) -> dict | None:
 
 
 def command(t: tmod.Target, *, evidence: str, scrub: bool, out: Path, actor: str,
-            anonymize: bool = False) -> list[str]:
+            anonymize: bool = False, batch: int = 5) -> list[str]:
     exe = Path(sys.executable).with_name("wstg")
     base = [str(exe)] if exe.is_file() else [sys.executable, "-m", "wstg.cli"]
-    argv = base + ["ai-bundle", t.name, "--evidence", evidence, "--out", str(out)]
+    argv = base + ["ai-bundle", t.name, "--evidence", evidence, "--out", str(out),
+                   "--batch", str(batch)]
     if scrub:
         argv.append("--scrub")
     if anonymize:                            # extra terms come from _ai/anon-extra.txt
@@ -103,7 +104,7 @@ def command(t: tmod.Target, *, evidence: str, scrub: bool, out: Path, actor: str
 
 
 def start(cfg: Config, t: tmod.Target, *, evidence: str, scrub: bool, actor: str,
-          anonymize: bool = False, popen=None) -> dict:
+          anonymize: bool = False, batch: int = 5, popen=None) -> dict:
     """Start the background build; refuses while one runs for this target. Removes any
     previous zip first, so its reappearance marks this build as finished."""
     if popen is None:
@@ -121,13 +122,13 @@ def start(cfg: Config, t: tmod.Target, *, evidence: str, scrub: bool, actor: str
     env = dict(os.environ, PYTHONUNBUFFERED="1")
     log = d / "bundle.log"
     with open(log, "w") as fh:
-        fh.write(f"# started {dbmod.utcnow()} by {actor}: evidence={evidence} scrub={scrub} anonymize={anonymize}\n")
+        fh.write(f"# started {dbmod.utcnow()} by {actor}: evidence={evidence} scrub={scrub} anonymize={anonymize} batch={batch}\n")
         fh.flush()
         proc = popen(command(t, evidence=evidence, scrub=scrub, out=out, actor=actor,
-                             anonymize=anonymize),
+                             anonymize=anonymize, batch=batch),
                      stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
                      env=env, start_new_session=True, close_fds=True)
-    st = {"pid": proc.pid, "evidence": evidence, "scrub": scrub, "anonymize": anonymize, "actor": actor,
+    st = {"pid": proc.pid, "evidence": evidence, "scrub": scrub, "anonymize": anonymize, "batch": batch, "actor": actor,
           "started": dbmod.utcnow(), "started_ts": time.time(), "out": str(out)}
     (d / "state.json").write_text(json.dumps(st))
     return st

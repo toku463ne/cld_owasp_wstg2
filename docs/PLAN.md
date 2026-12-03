@@ -533,6 +533,28 @@ do not produce good findings, because the prompt excerpts cut the evidence.
   condition; the service's own retention/training settings still have to be set by the tester.
 - Tests: `tests/test_anonymize.py::test_web_anonymized_bundle_build_and_download`.
 
+### Evidence bundle: HAR included, small prompts, one-run option (owner request, 2026-12-03): delivered
+A review of the first real anonymized bundle (92 tests) showed three problems: no `*.har` was
+in the zip (a capture is over the 5 MB per-file cap), the HAR summary in the prompts was empty
+(the 60,000-character prompt budget was used up by earlier excerpts), and the prompts were
+5.8 MB together, mostly the same error page and crawl list quoted again and again.
+- `har.slim`: a slimmed HAR for the bundle. Requests stay whole; response status, headers and
+  cookies stay; text bodies (HTML, JSON, XML, plain) are decoded from base64, kept once per
+  distinct body and cut at 20,000 characters; scripts, styles and images are replaced by a size
+  note; one entry per line. The bundle always ships this copy (retrying with a smaller body cap
+  when it is still over the per-file cap), so the anonymizer also sees what was base64 before.
+- Prompts in the bundle list each evidence's files (name, size) instead of quoting them
+  (`prompt.build(excerpts=False)`, `build_prompt(listed=True)`), keep the tool's command output,
+  and point to one shared `findings-recorded.md`. The prompt saved on the host and the
+  `ai-run` / `ai-anonymize` prompts are unchanged (they still quote).
+- `--batch N` (web: "The AI works" radio, remembered from the last build): the README tells the
+  AI to do N tests and wait for "next" (default 5), or with 0 to do every test in one run,
+  skipping tests that already have an answer file. The README also has a "Read efficiently"
+  section and asks for each problem to be reported once, in the best-fitting test.
+- Token use: prompt caching is done by the AI agent's own client, not by the bundle; what the
+  bundle controls is how much the AI has to read, which is what this change reduces.
+- Not yet done on Kali: rebuild the bundle from the real evidence and compare the prompt size.
+
 ### Context caching for `wstg ai-run` (owner request, 2026-12-02): delivered
 A full run cost about USD 27 for one target, because many tests each sent the same big
 evidence (har-browse, katana-crawl) at the full input price. The owner chose context caching

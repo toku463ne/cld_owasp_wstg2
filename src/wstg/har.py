@@ -40,6 +40,68 @@ def _load(path: Path) -> list | None:
         return None
 
 
+SLIM_BODY = 20_000     # characters of one text body kept by slim()
+_SLIM_TEXT_RE = re.compile(r"(html|json|xml|text/plain|x-www-form-urlencoded)", re.I)
+
+
+def slim(path: Path, body_cap: int = SLIM_BODY) -> bytes | None:
+    """A smaller copy of a HAR for a reader that judges requests and responses (the AI
+    evidence bundle), or None when the file is not a readable HAR. Every request stays whole
+    (method, URL, headers, cookies, post data) and so do the response status, headers and
+    cookies. Response bodies are kept only where they are read as text (HTML, JSON, XML,
+    plain text), decoded from base64 so they can be searched, cut at `body_cap`, and stored
+    once per distinct body; scripts, styles, images and other bodies are replaced by a note
+    with their size. Timings and cache details are dropped. The result is still HAR-shaped
+    JSON, written one entry per line so a reader can search it by line."""
+    try:
+        log = json.loads(path.read_text(errors="replace"))["log"]
+        entries = log["entries"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(entries, list):
+        return None
+    import hashlib
+    seen: dict[str, int] = {}
+    out = []
+    for i, e in enumerate(entries):
+        if not isinstance(e, dict):
+            continue
+        e = {k: v for k, v in e.items() if k not in ("timings", "cache")}
+        resp = e.get("response")
+        if isinstance(resp, dict) and isinstance(resp.get("content"), dict):
+            content = dict(resp["content"])
+            mime = str(content.get("mimeType") or "")
+            raw = content.pop("text", None)
+            content.pop("encoding", None)
+            if raw:
+                text = _body_text(resp) if _SLIM_TEXT_RE.search(mime) else ""
+                if not text:
+                    content["comment"] = f"body not included ({content.get('size', len(raw))} bytes, {mime or 'no type'})"
+                else:
+                    key = hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()
+                    if key in seen:
+                        content["comment"] = f"body not repeated: same as entry {seen[key]}"
+                    else:
+                        seen[key] = i
+                        content["text"] = text[:body_cap]
+                        if len(text) > body_cap:
+                            content["comment"] = f"body cut: first {body_cap} of {len(text)} characters"
+            e["response"] = {**resp, "content": content}
+        req = e.get("request")
+        if isinstance(req, dict) and isinstance(req.get("postData"), dict):
+            body = str(req["postData"].get("text") or "")
+            if len(body) > body_cap:
+                e["request"] = {**req, "postData": {**req["postData"], "text": body[:body_cap],
+                                                    "comment": f"body cut: first {body_cap} of {len(body)} characters"}}
+        out.append(json.dumps({"entry": i, **e}, ensure_ascii=False, separators=(",", ":")))
+    head = {k: v for k, v in log.items() if k not in ("entries", "pages")}
+    head["comment"] = ("slimmed copy for review: one entry per line; text bodies kept once and cut at "
+                       f"{body_cap} characters, other bodies left out")
+    text = '{"log":' + json.dumps(head, ensure_ascii=False, separators=(",", ":"))[:-1] \
+           + ',"entries":[\n' + ",\n".join(out) + "\n]}}\n"
+    return text.encode("utf-8")
+
+
 def _url_parts(url: str) -> tuple[str, str, str, list[str]]:
     """(scheme, host, path, query-parameter-names) for a URL, values dropped."""
     m = re.match(r"(?i)^([a-z][a-z0-9+.-]*)://([^/?#]*)([^?#]*)", url or "")

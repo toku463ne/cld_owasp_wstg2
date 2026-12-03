@@ -111,9 +111,13 @@ curl -s --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}\n' http://127.0
    findings of that test; prompts saved for an AI agent list all findings of the target.
 6. **AI review in bulk (AI agent)**: the WSTG index shows per test how much of its evidence is
    collected (`3/4`; hover for the missing IDs). *Build evidence bundle* there (or
-   `uv run wstg ai-bundle TARGET [--anonymize] [--evidence complete|any|all] [--scrub]`) builds a
+   `uv run wstg ai-bundle TARGET [--anonymize] [--evidence complete|any|all] [--scrub] [--batch N]`) builds a
    zip of the AI prompts plus the evidence folders they reference (each folder once, shared by the
-   prompts that use it) for an AI agent that can unzip and read files. Tick *Anonymize* for an AI
+   prompts that use it) for an AI agent that can unzip and read files. The prompts in the zip list
+   the evidence files instead of quoting them, and a HAR is included as a slimmed copy, so the AI
+   spends its tokens on the evidence it opens. Choose how the AI works: 5 tests at a time, waiting
+   for "next" (a chat AI with a file sandbox; `--batch 5`, the default), or all tests in one run
+   (an AI agent; `--batch 0`). Tick *Anonymize* for an AI
    that is not cleared for the target's identity: the domain, brand label, organization name, IP
    addresses, and e-mail domains are replaced in the prompts, the evidence files, and the file
    names; the extra terms typed there are saved to `_ai/anon-extra.txt`, and the real-value map

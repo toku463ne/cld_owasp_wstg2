@@ -538,6 +538,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             abort(400)
         scrub = bool(request.form.get("scrub"))
         anonymize = bool(request.form.get("anonymize"))
+        batch = 0 if request.form.get("batch") == "0" else 5
         if not ai_files.bundle_tests(cfg, db, cat, store, t, evidence):
             flash("No AI prompts to bundle yet; collect evidence first, or choose all tests.")
             return redirect(url_for("wstg_index", name=t.name) + "#ai-bulk")
@@ -546,7 +547,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         try:
             if anonymize:                    # the background build reads the terms from this file
                 ai_files.save_extra(cfg, t, request.form.get("extra", ""))
-            bundle_run.start(cfg, t, evidence=evidence, scrub=scrub, anonymize=anonymize,
+            bundle_run.start(cfg, t, evidence=evidence, scrub=scrub, anonymize=anonymize, batch=batch,
                              actor=g.user["username"])
         except bundle_run.BundleRunError as e:
             flash(str(e))

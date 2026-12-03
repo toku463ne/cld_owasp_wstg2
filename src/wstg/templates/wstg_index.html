@@ -29,8 +29,9 @@
   <summary>AI review in bulk (for an AI agent)</summary>
   <p class="muted small">Build a zip of the AI prompts of the {{ ai_prompts }} tests with a scenario
     <em>and</em> the evidence folders they reference, for an AI agent that can unzip and read files.
-    Each evidence folder is in the zip once and shared by the prompts that use it, so the AI reads
-    the full evidence where a prompt excerpt was cut. The AI writes one
+    Each evidence folder is in the zip once and shared by the prompts that use it; the prompts list
+    the evidence files instead of quoting them, so the AI reads the full evidence and the prompts stay
+    small. A HAR is included as a slimmed copy (text bodies kept once and cut; scripts and images left out). The AI writes one
     <code>WSTG-XXXX-NN.json</code> answer per test (the zip's README tells it how); drop them into
     <code>{{ ai_folder }}/answers/</code> and import them below. Answers already imported are skipped.</p>
   <p class="muted small"><b>Without Anonymize</b> the zip holds the real identifiers: only for an AI the
@@ -51,6 +52,9 @@
       <label><input type="radio" name="evidence" value="complete" checked> evidence complete ({{ ev_counts.complete }})</label>
       <label><input type="radio" name="evidence" value="any"> some evidence collected ({{ ev_counts.complete + ev_counts.partial }})</label>
       <label><input type="radio" name="evidence" value="all"> all tests ({{ ai_prompts }})</label></div>
+    <div>The AI works:
+      <label><input type="radio" name="batch" value="5" {{ 'checked' if not (bundle and bundle.batch == 0) }}> 5 tests at a time, then waits for "next" (a chat AI with a file sandbox)</label>
+      <label><input type="radio" name="batch" value="0" {{ 'checked' if bundle and bundle.batch == 0 }}> all tests in one run (an AI agent)</label></div>
     <div><label><input type="checkbox" name="anonymize" value="1" {{ 'checked' if bundle and bundle.anonymize }}> Anonymize (replace the target's identifiers)</label></div>
     <div><label class="small">Extra terms to replace when anonymizing, one per line (saved to <code>{{ ai_folder }}/anon-extra.txt</code>):<br>
       <textarea name="extra" rows="3" cols="40" placeholder="other-brand.example&#10;internal-host-name">{{ anon_extra }}</textarea></label></div>

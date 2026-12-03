@@ -116,6 +116,7 @@ def _commit(store, t, eid, files):
     tmp = store.begin(t, eid)
     items = []
     for name, content in files.items():
+        (tmp / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp / name).write_bytes(content if isinstance(content, bytes) else content.encode())
         items.append(evmod.Item("text", name, "", 0))
     return store.commit(t, eid, tmp, source="auto", actor="test", summary="collected",
@@ -141,6 +142,85 @@ def test_agent_bundle_ships_raw_prompts_and_evidence(cfg, db, env):
     assert "SID=abc123secret" in joined and "admin@example.com" in joined
     # The in-zip footer points at the bundled folder, and no host-absolute path leaks.
     assert "evidence/http-root-https/" in joined and str(cfg.evidence_root) not in joined
+
+
+def test_bundle_prompts_list_files_and_share_the_findings(cfg, db, env):
+    t, cat, store = env
+    marker = "UNIQUE-BODY-MARKER-12345"
+    _commit(store, t, "http-root-https", {"stdout.txt": f"HTTP/1.1 200 OK\n{marker}\n"})
+    res = ai_files.agent_bundle_zip(cfg, db, cat, store, t, evidence="all")
+    with zipfile.ZipFile(__import__("io").BytesIO(res["zip"])) as z:
+        names = z.namelist()
+        prompts = {n: z.read(n).decode() for n in names if n.startswith("prompts/")}
+        readme = z.read("README-for-AI.md").decode()
+        assert marker in z.read("evidence/http-root-https/stdout.txt").decode()
+        assert ai_files.FINDINGS_FILE in names
+    using = [p for p in prompts.values() if "evidence/http-root-https/" in p]
+    # The evidence content is in the zip once, not quoted in every prompt that uses it.
+    assert using and not any(marker in p for p in prompts.values())
+    assert any("file(s) in evidence/http-root-https/: stdout.txt" in p for p in using)
+    assert all("Findings already recorded on this target (all tests): none" in p
+               or ai_files.FINDINGS_FILE in p for p in prompts.values())
+    assert "Work in small batches" in readme and "about 5 at a time" in readme
+    # The prompt saved on the host for a local agent still quotes the evidence.
+    on_disk = (ai_files.folder(cfg, t) / "prompts" / "WSTG-INFO-02.md").read_text()
+    assert marker in on_disk
+
+    res = ai_files.agent_bundle_zip(cfg, db, cat, store, t, evidence="all", batch=0)
+    with zipfile.ZipFile(__import__("io").BytesIO(res["zip"])) as z:
+        readme = z.read("README-for-AI.md").decode()
+    assert "Work through every test in one run" in readme and "small batches" not in readme
+
+
+def test_har_slim_keeps_requests_and_text_bodies_once(tmp_path):
+    import base64
+    from wstg import har
+    page = "<html>" + "x" * 50 + "</html>"
+    entry = lambda url, mime, text, enc=None: {
+        "startedDateTime": "2026-01-01T00:00:00Z", "timings": {"wait": 1}, "cache": {},
+        "request": {"method": "POST", "url": url, "headers": [{"name": "Cookie", "value": "SID=abc"}],
+                    "postData": {"mimeType": "application/x-www-form-urlencoded", "text": "pin=1234"}},
+        "response": {"status": 200, "headers": [{"name": "Set-Cookie", "value": "SID=abc; HttpOnly"}],
+                     "content": {"mimeType": mime, "size": len(text), "text": text,
+                                 **({"encoding": enc} if enc else {})}}}
+    f = tmp_path / "a.har"
+    f.write_text(json.dumps({"log": {"version": "1.2", "pages": [{"id": "p"}], "entries": [
+        entry("https://www.example.com/a", "text/html", page),
+        entry("https://www.example.com/b", "text/html", base64.b64encode(page.encode()).decode(), "base64"),
+        entry("https://www.example.com/app.js", "application/javascript", "var a=1;" * 100),
+        entry("https://www.example.com/i.png", "image/png", "iVBORw0KGgo=", "base64"),
+        entry("https://www.example.com/long", "application/json", '{"k":"' + "y" * 500 + '"}'),
+    ]}}))
+    data = har.slim(f, body_cap=100)
+    lines = data.decode().splitlines()
+    assert len(lines) == 7 and json.loads(data)["log"]["version"] == "1.2"   # one entry per line, valid JSON
+    es = json.loads(data)["log"]["entries"]
+    assert all(e["request"]["postData"]["text"] == "pin=1234" and "timings" not in e for e in es)
+    assert es[0]["response"]["content"]["text"] == page
+    assert "same as entry 0" in es[1]["response"]["content"]["comment"]   # base64 decoded, then de-duplicated
+    assert "text" not in es[2]["response"]["content"] and "not included" in es[2]["response"]["content"]["comment"]
+    assert "text" not in es[3]["response"]["content"] and "iVBOR" not in data.decode()
+    assert len(es[4]["response"]["content"]["text"]) == 100 and "body cut" in es[4]["response"]["content"]["comment"]
+    assert es[0]["response"]["headers"][0]["value"] == "SID=abc; HttpOnly"
+    (tmp_path / "bad.har").write_text("not json")
+    assert har.slim(tmp_path / "bad.har") is None
+
+
+def test_bundle_ships_a_slimmed_har_over_the_size_cap(cfg, db, env, tmp_path):
+    t, cat, store = env
+    big = {"log": {"entries": [{"request": {"method": "GET", "url": "https://www.example.com/app.js"},
+                                "response": {"status": 200, "content": {
+                                    "mimeType": "application/javascript", "text": "a" * 20000}}},
+                               {"request": {"method": "GET", "url": "https://www.example.com/login"},
+                                "response": {"status": 200, "content": {
+                                    "mimeType": "text/html", "text": "<form action=/login>"}}}]}}
+    _commit(store, t, "har-browse", {"items/001-user.har": json.dumps(big)})
+    out = tmp_path / "b.zip"
+    stats = ai_files.write_bundle(cfg, db, cat, store, t, out, evidence="all", max_file=5000)
+    with zipfile.ZipFile(out) as z:
+        har_text = z.read("evidence/har-browse/items/001-user.har").decode()
+    assert "<form action=/login>" in har_text and "aaaa" not in har_text
+    assert not any(".har" in s for s in stats["skipped"])
 
 
 def test_ipv6_and_brand_label_are_replaced_and_restored():
@@ -297,7 +377,10 @@ def test_web_anonymized_bundle_build_and_download(admin_client, cfg, db, monkeyp
     assert b"no training, no memory" in blob   # the anonymized hand-over states the conditions
 
     # a plain build afterwards leaves the saved terms alone and is not marked anonymized
-    assert post("/t/www.example.com/ai/bundle-build", evidence="all", extra="").status_code == 302
+    assert seen["argv"][seen["argv"].index("--batch") + 1] == "5"   # default: batches
+    assert post("/t/www.example.com/ai/bundle-build", evidence="all", extra="", batch="0").status_code == 302
+    assert seen["argv"][seen["argv"].index("--batch") + 1] == "0" and bundle_run.status(cfg, t)["batch"] == 0
+    assert 'name="batch" value="0" checked' in admin_client.get("/t/www.example.com/").get_data(as_text=True)
     assert "--anonymize" not in seen["argv"] and extra.read_text() == "secret-host\nother-brand.test\n"
     assert not bundle_run.status(cfg, t)["anonymize"]
 

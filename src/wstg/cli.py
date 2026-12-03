@@ -384,7 +384,8 @@ def cmd_ai_bundle(args) -> int:
     out = Path(args.out).expanduser() if args.out else ai_files.folder(r.cfg, t) / f"{t.name}-{kind}.zip"
     res = ai_files.write_bundle(r.cfg, r.db, r.cat, r.store, t, out,
                                 evidence=args.evidence, scrub=args.scrub,
-                                anonymize=args.anonymize, extra=args.extra or [])
+                                anonymize=args.anonymize, extra=args.extra or [],
+                                batch=max(0, args.batch))
     mb = out.stat().st_size / 1e6
     print(f"  bundled {len(res['tests'])} prompt(s) with {res['evidence_count']} evidence file(s)"
           f"{' (secrets scrubbed)' if args.scrub else ''}")
@@ -628,6 +629,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--scrub", action="store_true",
                    help="redact cookie/token/e-mail values from text evidence (off by default: the "
                         "session and integrity tests are judged on those values)")
+    s.add_argument("--batch", type=int, default=5, metavar="N",
+                   help="tests the instruction sheet tells the AI to do before it waits for 'next' "
+                        "(default: 5, for a chat AI with a file sandbox); 0 = all tests in one run, "
+                        "for an AI agent")
     s.add_argument("--anonymize", action="store_true",
                    help="replace the target domain, brand label, organization name, IP addresses and "
                         "e-mail domains in the prompts and the evidence files (binary files are left "
