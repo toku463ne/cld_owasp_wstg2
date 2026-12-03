@@ -45,3 +45,22 @@ def test_har_summary_skips_oversized_file(tmp_path, monkeypatch):
     _har(har, 3)
     out = prompt.har_summary(har, [60000])
     assert len(out) == 1 and "too large to summarize" in out[0]
+
+
+def test_listing_points_at_unindexed_response_files(tmp_path):
+    from wstg import evidence as evmod
+    vdir = tmp_path / "katana-crawl" / "v1"
+    (vdir / "responses").mkdir(parents=True)
+    (vdir / "katana.txt").write_text("https://www.example.com/a\n")
+    (vdir / "meta.json").write_text("{}")                      # metadata, not listed
+    for i in range(252):
+        (vdir / "responses" / f"r{i}.txt").write_text("x" * 100)
+    (vdir / "extra.log").write_text("y" * 50)                  # a loose unindexed file, named
+    item = evmod.Item(type="text", file="katana.txt", sha256="", size=30)
+    version = evmod.Version(target="www.example.com", evidence_id="katana-crawl",
+                            version=1, path=vdir, meta={}, items=[item])
+    lines = prompt._listing("katana-crawl", version)
+    text = "\n".join(lines)
+    assert "katana.txt (30 B)" in text
+    assert "evidence/katana-crawl/responses/: 252 file(s)" in text
+    assert "extra.log" in text and "meta.json" not in text

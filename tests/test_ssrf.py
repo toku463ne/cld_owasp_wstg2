@@ -145,3 +145,37 @@ def test_list_sends_nothing(tmp_path, capsys):
         assert "url" in out and "SUSPECTED" not in out
     finally:
         srv.shutdown()
+
+
+class ReflectApp(_Base):
+    """Reflects ?url verbatim but fetches nothing - a reflected payload must not be a hit:
+    the GCP metadata URL itself contains the string 'computeMetadata'."""
+    def do_GET(self):
+        self._send(f"<p>you asked for {self._val()}</p>")
+
+
+def test_reflected_payload_is_not_a_hit(tmp_path, capsys):
+    srv = _serve(ReflectApp)
+    base = f"http://127.0.0.1:{srv.server_port}"
+    kat = _katana(tmp_path, base, "/fetch?url=http://ex.test/a")
+    try:
+        assert ssrf.main(["--base", base + "/", "--katana", kat, "--all", "--agree"]) == 0
+        out = capsys.readouterr().out
+        assert "=> clean" in out and "SUSPECTED-ssrf" not in out   # reflection of computeMetadata is not SSRF
+        assert "metadata http://metadata.google.internal" in out   # but the transcript shows it was sent
+    finally:
+        srv.shutdown()
+
+
+def test_transcript_lists_every_payload(tmp_path, capsys):
+    srv = _serve(VulnApp)
+    base = f"http://127.0.0.1:{srv.server_port}"
+    kat = _katana(tmp_path, base, "/fetch?url=http://ex.test/a")
+    try:
+        assert ssrf.main(["--base", base + "/", "--katana", kat, "--all", "--agree"]) == 0
+        out = capsys.readouterr().out
+        assert "baseline -> status 200" in out
+        assert "file file:///etc/passwd -> status 200" in out and "MATCHED /root:" in out
+        assert "loopback http://127.0.0.1/ -> status 200" in out   # a no-signature payload is still in the transcript
+    finally:
+        srv.shutdown()

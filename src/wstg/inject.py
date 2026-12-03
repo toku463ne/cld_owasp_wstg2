@@ -230,17 +230,32 @@ class Finding:
     verdict: str           # SUSPECTED-<kind> | clean | error (no answer)
     detail: str
     sent: int = 0
+    trace: list[str] = field(default_factory=list)   # one line per payload, so the verdict is auditable
+
+
+def _shape(payload: str) -> str:
+    """A payload for the transcript: control characters shown, long values cut."""
+    s = payload.replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
+    return s if len(s) <= 60 else s[:57] + "..."
+
+
+def _resp(a: ep.Answer) -> str:
+    return "no answer" if a.status is None else f"status {a.status} len {len(a.body or '')}"
 
 
 def probe(r: Req, name: str, pack: Pack, pause: float = 0, should_stop=lambda: False) -> Finding:
     base = inject_one(r, name, "")
     sent = 1
+    trace = [f"baseline -> {_resp(base)}"]
     if base.status is None:
-        return Finding(r, name, "no answer", base.error, sent)
+        return Finding(r, name, "no answer", base.error, sent, trace)
 
     def wait():
         if pause:
             time.sleep(pause)
+
+    def note(line: str) -> None:
+        trace.append(line)
 
     if "error" in pack.checks:
         for p in pack.error_payloads:
@@ -250,8 +265,9 @@ def probe(r: Req, name: str, pack: Pack, pause: float = 0, should_stop=lambda: F
             a = inject_one(r, name, p)
             sent += 1
             hit = _new_signature(base.body, a.body, pack.error_signatures)
+            note(f"error {_shape(p)!r} -> {_resp(a)}" + (f" NEW SIGNATURE /{hit}/" if hit else ""))
             if hit:
-                return Finding(r, name, "SUSPECTED-error", f"{p!r} -> engine error ({hit})", sent)
+                return Finding(r, name, "SUSPECTED-error", f"{p!r} -> engine error ({hit})", sent, trace)
 
     if "eval" in pack.checks:
         for payload, marker in pack.eval_payloads:
@@ -260,8 +276,10 @@ def probe(r: Req, name: str, pack: Pack, pause: float = 0, should_stop=lambda: F
             wait()
             a = inject_one(r, name, payload)
             sent += 1
-            if marker in (a.body or "") and marker not in (base.body or "") and payload not in (a.body or ""):
-                return Finding(r, name, "SUSPECTED-eval", f"{payload!r} evaluated to {marker}", sent)
+            got = marker in (a.body or "") and marker not in (base.body or "") and payload not in (a.body or "")
+            note(f"eval {_shape(payload)!r} -> {_resp(a)}" + (f" EVALUATED to {marker}" if got else ""))
+            if got:
+                return Finding(r, name, "SUSPECTED-eval", f"{payload!r} evaluated to {marker}", sent, trace)
 
     if "boolean" in pack.checks:
         for ptrue, pfalse in pack.boolean_pairs:
@@ -274,13 +292,17 @@ def probe(r: Req, name: str, pack: Pack, pause: float = 0, should_stop=lambda: F
             af = inject_one(r, name, pfalse)
             sent += 1
             if at.status is None or af.status is None:
+                note(f"boolean TRUE {_shape(ptrue)!r} / FALSE {_shape(pfalse)!r} -> {_resp(at)} / {_resp(af)} (no answer)")
                 continue
             lt, lf = len(at.body or ""), len(af.body or "")
             # TRUE keeps the page (like the baseline), FALSE clearly shrinks or changes it.
-            if _similar(at, base) and not _similar(af, base) and (lf <= lt * (1 - BODY_SHRINK) or af.status != at.status):
+            diff = _similar(at, base) and not _similar(af, base) and (lf <= lt * (1 - BODY_SHRINK) or af.status != at.status)
+            note(f"boolean TRUE {_shape(ptrue)!r} / FALSE {_shape(pfalse)!r} -> "
+                 f"status {at.status}/{af.status} len {lt}/{lf}" + (" DIVERGED" if diff else ""))
+            if diff:
                 return Finding(r, name, "SUSPECTED-boolean",
                                f"TRUE {ptrue!r} ~ baseline, FALSE {pfalse!r} changed "
-                               f"(len {lt} vs {lf}, status {at.status}/{af.status})", sent)
+                               f"(len {lt} vs {lf}, status {at.status}/{af.status})", sent, trace)
 
     if "ssi" in pack.checks and pack.ssi_directive:
         token = "WSTGSSI" + secrets.token_hex(3)
@@ -289,10 +311,15 @@ def probe(r: Req, name: str, pack: Pack, pause: float = 0, should_stop=lambda: F
         body = a.body or ""
         # The marker reflects (so the value reached the output) but the directive did not
         # come back verbatim: it was interpreted (or stripped) server-side.
-        if token in body and token not in (base.body or "") and pack.ssi_directive not in body \
-                and "<!--#echo" not in body:
+        got = token in body and token not in (base.body or "") and pack.ssi_directive not in body \
+            and "<!--#echo" not in body
+        reflected = token in body
+        note(f"ssi {pack.ssi_directive!r} -> {_resp(a)} "
+             + ("marker consumed (interpreted or stripped)" if got else
+                "marker reflected with the directive verbatim" if reflected else "marker not reflected"))
+        if got:
             return Finding(r, name, "SUSPECTED-ssi",
-                           f"{pack.ssi_directive!r} was consumed server-side while the marker reflected", sent)
+                           f"{pack.ssi_directive!r} was consumed server-side while the marker reflected", sent, trace)
 
     if "crlf" in pack.checks and pack.crlf:
         token = "wstg" + secrets.token_hex(3)
@@ -310,9 +337,11 @@ def probe(r: Req, name: str, pack: Pack, pause: float = 0, should_stop=lambda: F
             wait()
             a = inject_one(r, name, suffix)
             sent += 1
-            if a.status is not None and any(token in (n or "") or token in (v or "") for n, v in a.headers):
+            got = a.status is not None and any(token in (n or "") or token in (v or "") for n, v in a.headers)
+            note(f"crlf {shape} -> {_resp(a)}" + (" HEADER INJECTED" if got else " (not in response headers)"))
+            if got:
                 return Finding(r, name, "SUSPECTED-crlf",
-                               f"{shape} payload injected a response header carrying {token}", sent)
+                               f"{shape} payload injected a response header carrying {token}", sent, trace)
 
     if "leak" in pack.checks and pack.fmt_leak:
         # Read-only: a unique marker followed by pointer/hex specifiers. If the component
@@ -328,9 +357,10 @@ def probe(r: Req, name: str, pack: Pack, pause: float = 0, should_stop=lambda: F
             sent += 1
             m = re.search(re.escape(token) + r"(?:\.(?:0x[0-9a-fA-F]+|[0-9a-fA-F]{2,16}|\(nil\)|\(null\))){3,}",
                           a.body or "")
+            note(f"leak {spec} -> {_resp(a)}" + (" STACK DATA after marker" if m else ""))
             if m:
                 return Finding(r, name, "SUSPECTED-fmt-leak",
-                               f"{spec} leaked stack data after the marker: {m.group()[:80]!r}", sent)
+                               f"{spec} leaked stack data after the marker: {m.group()[:80]!r}", sent, trace)
 
     if "crash" in pack.checks and pack.fmt_crash:
         # Deref specifiers (%s) make a vulnerable native formatter read through an invalid
@@ -348,13 +378,18 @@ def probe(r: Req, name: str, pack: Pack, pause: float = 0, should_stop=lambda: F
                     wait()
                     a2 = inject_one(r, name, p)
                     sent += 1
+                    note(f"crash {_shape(p)!r} -> {_resp(a)} then {_resp(a2)}"
+                         + (" CRASH confirmed" if a2.status is None or a2.status >= 500 else " (one-off, not confirmed)"))
                     if a2.status is None or a2.status >= 500:
                         return Finding(r, name, "SUSPECTED-fmt-crash",
-                                       f"{p!r} -> status {a.status}/{a2.status} vs baseline {base.status}", sent)
+                                       f"{p!r} -> status {a.status}/{a2.status} vs baseline {base.status}", sent, trace)
+                else:
+                    note(f"crash {_shape(p)!r} -> {_resp(a)}")
 
     if "time" in pack.checks:
         t0 = min(_timed(r, name, "")[1] for _ in range(2))
         sent += 2
+        note(f"time baseline {t0:.1f}s (fastest of 2)")
         for p in pack.time_payloads:
             if should_stop():
                 break
@@ -365,11 +400,15 @@ def probe(r: Req, name: str, pack: Pack, pause: float = 0, should_stop=lambda: F
                 wait()
                 a2, dt2 = _timed(r, name, p)      # confirm: a one-off slow response is not a hit
                 sent += 1
+                note(f"time {_shape(p)!r} -> {dt:.1f}s then {dt2:.1f}s vs baseline {t0:.1f}s"
+                     + (" DELAYED" if dt2 >= t0 + TIME_MARGIN else " (one-off, not confirmed)"))
                 if dt2 >= t0 + TIME_MARGIN:
                     return Finding(r, name, "SUSPECTED-time",
-                                   f"{p!r} took {dt:.1f}s and {dt2:.1f}s vs baseline {t0:.1f}s", sent)
+                                   f"{p!r} took {dt:.1f}s and {dt2:.1f}s vs baseline {t0:.1f}s", sent, trace)
+            else:
+                note(f"time {_shape(p)!r} -> {dt:.1f}s vs baseline {t0:.1f}s ({_resp(a)})")
 
-    return Finding(r, name, "clean", "no injection signal from the standard payloads", sent)
+    return Finding(r, name, "clean", "no injection signal from the standard payloads", sent, trace)
 
 
 # ---- CLI ---------------------------------------------------------------------------
@@ -387,14 +426,16 @@ def run(args) -> int:
     if args.only:
         wanted = {s.strip() for s in args.only.split(",") if s.strip()}
         pairs = [(r, n) for r, n in pairs if n in wanted]
-    over = max(0, len(pairs) - args.max)
+    skipped = [f"{r.method} {r.template} ?{n}" for r, n in pairs[args.max:]]
     pairs = pairs[:args.max]
 
     print(f"# {pack.title} ({pack.wstg}) on {host}; standard payloads only, no bypass "
           "fuzzing; reuses the captured session, contacts only this host")
     print(f"# {len(pairs)} parameter(s) to probe"
-          + (f", {over} over the limit of {args.max} (skipped)" if over else "")
+          + (f", {len(skipped)} over the limit of {args.max} (skipped, named below)" if skipped else "")
           + f"; checks: {', '.join(pack.checks)}")
+    for s in skipped:                       # name every skipped parameter: "not probed" is not "clean"
+        print(f"#   skipped (over --max): {s}")
 
     if args.list:
         for i, (r, n) in enumerate(pairs, 1):
@@ -432,6 +473,8 @@ def run(args) -> int:
               flush=True)
         if f.verdict == "no answer":
             print(f"    no answer ({f.detail}); {f.sent} request(s)", flush=True)
+            for line in f.trace:
+                print(f"      {line}", flush=True)
             continue
         answered += 1
         if f.verdict.startswith("SUSPECTED"):
@@ -439,6 +482,8 @@ def run(args) -> int:
             print(f"    => {f.verdict}: {f.detail} [{f.sent} requests]", flush=True)
         else:
             print(f"    => clean: {f.detail} [{f.sent} requests]", flush=True)
+        for line in f.trace:                # the sent payloads and their responses, so a reviewer can check the verdict
+            print(f"      {line}", flush=True)
     if chosen and not answered:
         print(f"no request to {host} got an answer; collect again", file=sys.stderr)
         return 4

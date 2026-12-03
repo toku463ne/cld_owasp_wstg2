@@ -75,3 +75,18 @@ def test_list_sends_nothing(tmp_path, capsys):
     assert d.run(ns, drive=lambda *a, **k: {"fired": True}) == 0
     out = capsys.readouterr().out
     assert "fragment" in out and "SUSPECTED" not in out
+
+
+def test_static_assets_are_skipped_and_params_come_first(tmp_path):
+    base = "http://site.test"
+    # The crawl lists static assets first, then a plain page, then a parameterised one.
+    kat = _katana(tmp_path, base, "/a.js", "/style.css", "/logo.png",
+                  "/fonts/x.woff2", "/about", "/search?q=1")
+    pages = d._pages_from_katana(base, pathlib.Path(kat), d.MAX_PAGES)
+    assert not any(p.endswith((".js", ".css", ".png", ".woff2")) for p in pages)
+    # The parameterised page is kept ahead of the plain pages (after the origin root).
+    assert pages[0].endswith("/")                      # origin root is always first
+    assert "/search?q=1" in pages[1]                   # then the parameterised page
+    # With a cap of 2 the parameterised page survives even though it was crawled last.
+    small = d._pages_from_katana(base, pathlib.Path(kat), 2)
+    assert any("/search?q=1" in p for p in small)

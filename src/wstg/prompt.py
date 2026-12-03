@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 from . import catalog as catmod
 from . import evidence as evmod
@@ -198,6 +199,40 @@ def _listing(ev_id: str, version: evmod.Version) -> list[str]:
     out = [f"   - {len(items)} file(s) in evidence/{ev_id}/: {', '.join(names) or '-'}{more}"]
     if images:
         out.append(f"   - {images} screenshot(s) (not in the zip)")
+    out += _extra_dirs(ev_id, version, {it.file for it in version.items})
+    return out
+
+
+# A collection can write many files the evidence index does not register one by one - most
+# often katana-crawl's `responses/` (the saved HTTP responses) and a har-browse capture's
+# `dom-*.jsonl`. The bundle ships them, so a prompt that lists files must point at them, or a
+# reviewer judges from the short index files alone.
+_EXTRA_SKIP = {"meta.json"}
+
+
+def _extra_dirs(ev_id: str, version: evmod.Version, indexed: set[str]) -> list[str]:
+    try:
+        on_disk = [p for p in version.path.rglob("*") if p.is_file()]
+    except OSError:
+        return []
+    groups: dict[str, list[Path]] = {}
+    for p in on_disk:
+        rel = p.relative_to(version.path).as_posix()
+        if rel in indexed or rel in _EXTRA_SKIP or p.name.startswith("."):
+            continue
+        top = rel.split("/", 1)[0] + "/" if "/" in rel else ""
+        groups.setdefault(top, []).append(p)
+    out = []
+    for top in sorted(k for k in groups if k):          # subdirectories, as a count
+        files = groups[top]
+        total = sum(p.stat().st_size for p in files)
+        out.append(f"   - also evidence/{ev_id}/{top}: {len(files)} file(s), {_size(total)} "
+                   "(open the ones you need)")
+    loose = groups.get("", [])                           # extra top-level files, named
+    if loose:
+        names = ", ".join(f"{p.name} ({_size(p.stat().st_size)})" for p in sorted(loose)[:LIST_FILES])
+        tail = f", and {len(loose) - LIST_FILES} more" if len(loose) > LIST_FILES else ""
+        out.append(f"   - also {len(loose)} unindexed file(s) in evidence/{ev_id}/: {names}{tail}")
     return out
 
 

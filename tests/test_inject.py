@@ -534,3 +534,43 @@ def test_fmt_crash_safe_app_is_clean(tmp_path, capsys):
         assert "SUSPECTED" not in capsys.readouterr().out.split("# verdict")[0]
     finally:
         srv.shutdown()
+
+
+def test_clean_verdict_carries_a_payload_transcript(tmp_path, capsys):
+    """A 'clean' result must be auditable: the sent payloads and their responses are printed."""
+    class SafeApp(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            import html
+            v = {k: x[0] for k, x in parse_qs(urlsplit(self.path).query, keep_blank_values=True).items()}.get("id", "")
+            b = f"<p>{html.escape(v)}</p>".encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+    srv = _serve(SafeApp)
+    base = f"http://127.0.0.1:{srv.server_port}"
+    try:
+        kat = _katana(tmp_path, base, "/items?id=5")
+        assert inject.main(["--pack", "sqli", "--base", base + "/", "--katana", kat, "--all", "--agree"]) == 0
+        out = capsys.readouterr().out
+        assert "=> clean" in out
+        assert "baseline -> status 200" in out
+        assert "error" in out and "status 200" in out   # each payload has a status line
+    finally:
+        srv.shutdown()
+
+
+def test_parameters_over_the_cap_are_named(tmp_path, sqli, capsys):
+    kat = tmp_path / "katana"
+    kat.mkdir()
+    (kat / "katana.txt").write_text(f"{sqli}/items?id=5&name=x&city=y\n")
+    r = inject.main(["--pack", "sqli", "--base", sqli + "/", "--katana", str(kat),
+                     "--max", "1", "--list"])
+    assert r == 0
+    out = capsys.readouterr().out
+    assert "2 over the limit of 1 (skipped, named below)" in out
+    assert "skipped (over --max): GET /items ?name" in out
+    assert "skipped (over --max): GET /items ?city" in out

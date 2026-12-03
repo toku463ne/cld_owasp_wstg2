@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 import time
 from dataclasses import dataclass
@@ -46,17 +47,29 @@ _INIT = (f"window.{MARK}=0;"
          f"['alert','confirm','prompt'].forEach(function(f){{window[f]=function(){{window.{MARK}=1;return true}}}});")
 
 
+# Static assets a browser DOM / resource / framing probe has no reason to drive: the crawl
+# lists many of them first, so taking the crawl in file order fills the cap with .js/.css
+# and the real pages are cut. These are skipped, and parameterised pages are kept first.
+_STATIC_RE = re.compile(
+    r"\.(?:js|mjs|css|map|png|jpe?g|gif|svg|ico|webp|bmp|woff2?|ttf|otf|eot|"
+    r"mp4|webm|mp3|wav|ogg|pdf|zip|gz|swf)$", re.I)
+
+
+def _is_static(path: str) -> bool:
+    return bool(_STATIC_RE.search(path or ""))
+
+
 def _pages_from_katana(base: str, katana: Path | None, cap: int) -> list[str]:
     sp = urlsplit(base.rstrip("/"))
     origin = f"{sp.scheme}://{sp.netloc}"
-    out, seen = [], set()
     if not katana:
         return [origin + "/"]
     try:
         lines = (katana / "katana.txt").read_text(errors="replace").splitlines()
     except OSError:
         return [origin + "/"]
-    for line in [origin + "/"] + lines:
+    withparam, plain, seen = [], [], {("/", ())}
+    for line in lines:
         line = line.strip()
         if not line:
             continue
@@ -64,14 +77,18 @@ def _pages_from_katana(base: str, katana: Path | None, cap: int) -> list[str]:
         if u.scheme in ("http", "https") and u.netloc and u.netloc != sp.netloc:
             continue
         path = u.path or "/"
-        key = (harmod._template(path), tuple(sorted(n for n, _ in parse_qsl(u.query))))
+        if _is_static(path):               # a static asset drives no client-side sink
+            continue
+        params = tuple(sorted(n for n, _ in parse_qsl(u.query)))
+        key = (harmod._template(path), params)
         if key in seen:
             continue
         seen.add(key)
-        out.append(urlunsplit((sp.scheme, sp.netloc, path, u.query, "")))
-        if len(out) >= cap:
-            break
-    return out
+        url = urlunsplit((sp.scheme, sp.netloc, path, u.query, ""))
+        (withparam if params else plain).append(url)
+    # The origin root first, then parameterised pages (a URL parameter is the usual DOM-XSS /
+    # redirect source), then the remaining pages, so the useful ones survive a small cap.
+    return ([origin + "/"] + withparam + plain)[:cap]
 
 
 @dataclass

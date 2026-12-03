@@ -578,12 +578,30 @@ reported where real identifiers survived. Fixed in `anonymize.py`:
 - Still the tester's job, through `_ai/anon-extra.txt`: names of third-party services the site
   uses (chat vendor host, storage bucket), analytics and CAPTCHA site IDs, payment merchant
   IDs. Numbers in SVG path data can still look like an address.
-- Open items from the same review, not done: the probe evidence (injection packs, SSRF, race,
-  limit) stores result lines only, so a "clean" or "SUSPECTED" label cannot be checked offline,
-  and the 73 skipped parameters are not named; several step commands grep `auth-pages`, which
-  on a site that answers 200 for unknown paths holds only the error page; the browser probes
-  ran on a URL list that was mostly static files; the listed prompt does not show the saved
-  crawl responses of katana-crawl.
+### Tool fixes from the same review (2026-12-03): delivered
+- `wstg-inject` and `wstg-ssrf` now print a per-payload transcript under each parameter
+  (baseline and every payload with its status, body length, timing and the signal that did or
+  did not match), so a "clean" or "SUSPECTED" verdict is auditable offline instead of a bare
+  label (`Finding.trace`, `_resp`/`_shape`, `_blen`).
+- `wstg-inject` names every parameter skipped over `--max` ("not probed" is not "clean");
+  before, the count was shown but not which ones.
+- The SSRF classifier no longer flags a reflected payload: the sent URL (raw and URL-encoded)
+  is removed from the body before matching, so `computeMetadata` inside the GCP metadata URL
+  is not a false hit (`_without_payload`).
+- The browser probes (DOM-XSS, resource-manipulation, clickjacking, all through
+  `domxss._pages_from_katana`) skip static assets (.js/.css/images/fonts/media) and put
+  parameterised pages first, so a small `--max` keeps the pages worth driving instead of
+  filling with static files.
+- A prompt that lists evidence files now points at the unindexed files the bundle ships -
+  katana-crawl's `responses/` (the saved HTTP responses) and a capture's `dom-*.jsonl` -
+  instead of naming only the short index files (`prompt._extra_dirs`).
+
+- Open items from the same review, not done: several step commands grep `auth-pages`, which
+  on a site that answers 200 for unknown paths holds only the error page (catalog/criteria
+  data, per test); some HARs were recorded against the production `www` host rather than
+  `wwwtest`; a few collections (ct-crtsh, wayback) returned 502/503. The `race`/`limit`/
+  `misuse` probes keep only result lines - the same transcript treatment they need is not
+  applied yet.
 
 ### Context caching for `wstg ai-run` (owner request, 2026-12-02): delivered
 A full run cost about USD 27 for one target, because many tests each sent the same big

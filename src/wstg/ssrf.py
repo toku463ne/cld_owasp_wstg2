@@ -36,9 +36,9 @@ import re
 import secrets
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from . import entrypoints as ep
 from . import inject as injmod
@@ -134,8 +134,19 @@ def _replace(r: Req, name: str, value: str) -> ep.Answer:
     return _send(r, query, body_params, r.body_text, r.is_json)
 
 
-def _hit(a: ep.Answer, baseline: ep.Answer, sigs: list[str]) -> str:
-    body, base = a.body or "", baseline.body or ""
+def _without_payload(body: str, payload: str) -> str:
+    """The body with the reflected payload removed, so a signature that is part of the
+    payload itself (for example /computeMetadata/ inside the GCP metadata URL) is not matched
+    against the reflection of the payload. The raw value and its URL-encoded form are removed."""
+    for form in {payload, quote(payload, safe=""), quote(payload, safe=":/?=&")}:
+        if form:
+            body = body.replace(form, " ")
+    return body
+
+
+def _hit(a: ep.Answer, baseline: ep.Answer, payload: str, sigs: list[str]) -> str:
+    body = _without_payload(a.body or "", payload)
+    base = baseline.body or ""
     for rx in sigs:
         if re.search(rx, body, re.I | re.M) and not re.search(rx, base, re.I | re.M):
             return rx
@@ -149,6 +160,11 @@ class Finding:
     verdict: str                 # SUSPECTED-ssrf | clean | oob-sent | error
     detail: str
     sent: int = 0
+    trace: list[str] = field(default_factory=list)   # one line per payload, so the verdict is auditable
+
+
+def _blen(a: ep.Answer) -> str:
+    return "no answer" if a.status is None else f"status {a.status} len {len(a.body or '')}"
 
 
 def probe(r: Req, name: str, payloads: list[Payload], pause: float, should_stop) -> Finding:
@@ -156,7 +172,7 @@ def probe(r: Req, name: str, payloads: list[Payload], pause: float, should_stop)
         baseline = _send(r, r.query, r.body_params, r.body_text, r.is_json)
     except OSError as e:
         return Finding(r, name, "error", f"baseline failed: {e}")
-    hits, oob, sent = [], 0, 1
+    hits, oob, sent, trace = [], 0, 1, [f"baseline -> {_blen(baseline)}"]
     for p in payloads:
         if should_stop():
             break
@@ -164,22 +180,29 @@ def probe(r: Req, name: str, payloads: list[Payload], pause: float, should_stop)
             time.sleep(pause)
         try:
             a = _replace(r, name, p.value)
-        except OSError:
+        except OSError as e:
+            trace.append(f"{p.group} {p.value} -> send failed ({e})")
             continue
         sent += 1
         if p.group == "oob":
             oob += 1
+            trace.append(f"oob {p.value} -> sent ({_blen(a)}); confirm out of band")
             continue
         if a.status is None:
+            trace.append(f"{p.group} {p.value} -> no answer")
             continue
-        rx = _hit(a, baseline, p.sigs)
+        rx = _hit(a, baseline, p.value, p.sigs)
         if rx:
             hits.append(f"{p.group} {p.value} -> matched /{rx}/")
+            trace.append(f"{p.group} {p.value} -> {_blen(a)} MATCHED /{rx}/")
+        else:
+            why = "no signature to match" if not p.sigs else "no fetched-content signature"
+            trace.append(f"{p.group} {p.value} -> {_blen(a)} ({why})")
     if hits:
-        return Finding(r, name, "SUSPECTED-ssrf", "; ".join(hits[:4]), sent)
+        return Finding(r, name, "SUSPECTED-ssrf", "; ".join(hits[:4]), sent, trace)
     if oob and not hits:
-        return Finding(r, name, "oob-sent", f"{oob} OOB payload(s) sent; watch your interaction log", sent)
-    return Finding(r, name, "clean", "no fetched-content signature came back", sent)
+        return Finding(r, name, "oob-sent", f"{oob} OOB payload(s) sent; watch your interaction log", sent, trace)
+    return Finding(r, name, "clean", "no fetched-content signature came back", sent, trace)
 
 
 # ---- CLI ---------------------------------------------------------------------------
@@ -239,6 +262,8 @@ def run(args) -> int:
         if f.verdict == "SUSPECTED-ssrf":
             suspected += 1
         print(f"    => {f.verdict}: {f.detail} [{f.sent} requests]", flush=True)
+        for line in f.trace:                # the sent payloads and their responses, so a reviewer can check the verdict
+            print(f"      {line}", flush=True)
 
     if chosen and not answered:
         print(f"no request to {host} got an answer; check the scope and collect again", file=sys.stderr)
