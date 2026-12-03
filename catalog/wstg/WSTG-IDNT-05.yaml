@@ -26,7 +26,7 @@ steps:
     auto_run: true
     evidence: [auth-pages]
     command: >-
-      cd {ev:auth-pages}/pages && grep -HoiE '<input[^>]*name="?(user|login|email|account|id)[^>]*>' * 2>/dev/null || echo "no user name field found"
+      grep -HoiE '<input[^>]*name="?(user|login|email|account|id)[^>]*>' $(wstg-authpages files {ev:auth-pages}) 2>/dev/null || echo "no user name field found"
   - summary: Test user name variants
     evidence: [registration-tests]
     operation: >-

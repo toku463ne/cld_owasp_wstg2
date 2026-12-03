@@ -21,7 +21,7 @@ steps:
     evidence: [katana-crawl, auth-pages]
     command: >-
       grep -rhioE 'security.?question|secret.?question|challenge.?question|mother|maiden|pet|first.?school'
-      {ev:katana-crawl}/katana.txt {ev:auth-pages}/pages 2>/dev/null | sort -u | head -20
+      {ev:katana-crawl}/katana.txt $(wstg-authpages files {ev:auth-pages}) 2>/dev/null | sort -u | head -20
       || echo "no sign of a security-question feature (confirm by hand)"
   - summary: Review the questions and whether they alone reset a password (manual)
     evidence: [security-question-tests]

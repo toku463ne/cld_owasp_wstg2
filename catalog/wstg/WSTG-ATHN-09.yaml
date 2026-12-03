@@ -21,7 +21,7 @@ steps:
     auto_run: true
     evidence: [auth-pages, katana-crawl]
     command: >-
-      grep -vE '^(404|000) ' {ev:auth-pages}/stdout.txt | grep -iE 'password|reset|forgot|recover' | head;
+      wstg-authpages lines {ev:auth-pages} | grep -iE 'password|reset|forgot|recover' | head;
       grep -oiE '/[^ "'"'"'<>]*(password|reset|forgot|recover)[^ "'"'"'<>]*' {ev:katana-crawl}/katana.txt 2>/dev/null | sort -u | head -30
   - summary: Check the change flow and reset token (manual)
     evidence: [password-reset-tests]

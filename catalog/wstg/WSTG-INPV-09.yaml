@@ -15,7 +15,7 @@ steps:
     evidence: [katana-crawl, auth-pages]
     command: >-
       grep -oiE '/(login|signin|search|auth)[^ "'"'"'<>]*' {ev:katana-crawl}/katana.txt 2>/dev/null | sort -u | head;
-      grep -rhoiE '<input[^>]*name=["'"'"']?(user|login|pass|q|search)[^ "'"'"'>]*' {ev:auth-pages}/pages 2>/dev/null | sort -u | head
+      grep -rhoiE '<input[^>]*name=["'"'"']?(user|login|pass|q|search)[^ "'"'"'>]*' $(wstg-authpages files {ev:auth-pages}) 2>/dev/null | sort -u | head
   - summary: Inject XPath payloads (Tools button)
     evidence: [xpath-injection-tests]
     operation: >-

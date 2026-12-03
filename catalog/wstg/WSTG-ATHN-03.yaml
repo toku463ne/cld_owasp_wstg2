@@ -21,8 +21,8 @@ steps:
     auto_run: true
     evidence: [auth-pages]
     command: >-
-      grep -rhioE 'captcha|recaptcha|hcaptcha|g-recaptcha|turnstile' {ev:auth-pages}/pages 2>/dev/null | sort -u
-      | head; grep -vE '^(404|000) ' {ev:auth-pages}/stdout.txt | grep -iE 'login|sign' | head
+      grep -rhioE 'captcha|recaptcha|hcaptcha|g-recaptcha|turnstile' $(wstg-authpages files {ev:auth-pages}) 2>/dev/null | sort -u
+      | head; wstg-authpages lines {ev:auth-pages} | grep -iE 'login|sign' | head
   - summary: Send a few wrong passwords and find the lockout or throttling threshold (manual)
     evidence: [lockout-tests]
     operation: >-

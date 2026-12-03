@@ -23,7 +23,7 @@ steps:
     evidence: [katana-crawl, auth-pages]
     command: >-
       grep -rhoiE 'name=["'"'"']?(csrf|xsrf|_token|authenticity_token|__requestverificationtoken|anticsrf|_csrf)[^ "'"'"'>]*'
-      {ev:katana-crawl}/responses {ev:auth-pages}/pages 2>/dev/null | sort | uniq -c | sort -rn | head
+      {ev:katana-crawl}/responses $(wstg-authpages files {ev:auth-pages}) 2>/dev/null | sort | uniq -c | sort -rn | head
       || echo "no anti-CSRF token field seen in the collected forms (confirm per request)"
   - summary: Judge the CSRF posture of each state-changing request from the HAR
     auto_run: true

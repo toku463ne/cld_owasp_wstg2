@@ -22,7 +22,7 @@ steps:
     evidence: [auth-pages]
     command: >-
       grep -rhioE '<input[^>]*type=["'"'"']?password[^>]*>|<input[^>]*(autocomplete|name=["'"'"']?(user|email|login))[^>]*>'
-      {ev:auth-pages}/pages 2>/dev/null | sort -u | head -40 || echo "no input fields found in the collected login pages"
+      $(wstg-authpages files {ev:auth-pages}) 2>/dev/null | sort -u | head -40 || echo "no input fields found in the collected login pages"
   - summary: Inspect what remember-me stores on the client (manual)
     evidence: [remember-me-tests]
     operation: >-

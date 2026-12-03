@@ -610,9 +610,17 @@ reported where real identifiers survived. Fixed in `anonymize.py`:
   verdicts are auditable - the earlier note was wrong. A capture that reaches the production
   `www` host while the target is `wwwtest` is already reported: `capture.record_session` lists
   the out-of-scope hosts it contacted and notes the count in the evidence caption.
-- Still open, catalog data per test: the individual ATHN/IDNT step greps do not yet compare each
-  200 against the new `auth-pages` soft-404 baseline; the baseline is collected and described,
-  but wiring each step's grep to use it is per-WSTG work left for when the real steps are tuned.
+### Wire the ATHN/IDNT steps to the soft-404 baseline (2026-12-04): delivered
+New `wstg-authpages` (auto-run local tool, reads files only, in `analysis.LOCAL_TOOLS`): `lines
+EVDIR` prints the auth-pages `stdout.txt` lines of real pages (drops 404/000, the baseline probe,
+and - on a site that soft-404s with 200 - lines whose status and size match the baseline); `files
+EVDIR [NAME ...]` prints the page bodies that differ from `_soft404-baseline.html` (SequenceMatcher
+ratio < 0.95). When the baseline is a genuine 404, or absent (old evidence), it falls back to the
+previous "drop 404/000 / keep every body" behaviour. All 13 ATHN/IDNT/ATHZ/INPV/SESS steps that
+read `auth-pages` now go through it (`{ev:auth-pages}/stdout.txt` -> `wstg-authpages lines ...`,
+`{ev:auth-pages}/pages` -> `$(wstg-authpages files ...)`), so the site's catch-all 200 page is no
+longer reported as a login/registration form. Tests: `tests/test_authpages.py`, catalog guards in
+`tests/test_catalog.py`.
 
 ### Context caching for `wstg ai-run` (owner request, 2026-12-02): delivered
 A full run cost about USD 27 for one target, because many tests each sent the same big

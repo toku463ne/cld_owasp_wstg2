@@ -16,7 +16,7 @@ steps:
     evidence: [katana-crawl, auth-pages]
     command: >-
       grep -oiE '/(login|signin|search|directory|people|users?|lookup)[^ "'"'"'<>]*' {ev:katana-crawl}/katana.txt 2>/dev/null | sort -u | head;
-      grep -rhoiE '<input[^>]*name=["'"'"']?(user|login|uid|search|q|name)[^ "'"'"'>]*' {ev:auth-pages}/pages 2>/dev/null | sort -u | head
+      grep -rhoiE '<input[^>]*name=["'"'"']?(user|login|uid|search|q|name)[^ "'"'"'>]*' $(wstg-authpages files {ev:auth-pages}) 2>/dev/null | sort -u | head
   - summary: Inject LDAP metacharacters (Tools button)
     evidence: [ldap-injection-tests]
     operation: >-

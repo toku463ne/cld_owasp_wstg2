@@ -19,7 +19,7 @@ steps:
   - summary: Find the registration pages (common paths)
     auto_run: true
     evidence: [auth-pages]
-    command: grep -iE '/(register|signup|sign_up|account/register|user/register|users/sign_up)|action=register' {ev:auth-pages}/stdout.txt
+    command: wstg-authpages lines {ev:auth-pages} | grep -iE '/(register|signup|sign_up|account/register|user/register|users/sign_up)|action=register'
   - summary: Find registration links in the crawl
     auto_run: true
     evidence: [katana-crawl]
@@ -28,8 +28,8 @@ steps:
     auto_run: true
     evidence: [auth-pages]
     command: >-
-      cd {ev:auth-pages}/pages && grep -HoiE '<form[^>]*>|<input[^>]*name=[^>]*>|<select[^>]*name=[^>]*>|<textarea[^>]*name=[^>]*>'
-      register.html signup.html account-register.html user-register.html users-sign_up.html wp-register.html 2>/dev/null
+      grep -HoiE '<form[^>]*>|<input[^>]*name=[^>]*>|<select[^>]*name=[^>]*>|<textarea[^>]*name=[^>]*>'
+      $(wstg-authpages files {ev:auth-pages} register.html signup.html account-register.html user-register.html users-sign_up.html wp-register.html) 2>/dev/null
       | sed -E 's/(value=)("[^"]{20,}"|'"'"'[^'"'"']{20,}'"'"')/\1"…"/I' || echo "no registration form found"
   - summary: Test the registration process
     evidence: [registration-tests]

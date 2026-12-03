@@ -21,7 +21,7 @@ steps:
     evidence: [katana-crawl, auth-pages]
     command: >-
       grep -rhoiE '(role|is_?admin|is_?staff|group|privilege|level|acl|permission|usertype|account_?type|admin)["'"'"']?\s*[=:]'
-      {ev:katana-crawl}/responses {ev:auth-pages}/pages 2>/dev/null | sort | uniq -c | sort -rn | head -40
+      {ev:katana-crawl}/responses $(wstg-authpages files {ev:auth-pages}) 2>/dev/null | sort | uniq -c | sort -rn | head -40
       || echo "no obvious role-carrying field found in the collected pages (check the HAR and JWT claims)"
   - summary: Tamper with the role value and replay with a low-privilege session (manual)
     evidence: [privilege-escalation-tests]

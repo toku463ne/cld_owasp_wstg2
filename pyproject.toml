@@ -17,6 +17,7 @@ dependencies = [
 [project.scripts]
 wstg = "wstg.cli:main"
 wstg-har = "wstg.har:main"
+wstg-authpages = "wstg.authpages:main"
 wstg-dns = "wstg.dnscheck:main"
 wstg-entry = "wstg.entrypoints:main"
 wstg-trav = "wstg.traversal:main"

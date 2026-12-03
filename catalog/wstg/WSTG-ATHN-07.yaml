@@ -18,7 +18,7 @@ steps:
     auto_run: true
     evidence: [auth-pages]
     command: >-
-      grep -rhioE '<input[^>]*type=["'"'"']?password[^>]*>' {ev:auth-pages}/pages 2>/dev/null
+      grep -rhioE '<input[^>]*type=["'"'"']?password[^>]*>' $(wstg-authpages files {ev:auth-pages}) 2>/dev/null
       | grep -oiE '(minlength|maxlength|pattern|required)=["'"'"']?[^ "'"'"'>]*' | sort | uniq -c | sort -rn
       | head -40 || echo "no password field attributes found (client rules may be in JavaScript)"
   - summary: Try weak and over-long passwords and see which are accepted (manual)

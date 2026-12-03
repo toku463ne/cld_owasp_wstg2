@@ -23,7 +23,7 @@ steps:
     auto_run: true
     evidence: [auth-pages]
     command: >-
-      grep -rhioE '<form[^>]*action=["'"'"']?[^ "'"'"'>]+' {ev:auth-pages}/pages 2>/dev/null | sort -u | head -40
+      grep -rhioE '<form[^>]*action=["'"'"']?[^ "'"'"'>]+' $(wstg-authpages files {ev:auth-pages}) 2>/dev/null | sort -u | head -40
       || echo "no form action found in the collected login pages"
   - summary: Record the login submission as a HAR (manual browsing)
     evidence: [har-browse]

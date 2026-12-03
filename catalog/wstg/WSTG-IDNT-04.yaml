@@ -19,12 +19,12 @@ steps:
   - summary: Find the login, password reset, and registration pages
     auto_run: true
     evidence: [auth-pages]
-    command: grep -vE '^(404|000) ' {ev:auth-pages}/stdout.txt || echo "none of the common paths answered"
+    command: wstg-authpages lines {ev:auth-pages} | grep . || echo "none of the common paths answered"
   - summary: Check public user lists (WordPress REST users, author archives)
     auto_run: true
     evidence: [auth-pages]
     command: >-
-      grep -E 'wp-json/wp/v2/users|author=1' {ev:auth-pages}/stdout.txt;
+      wstg-authpages lines {ev:auth-pages} | grep -E 'wp-json/wp/v2/users|author=1';
       jq -r '.[]? | [(.id|tostring), (.slug // ""), (.name // "")] | @tsv' {ev:auth-pages}/pages/wp-users.json 2>/dev/null || echo "no WordPress user list"
   - summary: Find user names and e-mail addresses shown in public pages (naming patterns)
     auto_run: true
