@@ -193,7 +193,8 @@ evidence:
     level: active
     inputs: [site-assets, har-browse]
     argv: [wstg-ws, --base, "{base_url}/", --assets, "{ev:site-assets}/site",
-           --har, "{ev:har-browse}", --all, "{pause_args}"]
+           --har, "{ev:har-browse}", --all, "{proxy_args}", "{pause_args}"]
+    proxy_args: [--proxy, "{proxy_url}"]
     pause_args: [--pause, "{pause}"]
     est: 60
     timeout: 600

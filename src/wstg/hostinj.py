@@ -32,8 +32,6 @@ from __future__ import annotations
 import argparse
 import re
 import secrets
-import socket
-import ssl
 import sys
 import time
 from dataclasses import dataclass, field
@@ -41,6 +39,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import har as harmod
+from .rawreq import _connect   # CONNECT-tunnel socket, so forged bytes survive a proxy
 
 MAX_PATHS = 25
 READ_BYTES = 64 * 1024
@@ -93,27 +92,18 @@ class Answer:
         return next((v for n, v in self.headers if n.lower() == name.lower()), "")
 
 
-def _ctx() -> ssl.SSLContext:
-    c = ssl.create_default_context()
-    c.check_hostname = False
-    c.verify_mode = ssl.CERT_NONE
-    return c
-
-
 def _build(method: str, path: str, headers: list[tuple[str, str]]) -> bytes:
     lines = [f"{method} {path} HTTP/1.1"] + [f"{n}: {v}" for n, v in headers]
     return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1", "replace")
 
 
 def send(host: str, port: int, tls: bool, method: str, path: str,
-         headers: list[tuple[str, str]], timeout: float = TIMEOUT) -> Answer:
+         headers: list[tuple[str, str]], timeout: float = TIMEOUT, proxy: str = "") -> Answer:
     try:
-        sock = socket.create_connection((host, port), timeout=timeout)
+        s = _connect(host, port, tls, timeout, proxy)
     except OSError as e:
         return Answer(None, error=f"connect: {e}")
     try:
-        s = _ctx().wrap_socket(sock, server_hostname=host) if tls else sock
-        s.settimeout(timeout)
         s.sendall(_build(method, path, headers))
         buf, got = b"", 0
         while got < READ_BYTES:
@@ -182,38 +172,43 @@ def _where(a: Answer, marker: str) -> str:
     return ""
 
 
-def probe_path(host, port, tls, path, marker, pause, should_stop) -> Finding:
-    hits, sent = [], 0
+def probe_path(host, port, tls, path, marker, pause, should_stop, proxy="") -> Finding:
+    hits, sent, answered, last_err = [], 0, 0, ""
     for label, method, p, headers in _variants(host, marker, path):
         if should_stop():
             break
         if pause and sent:
             time.sleep(pause)
-        a = send(host, port, tls, method, p, headers)
+        a = send(host, port, tls, method, p, headers, proxy=proxy)
         sent += 1
         if a.status is None:
+            last_err = a.error or last_err
             continue
+        answered += 1
         where = _where(a, marker)
         if where:
             hits.append(f"{label} -> {where}")
     if hits:
         return Finding(path, "SUSPECTED-host-injection", "; ".join(hits[:4]), sent)
+    if answered == 0:
+        # no variant reached the server: not a "clean" pass (the judge must not read it as one)
+        return Finding(path, "info", f"no variant answered ({last_err or 'no response'})", sent)
     return Finding(path, "clean", "the forged host marker was not reflected", sent)
 
 
-def probe_cache(host, port, tls, path, marker, pause, should_stop) -> Finding:
+def probe_cache(host, port, tls, path, marker, pause, should_stop, proxy="") -> Finding:
     """Poison only a unique cache-buster URL, then read it clean."""
     cb = "wstgcb" + secrets.token_hex(4)
     sep = "&" if "?" in path else "?"
     url = f"{path}{sep}{cb}=1"
     base = [("User-Agent", "wstg-host/1.0"), ("Accept", "*/*"), ("Connection", "close")]
-    poison = send(host, port, tls, "GET", url, [("Host", host), ("X-Forwarded-Host", marker)] + base)
+    poison = send(host, port, tls, "GET", url, [("Host", host), ("X-Forwarded-Host", marker)] + base, proxy=proxy)
     sent = 1
     if poison.status is None:
         return Finding(path, "info", f"cache: {poison.error}", sent)
     if pause:
         time.sleep(pause)
-    clean = send(host, port, tls, "GET", url, [("Host", host)] + base)
+    clean = send(host, port, tls, "GET", url, [("Host", host)] + base, proxy=proxy)
     sent += 1
     if clean.status is not None and _where(clean, marker):
         return Finding(path, "SUSPECTED-cache-poison",
@@ -271,7 +266,7 @@ def run(args) -> int:
         path = cands[n - 1]
         if args.pause and pos > 1:
             time.sleep(args.pause)
-        f = probe_path(host, port, tls, path, marker, args.pause, should_stop)
+        f = probe_path(host, port, tls, path, marker, args.pause, should_stop, args.proxy)
         print(f"\n[{pos}/{len(chosen)}] #{n} GET {path}", flush=True)
         if f.verdict != "info":
             answered += 1
@@ -279,7 +274,7 @@ def run(args) -> int:
             suspected += 1
         print(f"    => {f.verdict}: {f.detail} [{f.sent} requests]", flush=True)
         if args.agree_cache and not should_stop():
-            c = probe_cache(host, port, tls, path, marker, args.pause, should_stop)
+            c = probe_cache(host, port, tls, path, marker, args.pause, should_stop, args.proxy)
             if c.verdict.startswith("SUSPECTED"):
                 suspected += 1
             print(f"    cache: {c.verdict} - {c.detail} [{c.sent} requests]", flush=True)
@@ -304,6 +299,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--all", action="store_true", help="probe every candidate path")
     ap.add_argument("--max", type=int, default=MAX_PATHS, help="candidate paths at most")
     ap.add_argument("--pause", type=float, default=0, help="seconds between requests")
+    ap.add_argument("--proxy", default="", help="HTTP proxy URL; forged-Host bytes tunnel "
+                    "through it with CONNECT so they reach the origin unchanged (a raw socket "
+                    "ignores http_proxy, so the proxy must be passed here)")
     ap.add_argument("--stop-file", help="stop gracefully as soon as this file exists")
     ap.add_argument("--agree", action="store_true", help="confirm the owner agreed (sends forged-Host requests)")
     ap.add_argument("--agree-cache", action="store_true",

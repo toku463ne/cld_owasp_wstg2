@@ -28,6 +28,7 @@ active probe and need --agree. The judgement needs the front-end config, which i
 from __future__ import annotations
 
 import argparse
+import base64
 import socket
 import ssl
 import sys
@@ -133,23 +134,63 @@ def _ctx() -> ssl.SSLContext:
     return c
 
 
+def _connect(host: str, port: int, tls: bool, timeout: float, proxy: str):
+    """Open a socket to host:port, going through an HTTP proxy with CONNECT when `proxy` is
+    set (the only way raw bytes survive a proxy - a forwarding proxy would re-parse and
+    normalise them, defeating the probe). The TLS handshake, when any, is done to the real
+    host over the tunnel, so a malformed request still reaches the origin unchanged."""
+    if proxy:
+        pu = urlsplit(proxy if "://" in proxy else "http://" + proxy)
+        phost, pport = pu.hostname or "", pu.port or (3128 if pu.scheme != "https" else 443)
+        sock = socket.create_connection((phost, pport), timeout=timeout)
+        try:
+            sock.settimeout(timeout)
+            req = f"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n"
+            if pu.username is not None:
+                token = base64.b64encode(
+                    f"{pu.username}:{pu.password or ''}".encode()).decode("ascii")
+                req += f"Proxy-Authorization: Basic {token}\r\n"
+            sock.sendall((req + "\r\n").encode("latin-1"))
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise OSError("proxy closed during CONNECT")
+                buf += chunk
+                if len(buf) > 65536:
+                    raise OSError("proxy CONNECT reply too large")
+            status = buf.split(b"\r\n", 1)[0].decode("latin-1", "replace")
+            fields = status.split(None, 2)
+            if not (len(fields) >= 2 and fields[1] == "200"):
+                raise OSError(f"proxy CONNECT refused: {status[:80]}")
+        except OSError:
+            sock.close()
+            raise
+    else:
+        sock = socket.create_connection((host, port), timeout=timeout)
+    if tls:
+        sock = _ctx().wrap_socket(sock, server_hostname=host)
+    sock.settimeout(timeout)
+    return sock
+
+
 def _build(method: str, path: str, headers: list[tuple[str, str]], line_end: str = "\r\n") -> bytes:
     lines = [f"{method} {path} HTTP/1.1"]
     lines += [f"{n}: {v}" for n, v in headers]
     return (line_end.join(lines) + line_end + line_end).encode("latin-1", "replace")
 
 
-def send_raw(host: str, port: int, tls: bool, raw: bytes, timeout: float = TIMEOUT) -> Answer:
+def send_raw(host: str, port: int, tls: bool, raw: bytes, timeout: float = TIMEOUT,
+             proxy: str = "") -> Answer:
     """Send raw bytes to host:port (always the base target) and read the status line. The
     connection target never changes; only the request bytes do (so a bad Host header still
-    goes to the base host, keeping the probe in scope)."""
+    goes to the base host, keeping the probe in scope). With `proxy` set, the socket is a
+    CONNECT tunnel through it, so raw bytes still reach the origin unmodified."""
     try:
-        sock = socket.create_connection((host, port), timeout=timeout)
+        s = _connect(host, port, tls, timeout, proxy)
     except OSError as e:
         return Answer(None, error=f"connect: {e}")
     try:
-        s = _ctx().wrap_socket(sock, server_hostname=host) if tls else sock
-        s.settimeout(timeout)
         s.sendall(raw)
         chunks, got = [], 0
         while got < READ_BYTES:
@@ -178,10 +219,10 @@ def send_raw(host: str, port: int, tls: bool, raw: bytes, timeout: float = TIMEO
 
 
 def _get(host: str, port: int, tls: bool, path: str, extra: list[tuple[str, str]] | None = None,
-         line_end: str = "\r\n") -> Answer:
+         line_end: str = "\r\n", proxy: str = "") -> Answer:
     headers = [("Host", host), ("User-Agent", _UA), ("Accept", "*/*"), ("Connection", "close")]
     headers += extra or []
-    return send_raw(host, port, tls, _build("GET", path, headers, line_end))
+    return send_raw(host, port, tls, _build("GET", path, headers, line_end), proxy=proxy)
 
 
 # ---- findings ----------------------------------------------------------------------
@@ -195,8 +236,8 @@ class Finding:
     sent: int = 0
 
 
-def probe_normalize(host, port, tls, path, pause, should_stop) -> Finding:
-    base = _get(host, port, tls, path)
+def probe_normalize(host, port, tls, path, pause, should_stop, proxy="") -> Finding:
+    base = _get(host, port, tls, path, proxy=proxy)
     sent = 1
     if base.status is None:
         return Finding("normalize", path, "info", f"canonical: {base.error}", sent)
@@ -209,7 +250,7 @@ def probe_normalize(host, port, tls, path, pause, should_stop) -> Finding:
             break
         if pause:
             time.sleep(pause)
-        a = _get(host, port, tls, v)
+        a = _get(host, port, tls, v, proxy=proxy)
         sent += 1
         if a.status is not None and a.status not in _BLOCKED and a.status < 500:
             hits.append(f"{label} {v!r} -> {a.status}")
@@ -219,9 +260,9 @@ def probe_normalize(host, port, tls, path, pause, should_stop) -> Finding:
     return Finding("normalize", path, "blocked", f"canonical {base.status}; all variants blocked", sent)
 
 
-def _parser_probes(host, port, tls, agree_oversized, pause, should_stop):
+def _parser_probes(host, port, tls, agree_oversized, pause, should_stop, proxy=""):
     """Yield Findings for the malformed-request battery against the base path."""
-    base = _get(host, port, tls, "/")
+    base = _get(host, port, tls, "/", proxy=proxy)
     ok = base.status is not None
     # a smuggling/routing precondition that is accepted (2xx/3xx) is the signal
     def accepted(a: Answer) -> bool:
@@ -230,15 +271,15 @@ def _parser_probes(host, port, tls, agree_oversized, pause, should_stop):
     specs = [
         ("duplicate-host", lambda: send_raw(host, port, tls, _build(
             "GET", "/", [("Host", host), ("Host", "wstg.invalid"),
-                         ("User-Agent", _UA), ("Connection", "close")]))),
+                         ("User-Agent", _UA), ("Connection", "close")]), proxy=proxy)),
         ("duplicate-content-length", lambda: send_raw(host, port, tls, _build(
             "GET", "/", [("Host", host), ("Content-Length", "0"), ("Content-Length", "44"),
-                         ("User-Agent", _UA), ("Connection", "close")]))),
-        ("bare-lf-line-endings", lambda: _get(host, port, tls, "/", line_end="\n")),
+                         ("User-Agent", _UA), ("Connection", "close")]), proxy=proxy)),
+        ("bare-lf-line-endings", lambda: _get(host, port, tls, "/", line_end="\n", proxy=proxy)),
         ("unrelated-host", lambda: send_raw(host, port, tls, _build(
-            "GET", "/", [("Host", "wstg.invalid"), ("User-Agent", _UA), ("Connection", "close")]))),
+            "GET", "/", [("Host", "wstg.invalid"), ("User-Agent", _UA), ("Connection", "close")]), proxy=proxy)),
         ("unknown-method", lambda: send_raw(host, port, tls, _build(
-            "WSTGX", "/", [("Host", host), ("User-Agent", _UA), ("Connection", "close")]))),
+            "WSTGX", "/", [("Host", host), ("User-Agent", _UA), ("Connection", "close")]), proxy=proxy)),
     ]
     for name, call in specs:
         if should_stop():
@@ -264,7 +305,7 @@ def _parser_probes(host, port, tls, agree_oversized, pause, should_stop):
             return
         if pause:
             time.sleep(pause)
-        a = _get(host, port, tls, "/", extra=[("X-Wstg-Big", "A" * n)])
+        a = _get(host, port, tls, "/", extra=[("X-Wstg-Big", "A" * n)], proxy=proxy)
         last = (n, a)
         if a.status is None or a.status >= 400:
             yield Finding("parser", "oversized-header", "info",
@@ -327,7 +368,7 @@ def run(args) -> int:
         if args.pause and pos > 1:
             time.sleep(args.pause)
         if n <= len(cands):
-            f = probe_normalize(host, port, tls, cands[n - 1], args.pause, should_stop)
+            f = probe_normalize(host, port, tls, cands[n - 1], args.pause, should_stop, args.proxy)
             print(f"\n[{pos}/{len(chosen)}] #{n} normalize {f.name}", flush=True)
             if f.verdict != "info":
                 answered += 1
@@ -336,7 +377,7 @@ def run(args) -> int:
             print(f"    => {f.verdict}: {f.detail} [{f.sent} requests]", flush=True)
         else:
             print(f"\n[{pos}/{len(chosen)}] #{n} parser battery", flush=True)
-            for f in _parser_probes(host, port, tls, args.agree_oversized, args.pause, should_stop):
+            for f in _parser_probes(host, port, tls, args.agree_oversized, args.pause, should_stop, args.proxy):
                 answered += 1
                 if f.verdict == "SUSPECTED-parser":
                     suspected += 1
@@ -362,6 +403,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--all", action="store_true", help="probe every candidate and the parser battery")
     ap.add_argument("--max", type=int, default=MAX_PATHS, help="candidate paths at most")
     ap.add_argument("--pause", type=float, default=0, help="seconds between requests")
+    ap.add_argument("--proxy", default="", help="HTTP proxy URL; raw bytes tunnel through it "
+                    "with CONNECT so they reach the origin unchanged (a raw socket ignores "
+                    "http_proxy, so the proxy must be passed here)")
     ap.add_argument("--stop-file", help="stop gracefully as soon as this file exists")
     ap.add_argument("--agree", action="store_true", help="confirm the owner agreed (sends raw/malformed requests)")
     ap.add_argument("--agree-oversized", action="store_true",

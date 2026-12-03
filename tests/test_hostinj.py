@@ -39,6 +39,21 @@ def test_variants_keep_a_real_host():
     assert "x-forwarded-host" in labels and "duplicate-host" in labels and "absolute-uri" in labels
 
 
+def test_all_variants_failing_to_connect_is_not_a_clean_pass(monkeypatch):
+    # every forged request times out: the path must not read as "clean" (a pass to the judge).
+    monkeypatch.setattr(hostinj, "send",
+                        lambda *a, **k: hostinj.Answer(None, error="timed out"))
+    f = hostinj.probe_path("h.test", 443, True, "/", "mark.example", 0, lambda: False)
+    assert f.verdict == "info" and "no variant answered" in f.detail
+
+
+def test_a_reachable_path_with_no_reflection_is_clean(monkeypatch):
+    monkeypatch.setattr(hostinj, "send",
+                        lambda *a, **k: hostinj.Answer(200, [], "nothing forged here"))
+    f = hostinj.probe_path("h.test", 443, True, "/", "mark.example", 0, lambda: False)
+    assert f.verdict == "clean"
+
+
 def test_reflection_in_location_detected(capsys):
     class App(_Base):
         def do_GET(self):

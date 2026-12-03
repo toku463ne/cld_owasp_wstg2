@@ -632,6 +632,25 @@ read `auth-pages` now go through it (`{ev:auth-pages}/stdout.txt` -> `wstg-authp
 longer reported as a login/registration form. Tests: `tests/test_authpages.py`, catalog guards in
 `tests/test_catalog.py`.
 
+### Raw-socket probes go through the proxy with CONNECT (2026-12-04): delivered
+`raw-request-tests` (`wstg-raw`) and `host-header-tests` (`wstg-host`) send malformed/forged
+bytes over a **raw socket** (http.client would normalise them away), and a raw socket does not
+honour `http_proxy`/`https_proxy`. On a target reachable only through `WSTG_HTTP_PROXY` (the
+urllib/curl probes use it automatically) every raw connect timed out ("canonical: connect: timed
+out"), so the collections failed although they had worked when direct egress was allowed. Added
+`rawreq._connect(host, port, tls, timeout, proxy)`: with a proxy it opens an HTTP **CONNECT**
+tunnel (the only way raw bytes survive a proxy - a forwarding proxy would re-parse and normalise
+them, defeating the probe; Basic `Proxy-Authorization` when the URL carries credentials), then
+does the TLS handshake to the real host over the tunnel. `wstg-raw`, `wstg-host` and `wstg-ws`
+(the WebSocket handshake, also a raw socket) gained a `--proxy` option, wired from the catalog as
+`proxy_args: [--proxy, "{proxy_url}"]`; `hostinj` and `ws` reuse `_connect`. `wstg-ws` binds the
+proxy into its injectable `_handshake` with `functools.partial`, so the test seam is unchanged.
+Also fixed a correctness bug surfaced by the same failure: `hostinj.probe_path` returned **clean**
+(a pass to the judge) even when every forged variant failed to connect; it now returns **info**
+("no variant answered") so a path that never reached the server is not read as clean, and the run
+reports exit 4 (failed) when nothing answered. Tests: `test_rawreq.py` (CONNECT tunnel + refused
+CONNECT), `test_hostinj.py` (all-timeout is not clean), catalog guards unchanged.
+
 ### Active probe with nothing to probe is a clean pass, not a failed collection (2026-12-04): delivered
 `client-redirect-tests` was recorded as **failed** on a target whose crawl had no
 redirect-controlling parameter: the catalog collects the self-driving probes with `--all`, and

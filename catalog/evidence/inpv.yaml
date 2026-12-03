@@ -331,7 +331,8 @@ evidence:
     level: active
     inputs: [katana-crawl]
     argv: [wstg-raw, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
-           --all, --agree, "{pause_args}"]
+           --all, --agree, "{proxy_args}", "{pause_args}"]
+    proxy_args: [--proxy, "{proxy_url}"]
     pause_args: [--pause, "{pause}"]
     est: 60
     timeout: 600
@@ -350,7 +351,8 @@ evidence:
     mutating: true
     inputs: [katana-crawl]
     argv: [wstg-host, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
-           --all, --agree, "{pause_args}"]
+           --all, --agree, "{proxy_args}", "{pause_args}"]
+    proxy_args: [--proxy, "{proxy_url}"]
     pause_args: [--pause, "{pause}"]
     est: 60
     timeout: 600

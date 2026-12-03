@@ -25,17 +25,16 @@ from __future__ import annotations
 
 import argparse
 import base64
-import os
+import functools
 import re
 import secrets
-import socket
-import ssl
 import sys
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import reflect as reflmod
+from .rawreq import _connect   # CONNECT-tunnel socket, so the handshake survives a proxy
 
 _WS_RE = re.compile(r"""wss?://[^\s"'<>)\\]+""", re.I)
 SUFFIXES = {".js", ".mjs", ".html", ".htm"}
@@ -69,7 +68,7 @@ def find_endpoints(assets: Path | None, host: str, extra: list[str]) -> list[str
     return out[:MAX_ENDPOINTS]
 
 
-def _handshake(ws_url: str, origin: str, cookie: str, timeout: float = 8.0) -> dict:
+def _handshake(ws_url: str, origin: str, cookie: str, timeout: float = 8.0, proxy: str = "") -> dict:
     """Open a WebSocket handshake and report the status line. Injected in tests."""
     u = urlsplit(ws_url)
     secure = u.scheme == "wss"
@@ -88,12 +87,7 @@ def _handshake(ws_url: str, origin: str, cookie: str, timeout: float = 8.0) -> d
     req = ("\r\n".join(lines) + "\r\n\r\n").encode()
     sock = None
     try:
-        sock = socket.create_connection((host, port), timeout)
-        if secure:
-            ctx = ssl.create_default_context()
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
-            sock = ctx.wrap_socket(sock, server_hostname=host)
+        sock = _connect(host, port, secure, timeout, proxy)
         sock.sendall(req)
         data = sock.recv(4096).decode("latin-1", "replace")
         status = 0
@@ -163,6 +157,8 @@ def run(args, handshake=_handshake) -> int:
 
     forged = f"https://wsorigin{secrets.token_hex(3)}.example"
     stop = Path(args.stop_file) if args.stop_file else None
+    proxy = getattr(args, "proxy", "")
+    hs = functools.partial(handshake, proxy=proxy) if proxy else handshake
     print(f"# forged Origin {forged} (non-resolving); handshake only, nothing sent on the socket.")
     danger = errors = 0
     for pos, url in enumerate(endpoints, 1):
@@ -171,7 +167,7 @@ def run(args, handshake=_handshake) -> int:
             break
         if args.pause and pos > 1:
             time.sleep(args.pause)
-        verdict, flags = probe(url, forged, cookie, handshake)
+        verdict, flags = probe(url, forged, cookie, hs)
         if verdict.startswith("error"):
             errors += 1
         elif verdict == "SUSPECTED-websocket":
@@ -201,6 +197,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--list", action="store_true", help="list endpoints, connect to none")
     ap.add_argument("--all", action="store_true", help="probe every endpoint")
     ap.add_argument("--pause", type=float, default=0, help="seconds between endpoints")
+    ap.add_argument("--proxy", default="", help="HTTP proxy URL; the handshake tunnels through "
+                    "it with CONNECT (a raw socket ignores http_proxy, so pass the proxy here)")
     ap.add_argument("--stop-file", help="stop gracefully as soon as this file exists")
     return run(ap.parse_args(argv))
 

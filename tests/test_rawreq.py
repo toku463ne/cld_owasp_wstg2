@@ -1,6 +1,7 @@
 """Raw/malformed request probe (WSTG-INPV-16 step 2) against loopback apps."""
 from __future__ import annotations
 
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -125,6 +126,62 @@ def test_oversized_runs_only_when_opted_in(tmp_path, capsys):
         assert "oversized-header" in out and "needs --agree-oversized" not in out
     finally:
         srv.shutdown()
+
+
+# ---- proxy CONNECT tunnel ----------------------------------------------------------
+
+def _connect_proxy(reply_200=True, backend_status=b"HTTP/1.1 418 Teapot\r\nContent-Length: 0\r\n\r\n"):
+    """A one-shot HTTP proxy: read the CONNECT line, answer, then (on 200) read the tunnelled
+    raw request and send a canned backend response over the same socket. Records the CONNECT
+    target so the test can assert the real host:port was requested, not the proxy's."""
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    seen = {}
+
+    def handle():
+        conn, _ = srv.accept()
+        with conn:
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                b = conn.recv(1024)
+                if not b:
+                    return
+                buf += b
+            seen["connect"] = buf.split(b"\r\n", 1)[0].decode()
+            if not reply_200:
+                conn.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+                return
+            conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            # the tunnelled raw request arrives next; reply with the canned backend status
+            conn.recv(4096)
+            conn.sendall(backend_status)
+
+    threading.Thread(target=handle, daemon=True).start()
+    return srv, seen
+
+
+def test_send_raw_tunnels_through_a_connect_proxy():
+    proxy, seen = _connect_proxy()
+    try:
+        proxy_url = f"http://127.0.0.1:{proxy.getsockname()[1]}"
+        a = rawreq.send_raw("origin.test", 80, False, b"GET / HTTP/1.1\r\nHost: origin.test\r\n\r\n",
+                            proxy=proxy_url)
+        assert a.status == 418                              # the canned backend response came back
+        assert seen["connect"] == "CONNECT origin.test:80 HTTP/1.1"   # tunnel to the real target
+    finally:
+        proxy.close()
+
+
+def test_send_raw_reports_a_refused_connect():
+    proxy, _ = _connect_proxy(reply_200=False)
+    try:
+        proxy_url = f"http://127.0.0.1:{proxy.getsockname()[1]}"
+        a = rawreq.send_raw("origin.test", 80, False, b"GET / HTTP/1.1\r\n\r\n", proxy=proxy_url)
+        assert a.status is None and "CONNECT refused" in a.error
+    finally:
+        proxy.close()
 
 
 # ---- guards ------------------------------------------------------------------------
