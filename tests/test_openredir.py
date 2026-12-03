@@ -100,6 +100,20 @@ def test_agree_required(tmp_path, capsys):
         srv.shutdown()
 
 
+def test_all_with_no_redirect_input_is_a_clean_pass(tmp_path, capsys):
+    # the crawl has a URL but no redirect-controlling parameter: --all has nothing to
+    # probe. That is a complete collection (exit 0), not a usage error (exit 2).
+    srv = _serve(SafeApp)
+    base = f"http://127.0.0.1:{srv.server_port}"
+    kat = _katana(tmp_path, base, "/articles?theme=dark&page=2")
+    try:
+        assert o.main(["--base", base + "/", "--katana", kat, "--all", "--agree"]) == 0
+        out = capsys.readouterr().out
+        assert "0 redirect input(s)" in out and "nothing to probe" in out
+    finally:
+        srv.shutdown()
+
+
 def test_list_sends_nothing(tmp_path, capsys):
     srv = _serve(SafeApp)
     base = f"http://127.0.0.1:{srv.server_port}"

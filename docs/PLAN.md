@@ -632,6 +632,21 @@ read `auth-pages` now go through it (`{ev:auth-pages}/stdout.txt` -> `wstg-authp
 longer reported as a login/registration form. Tests: `tests/test_authpages.py`, catalog guards in
 `tests/test_catalog.py`.
 
+### Active probe with nothing to probe is a clean pass, not a failed collection (2026-12-04): delivered
+`client-redirect-tests` was recorded as **failed** on a target whose crawl had no
+redirect-controlling parameter: the catalog collects the self-driving probes with `--all`, and
+with zero discovered candidates `set(range(1, 0 + 1))` is empty, so the probe fell into the
+"give --request N or --all" usage branch and returned exit 2 (not in the evidence's
+`ok_exit_codes`, so failed). But "the crawl was read and had no input to probe" is a complete,
+clean result, not a usage error. Every self-discovering probe now returns exit 0 with a
+`# nothing to probe ...` verdict when `--all` finds no candidate, so the collection is recorded
+complete: `openredir`, `ssrf`, `inject`, `errh`, `xxe`, `hostinj`, `rawreq`, `busl`, `busl3`,
+`cres`, `clickjack`, `domxss`, `pmsg_confirm`, `xssi_confirm`, `reflect`, `forge`. The
+agree-gate and out-of-range checks are unchanged (they only follow a non-empty `chosen`). The
+exit-4 "nothing was read at all, collect the crawl first" probes (`cors`, `htmli`, `cssi`, `ws`,
+`flash`, `pmsg`) keep their precondition semantics. Test: `test_openredir.py`
+`test_all_with_no_redirect_input_is_a_clean_pass`.
+
 ### Context caching for `wstg ai-run` (owner request, 2026-12-02): delivered
 A full run cost about USD 27 for one target, because many tests each sent the same big
 evidence (har-browse, katana-crawl) at the full input price. The owner chose context caching

@@ -175,6 +175,9 @@ def run(args) -> int:
         return 0
 
     chosen = set(range(1, len(cands) + 1)) if args.all else set(args.request)
+    if args.all and not chosen:
+        print("\n# nothing to probe: no candidate found in the crawl/HAR (see --list).", flush=True)
+        return 0
     if not chosen:
         print("give --request N (repeatable) or --all (see --list)", file=sys.stderr)
         return 2

@@ -579,6 +579,9 @@ def run_confirm(args, render=_render) -> int:
         return 0
 
     chosen = list(range(1, len(items) + 1)) if args.all else sorted(set(args.request))
+    if args.all and not chosen:
+        print("\n# nothing to confirm: no reflection candidate found (see --list).", flush=True)
+        return 0
     if not chosen:
         print("give --candidate N (repeatable) or --all", file=sys.stderr)
         return 2
