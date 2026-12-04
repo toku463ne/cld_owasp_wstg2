@@ -26,6 +26,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import catalog as catmod
@@ -51,6 +52,17 @@ NOT_COLLECTED = "not collected"
 
 class CompareError(Exception):
     pass
+
+
+@dataclass
+class Side:
+    """One side of a comparison: a target and a tag (tag_id 0 / name '' = no tag)."""
+    target: tmod.Target
+    tag_id: int
+    name: str
+    note: str
+    conditions: str
+    label: str      # for display in text (includes the target name when the two differ)
 
 
 # --------------------------------------------------------------------------
@@ -108,11 +120,16 @@ def _measure(version: evmod.Version) -> dict:
 
 def _tag_rows(db: dbmod.Database, target: tmod.Target, tag_id: int) -> dict[str, dict]:
     """{evidence id: {"complete": newest complete row, "failed": newest failed row newer
-    than it}} among the versions carrying one tag."""
+    than it}} among the versions of a side. tag_id 0 = no tag (every version of the target,
+    as the store reads it with no tag selected); otherwise the versions carrying that tag."""
+    if tag_id:
+        sql = ("SELECT v.* FROM evidence_versions v JOIN evidence_version_tags x ON x.version_id = v.id"
+               " WHERE v.target_id = ? AND x.tag_id = ? ORDER BY v.version")
+        args = (target.id, tag_id)
+    else:
+        sql, args = "SELECT * FROM evidence_versions WHERE target_id = ? ORDER BY version", (target.id,)
     out: dict[str, dict] = {}
-    for r in db.query(
-            "SELECT v.* FROM evidence_versions v JOIN evidence_version_tags x ON x.version_id = v.id"
-            " WHERE v.target_id = ? AND x.tag_id = ? ORDER BY v.version", (target.id, tag_id)):
+    for r in db.query(sql, args):
         d = out.setdefault(r["evidence_id"], {})
         d[r["status"]] = r
         if r["status"] == "complete":
@@ -126,10 +143,11 @@ def _side(store: evmod.Store, target: tmod.Target, eid: str, rows: dict) -> dict
     failed = rows.get("failed")
     if not row:
         if failed:
-            return {"state": "failed", "version": failed["version"], "created_at": failed["created_at"],
-                    "blocked": bool(failed["blocked"]), "blocked_note": failed["blocked_note"]}
-        return {"state": NOT_COLLECTED}
-    out = {"state": "collected", "version": row["version"], "created_at": row["created_at"],
+            return {"state": "failed", "target": target.name, "version": failed["version"],
+                    "created_at": failed["created_at"], "blocked": bool(failed["blocked"]),
+                    "blocked_note": failed["blocked_note"]}
+        return {"state": NOT_COLLECTED, "target": target.name}
+    out = {"state": "collected", "target": target.name, "version": row["version"], "created_at": row["created_at"],
            "blocked": bool(row["blocked"]), "blocked_note": row["blocked_note"],
            "failed_after": bool(failed)}
     v = store.load(target.name, eid, row["version"])
@@ -166,12 +184,14 @@ def _evidence_change(a: dict, b: dict, na: str, nb: str, active: bool) -> tuple[
     return "same", "same amount"
 
 
-def _groups(cat: catmod.Catalog, store: evmod.Store, target: tmod.Target, ra: dict, rb: dict,
-            na: str, nb: str) -> tuple[list[dict], dict, dict]:
-    """(evidence groups, {id: side a}, {id: side b})."""
+def _groups(cat: catmod.Catalog, store: evmod.Store, sa: "Side", sb: "Side",
+            ra: dict, rb: dict) -> tuple[list[dict], dict, dict]:
+    """(evidence groups, {id: side a}, {id: side b}). Each side is a (target, tag) pair;
+    the two targets may differ (same type)."""
+    na, nb = sa.label, sb.label
     groups = [
         {"key": "recon", "title": "Reconnaissance", "rows": [], "skipped": 0,
-         "note": "Automatic read-only evidence. Less found, or a block, under the second tag means "
+         "note": "Automatic read-only evidence. Less found, or a block, under the second side means "
                  "reconnaissance got harder."},
         {"key": "active", "title": "Active probes", "rows": [], "skipped": 0,
          "note": "Automatic evidence that sends active payloads or may change the target. Result words are "
@@ -182,11 +202,11 @@ def _groups(cat: catmod.Catalog, store: evmod.Store, target: tmod.Target, ra: di
     by = {g["key"]: g for g in groups}
     sides_a, sides_b = {}, {}
     for ev in cat.evidence.values():
-        if ev.target_type != target.type:
+        if ev.target_type != sa.target.type:
             continue
         key = "manual" if ev.kind != "auto" else ("active" if ev.level == "active" or ev.mutating else "recon")
-        a = _side(store, target, ev.id, ra.get(ev.id, {}))
-        b = _side(store, target, ev.id, rb.get(ev.id, {}))
+        a = _side(store, sa.target, ev.id, ra.get(ev.id, {}))
+        b = _side(store, sb.target, ev.id, rb.get(ev.id, {}))
         if a["state"] == NOT_COLLECTED and b["state"] == NOT_COLLECTED:
             by[key]["skipped"] += 1
             continue
@@ -201,7 +221,7 @@ def _groups(cat: catmod.Catalog, store: evmod.Store, target: tmod.Target, ra: di
 
 
 def _origin(sides_a: dict, sides_b: dict) -> dict:
-    """Public addresses by where they appear: in the evidence of both tags, of a only, of b only."""
+    """Public addresses by where they appear: in the evidence of both sides, of a only, of b only."""
     def index(sides: dict) -> dict[str, list[str]]:
         out: dict[str, list[str]] = {}
         for eid, s in sides.items():
@@ -267,13 +287,17 @@ def _test_change(sa: str, sb: str, blocked_a: list, blocked_b: list, na: str, nb
     return "changed", f"{sa} -> {sb}"
 
 
-def _tests(cat: catmod.Catalog, target: tmod.Target, db: dbmod.Database, ta: dict, tb: dict,
+def _tests(cat: catmod.Catalog, db: dbmod.Database, sa_side: "Side", sb_side: "Side",
            sides_a: dict, sides_b: dict) -> tuple[list[dict], int, dict, dict]:
-    va, vb = _verdicts(db, target, ta["id"]), _verdicts(db, target, tb["id"])
-    oa, ob = _overrides(db, target, ta["id"]), _overrides(db, target, tb["id"])
-    ra, rb = _reviews(db, target, ta["id"]), _reviews(db, target, tb["id"])
+    va = _verdicts(db, sa_side.target, sa_side.tag_id)
+    vb = _verdicts(db, sb_side.target, sb_side.tag_id)
+    oa = _overrides(db, sa_side.target, sa_side.tag_id)
+    ob = _overrides(db, sb_side.target, sb_side.tag_id)
+    ra = _reviews(db, sa_side.target, sa_side.tag_id)
+    rb = _reviews(db, sb_side.target, sb_side.tag_id)
     rows, untouched = [], 0
     captures = {eid for eid, _ in catmod.CAPTURE_KINDS.values()}
+    target = sa_side.target
     for test in cat.tests.values():
         sc = cat.scenarios.get(test.id)
         if target.type not in test.target_types or not sc or test.merged_into:
@@ -298,7 +322,7 @@ def _tests(cat: catmod.Catalog, target: tmod.Target, db: dbmod.Database, ta: dic
             x, y = va.get(test.id, {}).get(i, "-"), vb.get(test.id, {}).get(i, "-")
             if x != y:
                 steps.append({"step": i, "summary": sc.steps[i - 1].summary, "a": x, "b": y})
-        kind, text = _test_change(sa, sb, blocked_a, blocked_b, ta["name"], tb["name"])
+        kind, text = _test_change(sa, sb, blocked_a, blocked_b, sa_side.label, sb_side.label)
         rows.append({"id": test.id, "title": test.title, "a": sa, "b": sb,
                      "ai_a": ra.get(test.id, {}).get("overall", ""), "ai_b": rb.get(test.id, {}).get("overall", ""),
                      "blocked_a": blocked_a, "blocked_b": blocked_b, "steps": steps,
@@ -313,47 +337,69 @@ def _score(vector: str) -> dict | None:
     return {"score": s["score"], "severity": s["severity"], "vector": vector} if s else None
 
 
-def _findings(db: dbmod.Database, target: tmod.Target, ta: dict, tb: dict, ra: dict, rb: dict) -> dict:
-    """Recorded findings by tag, and the AI's proposals of both tags matched by kind and
-    subject (or title) with their CVSS."""
+def _key(f: dict) -> str:
+    if f.get("kind"):
+        return f"{f['kind']}|{(f.get('subject') or '').strip().lower()}"
+    return "title|" + (f.get("title") or "").strip().lower()
+
+
+def _recorded_findings(db: dbmod.Database, side: "Side") -> list[dict]:
+    """The target's findings that belong to a side: those carrying the side's tag, or all
+    of the target's findings for the no-tag side."""
     tags: dict[int, set[str]] = {}
     for r in db.query("SELECT x.finding_id, g.name FROM finding_tags x JOIN tags g ON g.id = x.tag_id"
-                      " JOIN findings f ON f.id = x.finding_id WHERE f.target_id = ?", (target.id,)):
+                      " JOIN findings f ON f.id = x.finding_id WHERE f.target_id = ?", (side.target.id,)):
         tags.setdefault(r["finding_id"], set()).add(r["name"])
-    rec = {"both": [], "only_a": [], "only_b": [], "neither": 0}
-    for f in db.query("SELECT * FROM findings WHERE target_id = ? ORDER BY id", (target.id,)):
-        mine = tags.get(f["id"], set())
-        item = {"id": f["id"], "test": f["test_id"], "title": f["title"], "status": f["status"],
-                "cvss": _score(f["cvss_vector"])}
-        in_a, in_b = ta["name"] in mine, tb["name"] in mine
-        if in_a and in_b:
-            rec["both"].append(item)
-        elif in_a:
-            rec["only_a"].append(item)
-        elif in_b:
-            rec["only_b"].append(item)
-        else:
-            rec["neither"] += 1
+    out = []
+    for f in db.query("SELECT * FROM findings WHERE target_id = ? ORDER BY id", (side.target.id,)):
+        if side.name and side.name not in tags.get(f["id"], set()):
+            continue
+        out.append({"id": f["id"], "target": side.target.name, "test": f["test_id"], "title": f["title"],
+                    "status": f["status"], "kind": f["kind"], "subject": f["subject"],
+                    "cvss": _score(f["cvss_vector"])})
+    return out
 
-    def key(f: dict) -> str:
-        if f.get("kind"):
-            return f"{f['kind']}|{(f.get('subject') or '').strip().lower()}"
-        return "title|" + (f.get("title") or "").strip().lower()
+
+def _findings(db: dbmod.Database, sa: "Side", sb: "Side", ra: dict, rb: dict) -> dict:
+    """Recorded findings split into reproduced-under-both / only-a / only-b, and the AI's
+    proposals of both sides matched by kind and subject (or title) with their CVSS. When the
+    two sides are the same target, a finding carrying both tags is "both" (same id); when the
+    targets differ, findings are matched across them by kind+subject (or title)."""
+    fa, fb = _recorded_findings(db, sa), _recorded_findings(db, sb)
+    rec = {"both": [], "only_a": [], "only_b": [], "neither": 0}
+    if sa.target.id == sb.target.id:
+        ids_b = {f["id"] for f in fb}
+        ids_a = {f["id"] for f in fa}
+        rec["both"] = [f for f in fa if f["id"] in ids_b]
+        rec["only_a"] = [f for f in fa if f["id"] not in ids_b]
+        rec["only_b"] = [f for f in fb if f["id"] not in ids_a]
+        tagged = {f["id"] for f in fa} | ids_b
+        rec["neither"] = db.one("SELECT COUNT(*) AS n FROM findings WHERE target_id = ?",
+                                (sa.target.id,))["n"] - len(tagged) if not sa.name and not sb.name else \
+            len(db.query("SELECT f.id FROM findings f WHERE f.target_id = ? AND f.id NOT IN"
+                         " (SELECT finding_id FROM finding_tags x JOIN tags g ON g.id = x.tag_id"
+                         "  WHERE g.name IN (?, ?))", (sa.target.id, sa.name, sb.name)))
+    else:
+        kb = {_key(f): f for f in fb}
+        ka = {_key(f): f for f in fa}
+        rec["both"] = [f for f in fa if _key(f) in kb]
+        rec["only_a"] = [f for f in fa if _key(f) not in kb]
+        rec["only_b"] = [f for f in fb if _key(f) not in ka]
 
     proposals = []
     for tid in sorted(set(ra) | set(rb)):
-        pa = {key(f): f for f in ra.get(tid, {}).get("findings", [])}
-        pb = {key(f): f for f in rb.get(tid, {}).get("findings", [])}
+        pa = {_key(f): f for f in ra.get(tid, {}).get("findings", [])}
+        pb = {_key(f): f for f in rb.get(tid, {}).get("findings", [])}
         for k in sorted(set(pa) | set(pb)):
-            fa, fb = pa.get(k), pb.get(k)
-            ca = _score(fa.get("cvss_vector", "")) if fa else None
-            cb = _score(fb.get("cvss_vector", "")) if fb else None
-            if fa and fb:
+            fa_, fb_ = pa.get(k), pb.get(k)
+            ca = _score(fa_.get("cvss_vector", "")) if fa_ else None
+            cb = _score(fb_.get("cvss_vector", "")) if fb_ else None
+            if fa_ and fb_:
                 change = "same" if (ca or {}).get("score") == (cb or {}).get("score") else "cvss changed"
             else:
-                change = f"only under {ta['name']}" if fa else f"only under {tb['name']}"
-            proposals.append({"test": tid, "title": (fa or fb).get("title", ""), "in_a": bool(fa), "in_b": bool(fb),
-                              "cvss_a": ca, "cvss_b": cb, "change": change})
+                change = f"only under {sa.label}" if fa_ else f"only under {sb.label}"
+            proposals.append({"test": tid, "title": (fa_ or fb_).get("title", ""), "in_a": bool(fa_),
+                              "in_b": bool(fb_), "cvss_a": ca, "cvss_b": cb, "change": change})
     proposals.sort(key=lambda p: (p["change"] == "same", p["test"], p["title"]))
     return {"recorded": rec, "proposals": proposals}
 
@@ -381,17 +427,21 @@ def _models(store: evmod.Store, target: tmod.Target, tag: str) -> set[str]:
     return {str(v) for v in data.values()} if isinstance(data, dict) else set()
 
 
-def _warnings(db: dbmod.Database, store: evmod.Store, target: tmod.Target, ta: dict, tb: dict,
+def _warnings(db: dbmod.Database, store: evmod.Store, sa: "Side", sb: "Side",
               groups: list[dict], ra: dict, rb: dict) -> list[str]:
     out = []
-    na, nb = ta["name"], tb["name"]
+    na, nb = sa.label, sb.label
+    if sa.target.id != sb.target.id:
+        out.append(f"The two sides are different targets ({sa.target.name} and {sb.target.name}). "
+                   "They are taken to be the same web server reached through two host names; a difference "
+                   "may come from the server treating the host names differently, not only from the WAF/CDN.")
 
-    def modes(name: str) -> set[str]:
+    def modes(side: "Side") -> set[str]:
         return {r["mode"] for r in db.query(
             "SELECT DISTINCT mode FROM jobs WHERE target_id = ? AND tag = ? AND evidence_id = '' AND stale = 0"
-            " AND status = 'done'", (target.id, name))}
+            " AND status = 'done'", (side.target.id, side.name))}
 
-    ma, mb = modes(na), modes(nb)
+    ma, mb = modes(sa), modes(sb)
     label = {"light": "Recon (light)", "full": "Recon (full)", "active": "Active probes"}
     for m in ("light", "full", "active"):
         if (m in ma) != (m in mb):
@@ -404,10 +454,10 @@ def _warnings(db: dbmod.Database, store: evmod.Store, target: tmod.Target, ta: d
         one = [r["id"] for r in g["rows"] if (r["a"]["state"] == NOT_COLLECTED) != (r["b"]["state"] == NOT_COLLECTED)]
         if one:
             more = f", and {len(one) - 8} more" if len(one) > 8 else ""
-            out.append(f"{g['title']}: {len(one)} evidence collected under one tag only "
+            out.append(f"{g['title']}: {len(one)} evidence collected on one side only "
                        f"({', '.join(one[:8])}{more}); they cannot be compared.")
     if ra and rb:
-        xa, xb = _models(store, target, na), _models(store, target, nb)
+        xa, xb = _models(store, sa.target, sa.name), _models(store, sb.target, sb.name)
         if xa and xb and xa != xb:
             out.append(f"The AI reviews were written by different models: {', '.join(sorted(xa))} under {na}, "
                        f"{', '.join(sorted(xb))} under {nb}. Verdict changes may come from the model.")
@@ -424,19 +474,42 @@ def _warnings(db: dbmod.Database, store: evmod.Store, target: tmod.Target, ta: d
 # The comparison
 
 
+def _resolve(db: dbmod.Database, target: tmod.Target, tag: str, cross: bool) -> "Side":
+    """A side of a comparison. `tag` '' or '-' means the no-tag state (tag id 0, every
+    version, as the store reads it with no tag selected); otherwise a tag of `target`."""
+    if tag in ("", "-", None):
+        name, note, conditions, tag_id = "", "", "", 0
+    else:
+        try:
+            row = tagmod.need(db, target, tag)
+        except tagmod.TagError as e:
+            raise CompareError(str(e)) from None
+        name, note, conditions, tag_id = row["name"], row["note"], row["conditions"], row["id"]
+    disp = name or "no tag"
+    label = f"{target.name}/{disp}" if cross else disp
+    return Side(target=target, tag_id=tag_id, name=name, note=note, conditions=conditions, label=label)
+
+
 def build(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store,
-          target: tmod.Target, a: str, b: str) -> dict:
-    """Compare `target` under tag `a` (the reference, e.g. cf-off) and tag `b`."""
-    try:
-        ta, tb = tagmod.need(db, target, a), tagmod.need(db, target, b)
-    except tagmod.TagError as e:
-        raise CompareError(str(e)) from None
-    if ta["id"] == tb["id"]:
-        raise CompareError("choose two different tags")
-    groups, sides_a, sides_b = _groups(cat, store, target, _tag_rows(db, target, ta["id"]),
-                                       _tag_rows(db, target, tb["id"]), ta["name"], tb["name"])
-    tests, untouched, ra, rb = _tests(cat, target, db, ta, tb, sides_a, sides_b)
-    findings = _findings(db, target, ta, tb, ra, rb)
+          a_target: tmod.Target, a: str = "", b: str = "", b_target: tmod.Target | None = None) -> dict:
+    """Compare one web server under two conditions. The reference side is `a_target` under
+    tag `a`; the other side is `b_target` (default `a_target`) under tag `b`. A tag of '' or
+    '-' means the no-tag state - so reconnaissance collected before tags existed, or on a
+    second host name that was never tagged, is used as it is. The two targets must be the
+    same type (both FQDN or both domain); they are taken to be the same web server reached
+    through two host names."""
+    b_target = b_target or a_target
+    if a_target.type != b_target.type:
+        raise CompareError(f"{a_target.name} is a {a_target.type} target and {b_target.name} is "
+                           f"a {b_target.type} target; compare two targets of the same type")
+    cross = a_target.id != b_target.id
+    sa, sb = _resolve(db, a_target, a, cross), _resolve(db, b_target, b, cross)
+    if sa.target.id == sb.target.id and sa.tag_id == sb.tag_id:
+        raise CompareError("choose two different conditions (a different tag, or a different target)")
+    groups, sides_a, sides_b = _groups(cat, store, sa, sb, _tag_rows(db, sa.target, sa.tag_id),
+                                       _tag_rows(db, sb.target, sb.tag_id))
+    tests, untouched, ra, rb = _tests(cat, db, sa, sb, sides_a, sides_b)
+    findings = _findings(db, sa, sb, ra, rb)
     origin = _origin(sides_a, sides_b)
     for sides in (sides_a, sides_b):                 # sets are not JSON; the origin section holds them
         for s in sides.values():
@@ -460,10 +533,11 @@ def build(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Sto
         "top_cvss_a": top(rec["both"] + rec["only_a"]), "top_cvss_b": top(rec["both"] + rec["only_b"]),
         "origin_both": len(origin["both"]),
     }
-    return {"target": target.name, "type": target.type, "a": ta["name"], "b": tb["name"],
-            "note_a": ta["note"], "note_b": tb["note"],
-            "conditions_a": ta["conditions"], "conditions_b": tb["conditions"], "generated_at": dbmod.utcnow(),
-            "warnings": _warnings(db, store, target, ta, tb, groups, ra, rb),
+    return {"target": a_target.name, "type": a_target.type, "a": sa.label, "b": sb.label,
+            "target_a": sa.target.name, "target_b": sb.target.name, "cross": cross,
+            "note_a": sa.note, "note_b": sb.note,
+            "conditions_a": sa.conditions, "conditions_b": sb.conditions, "generated_at": dbmod.utcnow(),
+            "warnings": _warnings(db, store, sa, sb, groups, ra, rb),
             "summary": summary, "groups": groups, "origin": origin, "tests": tests, "findings": findings}
 
 

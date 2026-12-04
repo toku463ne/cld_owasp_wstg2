@@ -313,9 +313,22 @@ def cmd_tag_set(args) -> int:
 def cmd_compare(args) -> int:
     import json
     from . import compare as cmpmod
-    r, t = _tag_target(args)
+    from . import targets as tmod
+    r = _runner(_cfg())
+    t = tmod.get(r.db, args.target)
+    if not t:
+        raise config.ConfigError(f"no such target: {args.target}")
+    bt = t
+    if args.with_target:
+        bt = tmod.get(r.db, args.with_target)
+        if not bt:
+            raise config.ConfigError(f"no such target: {args.with_target}")
+    # a/b are tag names; "-" means the no-tag state (evidence collected before tags, or on a
+    # second host name that was never tagged).
+    a = "" if args.a == "-" else args.a
+    b = "" if args.b == "-" else args.b
     try:
-        data = cmpmod.build(r.cfg, r.db, r.cat, r.store, t, args.a, args.b)
+        data = cmpmod.build(r.cfg, r.db, r.cat, r.store, t, a, b, b_target=bt)
     except cmpmod.CompareError as e:
         raise config.ConfigError(str(e)) from None
     text = cmpmod.to_markdown(data) if args.format == "md" else json.dumps(data, indent=2, ensure_ascii=False) + "\n"
@@ -718,10 +731,14 @@ def build_parser() -> argparse.ArgumentParser:
                         "instead of the selected tag's - the 'known attack surface' run after a WAF/CDN is added")
     s.set_defaults(func=cmd_collect)
 
-    s = sub.add_parser("compare", help="compare a target under two tags (evidence, blocks, verdicts, AI reviews, findings)")
-    s.add_argument("target")
-    s.add_argument("a", help="the reference tag, e.g. cf-off")
-    s.add_argument("b", help="the tag compared with it, e.g. cf-on")
+    s = sub.add_parser("compare", help="compare one web server under two conditions "
+                       "(evidence, WAF/CDN blocks, origin exposure, verdicts, AI reviews, findings)")
+    s.add_argument("target", help="the reference target")
+    s.add_argument("a", help="the reference tag, e.g. cf-off ('-' = no tag)")
+    s.add_argument("b", help="the tag compared with it, e.g. cf-on ('-' = no tag)")
+    s.add_argument("--with", dest="with_target", metavar="TARGET",
+                   help="put the compared side on this target instead (a second host name for the same web "
+                        "server); its condition is the b tag")
     s.add_argument("--format", choices=("md", "json"), default="md")
     s.add_argument("--out", help="write to this file instead of the terminal")
     s.set_defaults(func=cmd_compare)

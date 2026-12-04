@@ -21,6 +21,7 @@ Last updated: 2026-12-04
 | T1 | Tags | **Done** | Tags on evidence versions, selected tag per target, `latest` follows it, per-tag skip, web + CLI |
 | T2 | Verdicts and AI reviews per tag; "blocked" result | **Done** | Per-tag judgement state and `_ai` folder, finding tags, `edge.py` block detection, pass refused on blocked evidence |
 | T3 | Compare tab | **Done** | `compare.py`, Compare tab, `wstg compare`, Markdown / JSON export |
+| T3b | Compare across two host names | **Done** | two different same-type targets as the two sides (reuse a CDN-less host's evidence); findings matched by kind+subject |
 | T4 | Probes reading another tag's recon; run conditions | **Done** | `--inputs-from TAG`, `tags.conditions`; origin-direct run deferred (recorded in conditions for now) |
 
 ### Tags and comparison of two conditions (owner request, 2026-12-04): T1 delivered
@@ -92,9 +93,13 @@ Delivered in T2:
 - Tests: `tests/test_edge.py`, more in `tests/test_tags.py` and `tests/test_ai_review.py`.
 
 Delivered in T3:
-- `src/wstg/compare.py`: `build(cfg, db, cat, store, target, a, b)` reads both tags by tag id
-  (it does not change the selected tag) and returns one JSON-ready dict, used by the Compare tab,
-  `wstg compare` and the export (`to_markdown`).
+- `src/wstg/compare.py`: `build(cfg, db, cat, store, a_target, a, b, b_target=None)` reads both
+  sides by (target, tag id) without changing the selected tag and returns one JSON-ready dict, used
+  by the Compare tab, `wstg compare` and the export (`to_markdown`). A side is a `Side` (target +
+  tag; tag id 0 / name '' = no tag). The two sides may be two tags of one target or two different
+  same-type targets - two host names for the same web server - so evidence already collected on a
+  CDN-less name (often untagged) is reused as it is; findings are matched by kind+subject across two
+  targets, and a warning notes the two host names may be served differently.
 - Evidence, in three groups (reconnaissance / active probes / manual and Tools-tab results), each
   ID with the newest version carrying each tag: collected / failed / not collected, blocked, text
   lines, files, bytes, and the probes' result words (`SUSPECTED-*`, `CONFIRMED-*`, `REFLECTED-*`,
@@ -874,7 +879,7 @@ over a lower attachment cap or a batch run.
 
 ### Open items carried forward
 - Tags (T1): a Tools-tab probe that is still running when the tag is switched stores its result under the new tag (only collection jobs block the switch); stop running probes before switching. A tag cannot be renamed or deleted yet. The Tools-tab pages show the last run of a probe whatever tag it ran under.
-- Compare (T3): the amount measure is generic (lines, files, result words); a per-tool count (URLs of a crawl, open ports, ffuf hits) can be added where the generic one is not telling enough. The comparison is per target: an FQDN target does not include its domain target's evidence (compare the domain target, which has its own tags). The AI model is known only for `wstg ai-run`; for uploaded answers the warning asks the tester to check. Answers written by ai-run before this change have no model recorded.
+- Compare (T3/cross-target): across two targets the findings are matched by kind+subject (or title); a finding with no kind on one side and a kind on the other will not match. The step-verdict and status computation uses the catalogue's step count; both targets must be the same type. The amount measure is generic (lines, files, result words); a per-tool count (URLs of a crawl, open ports, ffuf hits) can be added where the generic one is not telling enough. The comparison is per target: an FQDN target does not include its domain target's evidence (compare the domain target, which has its own tags). The AI model is known only for `wstg ai-run`; for uploaded answers the warning asks the tester to check. Answers written by ai-run before this change have no model recorded.
 - Blocked (T2): blocks are seen only where the answer is visible - the tool's own senders (`entrypoints.fetch`, `replay.send`) and stored output that holds headers or bodies. Not seen yet: tools that print status codes only (ffuf JSON, nmap), the raw-socket senders (`rawreq`, `hostinj`, `ws`), `openredir._fetch`, `cryp._request`, and the headless-browser probes unless the page text is stored. Check the signatures against the real block pages of the lab once it is behind the CDN, and extend. A test whose steps rest on blocked evidence stays `started` (no "blocked" verdict); T3 shows it as blocked in the comparison.
 - Tags: before the lab is put behind the CDN, check with the owner whether the lab can be reset between the two runs (state-changing probes run twice).
 - Check on Kali: katana `-sr -srd` (store responses) and the responses folder layout; gitleaks package and `detect --no-git --redact --report-format json` output fields (RuleID, File, StartLine, Match); the jump host (Ubuntu 24.04) with real whois/traceroute/nmap/sslscan; RDAP for the target's TLD; the proxy options of each tool (openssl, testssl, whatweb, nikto, ffuf, katana, subfinder, wafw00f) behind the real proxy; Kali package names in `catalog/tools.yaml` (katana, padbuster, theharvester); browser clipboard paste into the capture box, the worker with real tools against a lab target (tool options such as katana `-ct`), backup.

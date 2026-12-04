@@ -164,13 +164,21 @@ address, proxy, WAF/CDN settings, whether the run went to the origin directly). 
 comparison header so a difference between two tags is read with its context.
 
 **Compare.** The *Compare* tab (or `uv run wstg compare TARGET cf-off cf-on [--out FILE]`) shows two
-tags side by side: per evidence what each tag holds and whether it was blocked, the public IP
-addresses that the evidence of both tags contains (an origin address still visible behind the CDN
-is a way around it), the status and step verdicts of each test with the AI's overall verdict, and
-the findings by tag. Tests are sorted by what the change means: new failures, failing under both
-(the application needs the fix), blocked by the WAF/CDN (mitigated, not fixed), fail to pass.
-Warnings say when the two sides were not made the same way (recon mode, AI model, evidence under
-one tag only). *Download Markdown / JSON* saves the comparison as a file.
+conditions side by side: per evidence what each side holds and whether it was blocked, the public
+IP addresses that the evidence of both sides contains (an origin address still visible behind the
+CDN is a way around it), the status and step verdicts of each test with the AI's overall verdict,
+and the findings. Tests are sorted by what the change means: new failures, failing under both (the
+application needs the fix), blocked by the WAF/CDN (mitigated, not fixed), fail to pass. Warnings
+say when the two sides were not made the same way (recon mode, AI model, evidence on one side only).
+*Download Markdown / JSON* saves it as a file.
+
+A condition is a (target, tag) pair. The two sides can be two tags of one target, **or two
+different host names that point at the same web server** - for example a CDN-less name whose
+evidence was already collected (pick *no tag* on both sides, and the second host with *compared
+with*), and a name behind the CDN. On the CLI that is
+`uv run wstg compare nocdn.example.com - - --with cdn.example.com` (a tag of `-` means no tag).
+Across two targets the findings are matched by kind and subject; a warning notes that a difference
+may come from the server treating the two host names differently, not only from the CDN.
 
 **Blocked by a WAF/CDN.** When requests of a collection or probe are answered by a WAF or CDN (a
 block or challenge page) instead of the target, the evidence version is marked *blocked* (a chip on
@@ -306,7 +314,7 @@ uv run wstg tools-check --remote          # tools on the jump host of WSTG_DIREC
 uv run wstg worker [--once]               # run queued automatic evidence jobs (systemd: wstg2-worker)
 uv run wstg collect TARGET [--mode light|full] [--evidence ID [--force]] [--run]   # queue (or with --run, run now) a collection
 uv run wstg collect TARGET --tag NAME ...                # select the tag first, then collect under it
-uv run wstg compare TARGET TAG1 TAG2 [--format md|json] [--out FILE]   # two tags side by side (also the Compare tab)
+uv run wstg compare TARGET TAG1 TAG2 [--with TARGET2] [--format md|json] [--out FILE]   # two conditions side by side (tag '-' = no tag; --with = a second host name)
 uv run wstg collect TARGET --mode active --inputs-from TAG --agree --run   # Active probes read another tag's recon
 uv run wstg tag-conditions TARGET NAME TEXT             # record a tag's run conditions
 uv run wstg tag-list TARGET                              # tags of a target (* = selected)

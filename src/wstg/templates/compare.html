@@ -2,8 +2,8 @@
 {% block title %}Compare · {{ target.name }}{% endblock %}
 {% macro side(s, name) %}
 {%- if s.state == 'not collected' %}<span class="muted">not collected</span>
-{%- elif s.state == 'failed' %}<a href="{{ url_for('evidence_page', name=target.name, eid=name, v=s.version) }}">v{{ s.version }}</a> <span class="status s-fail">failed</span>{% if s.blocked %} <span class="chip warn" title="{{ s.blocked_note }}">blocked</span>{% endif %}
-{%- else %}<a href="{{ url_for('evidence_page', name=target.name, eid=name, v=s.version) }}">v{{ s.version }}</a>
+{%- elif s.state == 'failed' %}<a href="{{ url_for('evidence_page', name=s.target, eid=name, v=s.version) }}">v{{ s.version }}</a> <span class="status s-fail">failed</span>{% if s.blocked %} <span class="chip warn" title="{{ s.blocked_note }}">blocked</span>{% endif %}
+{%- else %}<a href="{{ url_for('evidence_page', name=s.target, eid=name, v=s.version) }}">v{{ s.version }}</a>
   <span class="muted small">{{ s.created_at[:10] }}</span>{% if s.blocked %} <span class="chip warn" title="{{ s.blocked_note }}">blocked</span>{% endif %}<br>
   <span class="small">{{ s.lines }} lines · {{ s.files }} files</span>
   {%- for k, v in s.flags | dictsort %}<br><span class="small"><code>{{ k }}</code> {{ v }}</span>{% endfor %}
@@ -16,15 +16,22 @@
   <p class="muted">Shows the target under two conditions side by side: what reconnaissance found, what the active probes
   found, the test verdicts and AI reviews, and the findings. Evidence a tag has no version of is shown as
   <b>not collected</b>; it is never filled from the other tag. The first tag is the reference.</p>
-  {% if names | length < 2 %}
-  <p>This target has {{ names | length }} tag(s). <a href="{{ url_for('tags_page', name=target.name) }}">Add tags</a> and collect under each to compare.</p>
+  {% if names | length < 2 and not others %}
+  <p>This target has {{ names | length }} tag(s) and there is no other {{ target.type }} target.
+    <a href="{{ url_for('tags_page', name=target.name) }}">Add tags</a> and collect under each, or add a second
+    {{ target.type }} target for the same web server, to compare.</p>
   {% else %}
   <form method="get" action="{{ url_for('compare_tab', name=target.name) }}">
-    <label>Reference <select name="a">{% for n in names %}<option {{ 'selected' if n == a }}>{{ n }}</option>{% endfor %}</select></label>
-    <label>compared with <select name="b">{% for n in names %}<option {{ 'selected' if n == b }}>{{ n }}</option>{% endfor %}</select></label>
-    <button>Compare</button>
-    {% if d %}<a class="btn" href="{{ url_for('compare_tab', name=target.name, a=d.a, b=d.b, format='md') }}">Download Markdown</a>
-    <a class="btn" href="{{ url_for('compare_tab', name=target.name, a=d.a, b=d.b, format='json') }}">Download JSON</a>{% endif %}
+    <p><label>Reference: <b>{{ target.name }}</b> ·
+      <select name="a"><option value="">no tag</option>{% for n in names %}<option value="{{ n }}" {{ 'selected' if n == a }}>tag {{ n }}</option>{% endfor %}</select></label></p>
+    <p><label>compared with
+      <select name="b_target" data-autosubmit><option value="{{ target.name }}">{{ target.name }} (this target)</option>{% for o in others %}<option value="{{ o.name }}" {{ 'selected' if o.name == b_target }}>{{ o.name }}</option>{% endfor %}</select></label>
+      <label><select name="b"><option value="">no tag</option>{% for n in names_b %}<option value="{{ n }}" {{ 'selected' if n == b }}>tag {{ n }}</option>{% endfor %}</select></label>
+      <button>Compare</button></p>
+    <p class="muted small">"no tag" uses the newest version of each evidence regardless of tags - for a host whose
+      evidence was collected before tags, or on a second host name pointing at the same web server.</p>
+    {% if d %}<p><a class="btn" href="{{ url_for('compare_tab', name=target.name, a=a, b=b, b_target=b_target, format='md') }}">Download Markdown</a>
+    <a class="btn" href="{{ url_for('compare_tab', name=target.name, a=a, b=b, b_target=b_target, format='json') }}">Download JSON</a></p>{% endif %}
   </form>
   {% endif %}
   {% if error %}<div class="warnbox">{{ error }}</div>{% endif %}
@@ -39,6 +46,7 @@
 {% set s = d.summary %}
 <section class="overview" id="compare-summary">
   <h3>Summary: <span class="chip">{{ d.a }}</span> &rarr; <span class="chip warn">{{ d.b }}</span></h3>
+  {% if d.cross %}<p class="muted small">Two host names taken to point at the same web server: <b>{{ d.target_a }}</b> and <b>{{ d.target_b }}</b>.</p>{% endif %}
   {% if d.conditions_a or d.conditions_b or d.note_a or d.note_b %}
   <table>
     <tr><th>{{ d.a }}</th><td>{% if d.note_a %}<i>{{ d.note_a }}</i>{% endif %}{% if d.conditions_a %}<br><span class="small" style="white-space:pre-wrap">{{ d.conditions_a }}</span>{% endif %}{% if not d.note_a and not d.conditions_a %}<span class="muted">no conditions recorded</span>{% endif %}</td></tr>
@@ -116,7 +124,7 @@ third parties (name servers, mail, the CDN itself) are listed too; judge each on
   <tr><th>Reproduced under</th><th>Finding</th><th>WSTG</th><th>Status</th><th>CVSS</th></tr>
   {% for key, label in (('both', 'both'), ('only_a', d.a ~ ' only'), ('only_b', d.b ~ ' only')) %}
   {% for f in rec[key] %}
-  <tr><td>{{ label }}</td><td><a href="{{ url_for('finding_page', name=target.name, fid=f.id) }}">{{ f.title }}</a></td>
+  <tr><td>{{ label }}</td><td><a href="{{ url_for('finding_page', name=f.target, fid=f.id) }}">{{ f.title }}</a></td>
     <td class="nowrap">{{ f.test }}</td><td>{{ f.status }}</td><td class="nowrap">{{ cv(f.cvss) }}</td></tr>
   {% endfor %}{% endfor %}
   {% if not (rec.both or rec.only_a or rec.only_b) %}<tr><td colspan="5" class="muted">No finding carries either tag.</td></tr>{% endif %}

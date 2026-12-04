@@ -175,28 +175,42 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
     @app.get("/t/<name>/compare")
     @login_required
     def compare_tab(name: str):
-        """Two tags side by side. `format=md|json` downloads the comparison as a file."""
+        """Two conditions side by side. The reference is this target under tag `a`; the other
+        side is `b_target` (default this target) under tag `b`. A tag of '' means no tag (the
+        newest version of all - evidence collected before tags, or on a never-tagged host).
+        `format=md|json` downloads the comparison as a file."""
         t = load_target(name)
         names = [g["name"] for g in tagmod.list_all(db, t)]
         sel = tagmod.selected_name(db, t)
-        a, b = request.args.get("a", ""), request.args.get("b", "")
-        if not a and not b and len(names) >= 2:
+        # Same-type targets, to compare two host names pointing at the same web server.
+        others = [x for x in tmod.list_all(db) if x.type == t.type and x.id != t.id]
+        a = request.args.get("a", "")
+        b_name = request.args.get("b_target", "") or t.name
+        bt = tmod.get(db, b_name) if b_name != t.name else t
+        b = request.args.get("b", "")
+        names_b = [g["name"] for g in tagmod.list_all(db, bt)] if bt else []
+        if not request.args and len(names) >= 2:
             # default: the selected tag against the first other one (the older tag is the reference)
             b = sel if sel and sel != names[0] else names[1]
             a = next(n for n in names if n != b)
         data, error = None, ""
-        if a and b:
-            try:
-                data = cmpmod.build(cfg, db, cat, store, t, a, b)
-            except cmpmod.CompareError as e:
-                error = str(e)
+        if request.args or (a and b):
+            if not bt:
+                error = f"no such target: {b_name}"
+            else:
+                try:
+                    data = cmpmod.build(cfg, db, cat, store, t, a, b, b_target=bt)
+                except cmpmod.CompareError as e:
+                    error = str(e)
         fmt = request.args.get("format", "")
         if data and fmt in ("md", "json"):
             body = cmpmod.to_markdown(data) if fmt == "md" else json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+            tag = lambda s: (s.split("/", 1)[-1].replace(" ", "") or "notag")   # noqa: E731
             return send_file(io.BytesIO(body.encode()), as_attachment=True,
-                             download_name=f"compare-{t.name}-{data['a']}-{data['b']}.{fmt}",
+                             download_name=f"compare-{t.name}-{tag(data['a'])}-{data['target_b']}-{tag(data['b'])}.{fmt}",
                              mimetype="text/markdown" if fmt == "md" else "application/json")
-        return render_template("compare.html", tab="compare", names=names, a=a, b=b, d=data, error=error)
+        return render_template("compare.html", tab="compare", names=names, names_b=names_b, others=others,
+                               a=a, b=b, b_target=b_name, d=data, error=error)
 
     @app.get("/t/<name>/tags")
     @login_required
