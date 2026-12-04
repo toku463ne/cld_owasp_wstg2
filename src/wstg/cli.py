@@ -327,6 +327,17 @@ def cmd_compare(args) -> int:
     return 0
 
 
+def cmd_tag_conditions(args) -> int:
+    from . import tags as tagmod
+    r, t = _tag_target(args)
+    try:
+        tagmod.set_conditions(r.db, t, args.name, args.text, "cli")
+    except tagmod.TagError as e:
+        raise config.ConfigError(str(e)) from None
+    print(f"{t.name}: conditions of {args.name} set")
+    return 0
+
+
 def cmd_collect(args) -> int:
     from . import runner as rmod, tags as tagmod, targets as tmod
     r = _runner(_cfg())
@@ -354,7 +365,7 @@ def cmd_collect(args) -> int:
                 print(f"  left out: {n}")
         else:
             job = rmod.enqueue(r.db, r.cat, t, args.mode or "light", actor="cli", evidence_id=args.evidence or "",
-                               force=args.force, agreed=args.agree, cfg=r.cfg)
+                               force=args.force, agreed=args.agree, inputs_from=args.inputs_from or "", cfg=r.cfg)
             print(f"queued job {job} ({args.evidence or args.mode or 'light'}) for {t.name}")
     except rmod.RunError as e:
         raise config.ConfigError(str(e)) from None
@@ -702,6 +713,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="confirm the owner's agreement; required for a mutating evidence (may change the target)")
     s.add_argument("--tag", help="select this tag of the target first: the run collects what has no version with "
                                  "the tag, and the new versions get it")
+    s.add_argument("--inputs-from", dest="inputs_from", metavar="TAG",
+                   help="Active probes run: read the recon evidence (katana-crawl, har-browse, ...) of this tag "
+                        "instead of the selected tag's - the 'known attack surface' run after a WAF/CDN is added")
     s.set_defaults(func=cmd_collect)
 
     s = sub.add_parser("compare", help="compare a target under two tags (evidence, blocks, verdicts, AI reviews, findings)")
@@ -730,6 +744,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("name", nargs="?")
     s.add_argument("--none", action="store_true", help="select no tag (the newest version of every evidence is used)")
     s.set_defaults(func=cmd_tag_select)
+
+    s = sub.add_parser("tag-conditions", help="set a tag's run conditions (source address, proxy, WAF/CDN settings)")
+    s.add_argument("target")
+    s.add_argument("name")
+    s.add_argument("text", help="the conditions text ('' to clear)")
+    s.set_defaults(func=cmd_tag_conditions)
 
     s = sub.add_parser("tag-set", help="put a tag on evidence versions, or take it off")
     s.add_argument("target")

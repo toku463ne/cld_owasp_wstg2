@@ -15,12 +15,17 @@
 
 {% if target_tags %}
 <table>
-  <tr><th>Tag</th><th>Note</th><th>Evidence collected</th><th>Versions</th><th>Created</th><th>By</th>{% if can_write %}<th></th>{% endif %}</tr>
+  <tr><th>Tag</th><th>Note</th><th>Evidence collected</th><th>Versions</th><th>Created</th><th>By</th><th title="How the test ran under this tag: source address, proxy, WAF/CDN settings, whether it went to the origin directly">Run conditions</th>{% if can_write %}<th></th>{% endif %}</tr>
   {% for tg in target_tags %}
   <tr class="{{ 'current' if tg.name == selected_tag }}">
     <td><span class="chip{{ ' warn' if tg.name == selected_tag }}">{{ tg.name }}</span>{% if tg.name == selected_tag %} selected{% endif %}</td>
     <td>{{ tg.note }}</td><td>{{ tg.evidence }}</td><td>{{ tg.versions }}</td>
     <td class="nowrap">{{ tg.created_at }}</td><td>{{ tg.created_by }}</td>
+    <td>{% if can_write %}<form method="post" action="{{ url_for('tag_conditions', name=target.name, tag=tg.name) }}" class="stack" style="margin:0">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <textarea name="conditions" rows="2" cols="34" placeholder="source address, proxy, WAF/CDN settings, origin-direct">{{ tg.conditions }}</textarea>
+        <button class="small">Save conditions</button></form>
+      {% else %}{{ tg.conditions }}{% endif %}</td>
     {% if can_write %}<td class="nowrap">
       {% if tg.name != selected_tag %}<form method="post" action="{{ url_for('tag_select', name=target.name) }}" class="inline">
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tag" value="{{ tg.name }}">

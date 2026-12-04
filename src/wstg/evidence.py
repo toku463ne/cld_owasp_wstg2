@@ -176,6 +176,22 @@ class Store:
         rows = self._rows(target, None, evidence_id)
         return rows[-1] if rows else None
 
+    def tag_latest_dir(self, target: tmod.Target, evidence_id: str, tag_name: str) -> Path | None:
+        """Path of the newest complete version of `evidence_id` carrying tag `tag_name`,
+        regardless of the selected tag (used by --inputs-from: run a probe on the recon
+        evidence collected under another condition). None when there is none."""
+        tag = tagmod.get(self.db, target, tag_name)
+        if not tag:
+            return None
+        row = self.db.one(
+            "SELECT MAX(v.version) AS v FROM evidence_versions v JOIN evidence_version_tags x"
+            " ON x.version_id = v.id WHERE v.target_id = ? AND v.evidence_id = ? AND v.status = 'complete'"
+            " AND x.tag_id = ?", (target.id, evidence_id, tag["id"]))
+        if not row or row["v"] is None:
+            return None
+        d = self.folder(target.name, evidence_id) / f"v{row['v']:04d}"
+        return d if d.is_dir() else None
+
     def file_path(self, version: Version, rel: str) -> Path:
         """Path of a file listed in the version's items (nothing else is served)."""
         if rel not in {i.file for i in version.items} and rel not in version.meta.get("files", {}):

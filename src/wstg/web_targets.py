@@ -236,6 +236,17 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         return redirect(_local_path(request.form.get("next")) if request.form.get("next")
                         else url_for("wstg_index", name=t.name))
 
+    @app.post("/t/<name>/tags/<tag>/conditions")
+    @admin_required
+    def tag_conditions(name: str, tag: str):
+        t = load_target(name)
+        try:
+            tagmod.set_conditions(db, t, tag, request.form.get("conditions", ""), g.user["username"])
+            flash(f"Run conditions of {tag} saved.")
+        except tagmod.TagError as e:
+            flash(str(e))
+        return redirect(url_for("tags_page", name=t.name))
+
     @app.post("/t/<name>/tags/<tag>/latest")
     @admin_required
     def tag_latest(name: str, tag: str):
@@ -383,7 +394,9 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         redo_ids = {e.id for e in redo}
         redo_extra = [e for e in redo_agreed if e.id not in redo_ids]
         old_results = provenance.outdated_results(store, cat, t)
+        other_tags = [g["name"] for g in tagmod.list_all(db, t) if g["name"] != tagmod.selected_name(db, t)]
         return render_template("auto_tab.html", tab="auto", evidence=evs, after=after, mutating=mutating,
+                               other_tags=other_tags,
                                active_probes=active_probes,
                                cat=cat, have=have, failed=failed, outdated=outdated,
                                redo=redo, redo_extra=redo_extra, redo_notes=redo_notes, old_results=old_results,
@@ -403,11 +416,14 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         # Re-collect: collect again even what is already complete (e.g. to re-run a whole tier
         # with an updated probe), instead of skipping it.
         recollect = bool(request.form.get("recollect"))
+        # Active probes only: read the recon evidence of another tag (the "known attack surface" run).
+        inputs_from = request.form.get("inputs_from", "").strip() if mode == "active" else ""
         if mode == "active" and not agreed:
             flash("Active probes send active payloads: tick the owner-agreement box before collecting them.")
             return redirect(url_for("auto_tab", name=t.name))
         try:
-            job = rmod.enqueue(db, cat, t, mode, g.user["username"], agreed=agreed, force=recollect)
+            job = rmod.enqueue(db, cat, t, mode, g.user["username"], agreed=agreed, force=recollect,
+                               inputs_from=inputs_from)
             flash(f"Job {job} queued. " + ("Everything is collected again; earlier versions are kept."
                                            if recollect else "Evidence that is already collected is skipped."))
         except rmod.RunError as e:

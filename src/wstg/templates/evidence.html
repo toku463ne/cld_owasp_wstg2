@@ -170,7 +170,7 @@
 {% if shell.collect and ev.target_type == target.type %}<p class="small">Collect it from the shell (stores a new version, like the Collect button):</p>
 <pre class="text-item">{{ shell.collect }}</pre>{% endif %}
 {% if ev.direct %}<p class="muted small">Needs a direct connection to the target; this tool cannot use WSTG_HTTP_PROXY. With WSTG_DIRECT_SSH set, it runs on that jump host.</p>{% endif %}
-{% if version and version.meta.argv %}<p class="muted small">Ran{% if version.meta.via %} on <b>{{ version.meta.via }}</b>{% endif %}: <code>{{ version.meta.argv | join(' ') }}</code> · exit {{ version.meta.exit_code }} · {{ version.meta.duration_s }} s{% if version.meta.message %} · {{ version.meta.message }}{% endif %}</p>{% endif %}{% endif %}
+{% if version and version.meta.argv %}<p class="muted small">Ran{% if version.meta.via %} on <b>{{ version.meta.via }}</b>{% endif %}: <code>{{ version.meta.argv | join(' ') }}</code> · exit {{ version.meta.exit_code }} · {{ version.meta.duration_s }} s{% if version.meta.message %} · {{ version.meta.message }}{% endif %}{% if version.meta.inputs_from %} · read the recon of tag <b>{{ version.meta.inputs_from }}</b>{% endif %}</p>{% endif %}{% endif %}
 {% if can_write and ev.kind == 'auto' and ev.target_type == target.type %}
 <form method="post" class="inline" action="{{ url_for('auto_collect_one', name=target.name, eid=ev.id) }}">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="evidence">

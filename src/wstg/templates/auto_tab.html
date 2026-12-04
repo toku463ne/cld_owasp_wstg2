@@ -27,6 +27,8 @@
     <label style="display:block; margin:.25em 0"><input type="radio" name="mode" value="full"> Recon (full) ({{ full_count }}): also slow and heavy tools (nikto, port scans, crawls)</label>
     <label style="display:block; margin:.25em 0"><input type="radio" name="mode" value="active"> Active probes ({{ active_count }}): sends active payloads, needs the owner's agreement</label>
     <label class="small" style="display:block; margin:.75em 0 .25em 1.6em"><input type="checkbox" name="agree" value="1"> I have agreed the test window with the owner (required for Active probes)</label>
+    {% if other_tags %}<label class="small" style="display:block; margin:.25em 0 .25em 1.6em" title="Active probes only. Read the reconnaissance evidence (katana-crawl, har-browse, ...) of another tag instead of the selected one: the 'known attack surface' run - does the WAF/CDN stop a known attack surface. Leave as 'the selected tag' for the ordinary run on this tag's own recon.">Active probes read the recon of
+      <select name="inputs_from"><option value="">the selected tag{% if selected_tag %} ({{ selected_tag }}){% endif %}</option>{% for n in other_tags %}<option value="{{ n }}">tag {{ n }}</option>{% endfor %}</select></label>{% endif %}
     <label class="small" style="display:block; margin:.25em 0 .75em 1.6em" title="By default a collected evidence is skipped. Tick this to collect every evidence of the chosen run again - for example to re-run the Active probes after a tool update. Earlier versions are kept."><input type="checkbox" name="recollect" value="1"> Collect again, including what is already collected (ignore the skip)</label>
     <button style="display:block; margin-top:.5em" {{ 'disabled' if active or scope_problems }}>Collect</button>
   </form>
@@ -81,7 +83,7 @@
 {% if job %}
 <section class="overview">
   <h3>Job {{ job.id }} · {% if job.evidence_id %}{{ job.evidence_id }}{% if job.force %} (again){% endif %}{% elif job.stale %}stale evidence again{% else %}{{ job.mode }}{% endif %} · <span class="status s-{{ 'pass' if job.status == 'done' else ('started' if job.status in ('queued', 'running', 'cancelling') else 'fail') }}">{{ job.status }}</span></h3>
-  <p class="muted">Queued {{ job.created_at }} by {{ job.created_by }}{% if job.tag %} · tag <span class="chip">{{ job.tag }}</span>{% endif %}{% if job.started_at %} · started {{ job.started_at }}{% endif %}{% if job.finished_at %} · finished {{ job.finished_at }}{% endif %}{% if active %} · this page refreshes every 5 s{% endif %}</p>
+  <p class="muted">Queued {{ job.created_at }} by {{ job.created_by }}{% if job.tag %} · tag <span class="chip">{{ job.tag }}</span>{% endif %}{% if job.inputs_from %} · recon from <span class="chip">{{ job.inputs_from }}</span>{% endif %}{% if job.started_at %} · started {{ job.started_at }}{% endif %}{% if job.finished_at %} · finished {{ job.finished_at }}{% endif %}{% if active %} · this page refreshes every 5 s{% endif %}</p>
   {% if waiting %}<div class="warnbox">Waiting for the worker. If this does not start, check <code>systemctl --user status wstg2-worker</code>.</div>{% endif %}
   {% if stale %}<div class="warnbox">No heartbeat from the worker recently. It may have stopped; restart it (<code>systemctl --user restart wstg2-worker</code>) and collect again.</div>{% endif %}
   {% if can_write and active %}

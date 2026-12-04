@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 _NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 MAX_NOTE = 300
+MAX_CONDITIONS = 4000
 
 
 class TagError(Exception):
@@ -79,6 +80,18 @@ def selected(db: dbmod.Database, target: tmod.Target) -> dict | None:
 def selected_name(db: dbmod.Database, target: tmod.Target) -> str:
     tag = selected(db, target)
     return tag["name"] if tag else ""
+
+
+def set_conditions(db: dbmod.Database, target: tmod.Target, name: str, text: str, actor: str) -> None:
+    """Set the free-text run conditions of a tag (source address, proxy, WAF/CDN settings,
+    whether it went to the origin directly)."""
+    tag = need(db, target, name)
+    text = (text or "").replace("\r\n", "\n").strip()
+    if len(text) > MAX_CONDITIONS:
+        raise TagError(f"the conditions are longer than {MAX_CONDITIONS} characters")
+    with db.tx() as conn:
+        conn.execute("UPDATE tags SET conditions = ? WHERE id = ?", (text, tag["id"]))
+        db.audit(conn, actor, "tag.conditions", target=target.name, tag=tag["name"])
 
 
 def selected_id(db: dbmod.Database, target: tmod.Target) -> int:

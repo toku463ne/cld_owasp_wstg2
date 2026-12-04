@@ -200,16 +200,27 @@ def fqdn_target_urls(db: dbmod.Database, target: tmod.Target) -> tuple[list[str]
     return urls, notes
 
 
-def input_paths(cfg: Config, target: tmod.Target, ev: catmod.Evidence,
-                cat: catmod.Catalog) -> dict[str, str]:
+def input_paths(cfg: Config, target: tmod.Target, ev: catmod.Evidence, cat: catmod.Catalog,
+                *, store: "evmod.Store | None" = None, inputs_from: str = "") -> dict[str, str]:
     """{input id: folder of its newest complete version} for {ev:ID} in argv. An input
-    never collected maps to its (missing) `latest` path, so the command can tell."""
+    never collected maps to its (missing) `latest` path, so the command can tell.
+
+    `inputs_from` (with `store`): resolve the inputs from the newest complete version
+    carrying that tag on each input's owner target, instead of the owner's selected-tag
+    `latest`. This is the "known attack surface" run - an active probe under one condition
+    (e.g. cf-on) reading the reconnaissance collected under another (cf-off). An owner with
+    no version of that tag gives a missing path, as an uncollected input does."""
     out = {}
     for i in ev.inputs:
         src = cat.evidence.get(i)
         owner = tmod.evidence_owner(target, src.target_type) if src else None
         if not owner:
             out[i] = f"/nonexistent/{i}"
+            continue
+        if inputs_from and store is not None:
+            ot = tmod.get(store.db, owner)
+            d = store.tag_latest_dir(ot, i, inputs_from) if ot else None
+            out[i] = str(d) if d else f"/nonexistent/{i}"
             continue
         link = tmod.evidence_dir(cfg, owner) / i / "latest"
         out[i] = os.path.realpath(link) if link.is_dir() else str(link)
@@ -342,7 +353,7 @@ def job_items(db: dbmod.Database, job_id: int) -> list[dict]:
 
 
 def enqueue(db: dbmod.Database, cat: catmod.Catalog, target: tmod.Target, mode: str, actor: str, *,
-            evidence_id: str = "", force: bool = False, agreed: bool = False,
+            evidence_id: str = "", force: bool = False, agreed: bool = False, inputs_from: str = "",
             cfg: Config | None = None) -> int:
     """Queue a collection job: every automatic evidence of the mode, or with `evidence_id`
     that one only (mode = its level). Light/Full are read-only reconnaissance; the `active`
@@ -374,7 +385,14 @@ def enqueue(db: dbmod.Database, cat: catmod.Catalog, target: tmod.Target, mode: 
         evs = plan(cat, target, mode)
     if not evs:
         raise RunError(f"no automatic evidence for {target.type} targets in {mode} mode")
-    return _insert_job(db, target, mode, actor, evs, evidence_id=evidence_id, force=force)
+    if inputs_from:
+        from . import tags as _tagmod
+        if not _tagmod.get(db, target, inputs_from):
+            raise RunError(f"{target.name} has no tag {inputs_from!r} to read inputs from")
+        if mode != "active" and not evidence_id:
+            raise RunError("--inputs-from is for the Active probes run (the probes read the recon evidence); "
+                           "a recon run collects its own inputs")
+    return _insert_job(db, target, mode, actor, evs, evidence_id=evidence_id, force=force, inputs_from=inputs_from)
 
 
 def enqueue_stale(db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store, cfg: Config,
@@ -394,7 +412,7 @@ def enqueue_stale(db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store, c
 
 
 def _insert_job(db: dbmod.Database, target: tmod.Target, mode: str, actor: str, evs: list[catmod.Evidence],
-                *, evidence_id: str = "", force: bool = False, stale: bool = False) -> int:
+                *, evidence_id: str = "", force: bool = False, stale: bool = False, inputs_from: str = "") -> int:
     with db.tx() as conn:
         busy = conn.execute(
             f"SELECT id FROM jobs WHERE target_id = ? AND status IN ({','.join('?' * len(ACTIVE))})",
@@ -406,14 +424,14 @@ def _insert_job(db: dbmod.Database, target: tmod.Target, mode: str, actor: str, 
         tag = conn.execute("SELECT g.name FROM selected_tags s JOIN tags g ON g.id = s.tag_id"
                            " WHERE s.target_id = ?", (target.id,)).fetchone()
         cur = conn.execute("INSERT INTO jobs (target_id, mode, status, created_at, created_by, evidence_id, force,"
-                           " stale, tag) VALUES (?,?,?,?,?,?,?,?,?)",
+                           " stale, tag, inputs_from) VALUES (?,?,?,?,?,?,?,?,?,?)",
                            (target.id, mode, "queued", dbmod.utcnow(), actor, evidence_id, int(force), int(stale),
-                            tag[0] if tag else ""))
+                            tag[0] if tag else "", inputs_from))
         job_id = cur.lastrowid
         conn.executemany("INSERT INTO job_items (job_id, seq, evidence_id, status) VALUES (?,?,?,'pending')",
                          [(job_id, i, e.id) for i, e in enumerate(evs, 1)])
         db.audit(conn, actor, "job.enqueue", target=target.name, job=job_id, mode=mode, items=len(evs),
-                 tag=tag[0] if tag else None,
+                 tag=tag[0] if tag else None, inputs_from=inputs_from or None,
                  evidence=evidence_id or None, force=force or None, stale=stale or None)
     return job_id
 
@@ -477,7 +495,7 @@ class Runner:
             return status
 
     def collect(self, target: tmod.Target, ev: catmod.Evidence, *, job_id: int | None = None,
-                seq: int | None = None, actor: str = "worker") -> Outcome:
+                seq: int | None = None, actor: str = "worker", inputs_from: str = "") -> Outcome:
         """Run one evidence command and store the result (complete or failed).
 
         Evidence marked `direct` runs on the jump host (WSTG_DIRECT_SSH) when one
@@ -497,7 +515,7 @@ class Runner:
         limit = catmod.paused_timeout(ev, self.cfg.pause)
         via = self.cfg.direct_ssh if ev.direct else ""
         proxy = "" if via else self.cfg.http_proxy   # the jump host connects directly
-        ev_paths = input_paths(self.cfg, target, ev, self.cat)
+        ev_paths = input_paths(self.cfg, target, ev, self.cat, store=self.store, inputs_from=inputs_from)
         try:
             argv, run_argv, rec_argv = build_argv(ev, values, proxy, self.cfg.pause, ev_paths)
         except RunError as e:
@@ -627,6 +645,7 @@ class Runner:
                         "tool": tool, "job_id": job_id, "proxy": bool(proxy), "via": via,
                         "pause": self.cfg.pause if ev.pause_args else 0,
                         "message": message, "files": {"command.txt": {}},
+                        "inputs_from": inputs_from or None,
                         "inputs": recorded_inputs(target, ev, self.cat, ev_paths)})
         if status == "complete" and "resume" in values:
             shutil.rmtree(resume, ignore_errors=True)
@@ -659,7 +678,8 @@ class Runner:
                 else:
                     self._set_item(job_id, item["seq"], "running", started=True)
                     try:
-                        out = self.collect(target, ev, job_id=job_id, seq=item["seq"])
+                        out = self.collect(target, ev, job_id=job_id, seq=item["seq"],
+                                           inputs_from=job["inputs_from"] or "")
                     except Exception as e:  # never leave an item running
                         out = Outcome("failed", f"error: {e}")
                     if latest and stale and not job["force"]:

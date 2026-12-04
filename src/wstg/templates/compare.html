@@ -39,6 +39,11 @@
 {% set s = d.summary %}
 <section class="overview" id="compare-summary">
   <h3>Summary: <span class="chip">{{ d.a }}</span> &rarr; <span class="chip warn">{{ d.b }}</span></h3>
+  {% if d.conditions_a or d.conditions_b or d.note_a or d.note_b %}
+  <table>
+    <tr><th>{{ d.a }}</th><td>{% if d.note_a %}<i>{{ d.note_a }}</i>{% endif %}{% if d.conditions_a %}<br><span class="small" style="white-space:pre-wrap">{{ d.conditions_a }}</span>{% endif %}{% if not d.note_a and not d.conditions_a %}<span class="muted">no conditions recorded</span>{% endif %}</td></tr>
+    <tr><th>{{ d.b }}</th><td>{% if d.note_b %}<i>{{ d.note_b }}</i>{% endif %}{% if d.conditions_b %}<br><span class="small" style="white-space:pre-wrap">{{ d.conditions_b }}</span>{% endif %}{% if not d.note_b and not d.conditions_b %}<span class="muted">no conditions recorded</span>{% endif %}</td></tr>
+  </table>{% endif %}
   <table>
     <tr><th>Tests</th><td><b>{{ s.tests.still }}</b> fail under both <span class="muted">(the application needs the fix)</span> ·
       <b>{{ s.tests.blocked }}</b> blocked by the WAF/CDN <span class="muted">(mitigated, not fixed)</span> ·

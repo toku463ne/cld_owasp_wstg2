@@ -151,6 +151,18 @@ current latest version of every evidence* copies the existing ones to the new ta
 commands take `--tag NAME`. A finding is one record for all tags; its page and the Findings list
 show the tags it was reproduced under.
 
+**Known-attack-surface run.** After the CDN is on, an Active-probes run can be told to read the
+reconnaissance of the *before* tag: on the Automatic evidence tab pick Active probes and set
+*Active probes read the recon of* to the other tag, or
+`uv run wstg collect TARGET --mode active --inputs-from cf-off --agree --run`. The probes then test
+the attack surface found without the CDN against the site as it is now - so a vulnerability that is
+still reachable shows up even though reconnaissance through the CDN finds less. The results are
+stored under the selected tag and note which tag's recon they read.
+
+**Run conditions.** Each tag has a free-text *Run conditions* field on the Tags page (source
+address, proxy, WAF/CDN settings, whether the run went to the origin directly). It is shown in the
+comparison header so a difference between two tags is read with its context.
+
 **Compare.** The *Compare* tab (or `uv run wstg compare TARGET cf-off cf-on [--out FILE]`) shows two
 tags side by side: per evidence what each tag holds and whether it was blocked, the public IP
 addresses that the evidence of both tags contains (an origin address still visible behind the CDN
@@ -295,6 +307,8 @@ uv run wstg worker [--once]               # run queued automatic evidence jobs (
 uv run wstg collect TARGET [--mode light|full] [--evidence ID [--force]] [--run]   # queue (or with --run, run now) a collection
 uv run wstg collect TARGET --tag NAME ...                # select the tag first, then collect under it
 uv run wstg compare TARGET TAG1 TAG2 [--format md|json] [--out FILE]   # two tags side by side (also the Compare tab)
+uv run wstg collect TARGET --mode active --inputs-from TAG --agree --run   # Active probes read another tag's recon
+uv run wstg tag-conditions TARGET NAME TEXT             # record a tag's run conditions
 uv run wstg tag-list TARGET                              # tags of a target (* = selected)
 uv run wstg tag-add TARGET NAME [--note TEXT] [--latest] [--select]   # --latest: label what is already collected
 uv run wstg tag-select TARGET NAME|--none                # the tag new evidence gets and collected evidence is read from

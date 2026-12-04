@@ -461,7 +461,8 @@ def build(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Sto
         "origin_both": len(origin["both"]),
     }
     return {"target": target.name, "type": target.type, "a": ta["name"], "b": tb["name"],
-            "note_a": ta["note"], "note_b": tb["note"], "generated_at": dbmod.utcnow(),
+            "note_a": ta["note"], "note_b": tb["note"],
+            "conditions_a": ta["conditions"], "conditions_b": tb["conditions"], "generated_at": dbmod.utcnow(),
             "warnings": _warnings(db, store, target, ta, tb, groups, ra, rb),
             "summary": summary, "groups": groups, "origin": origin, "tests": tests, "findings": findings}
 
@@ -497,6 +498,9 @@ def to_markdown(d: dict) -> str:
     out = [f"# {d['target']}: {a} compared with {b}", "",
            f"Generated {d['generated_at']}. Reference: `{a}`" + (f" ({d['note_a']})" if d["note_a"] else "")
            + f"; compared: `{b}`" + (f" ({d['note_b']})" if d["note_b"] else "") + ".", ""]
+    for n, cond in ((a, d.get("conditions_a")), (b, d.get("conditions_b"))):
+        if cond:
+            out += [f"**Run conditions, {n}:** {_md(cond)}", ""]
     if d["warnings"]:
         out += ["## Warnings", ""] + [f"- {w}" for w in d["warnings"]] + [""]
     t, e = s["tests"], s["evidence"]

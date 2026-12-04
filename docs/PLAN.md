@@ -21,7 +21,7 @@ Last updated: 2026-12-04
 | T1 | Tags | **Done** | Tags on evidence versions, selected tag per target, `latest` follows it, per-tag skip, web + CLI |
 | T2 | Verdicts and AI reviews per tag; "blocked" result | **Done** | Per-tag judgement state and `_ai` folder, finding tags, `edge.py` block detection, pass refused on blocked evidence |
 | T3 | Compare tab | **Done** | `compare.py`, Compare tab, `wstg compare`, Markdown / JSON export |
-| T4 | Probes reading another tag's recon; origin-direct run; run conditions | Planned | |
+| T4 | Probes reading another tag's recon; run conditions | **Done** | `--inputs-from TAG`, `tags.conditions`; origin-direct run deferred (recorded in conditions for now) |
 
 ### Tags and comparison of two conditions (owner request, 2026-12-04): T1 delivered
 The owner wants to compare a site before and after putting it behind Cloudflare (lab domain
@@ -117,12 +117,21 @@ Delivered in T3:
   read-only, so guests can use it). CLI: `wstg compare TARGET TAG1 TAG2 [--format md|json] [--out FILE]`.
 - Tests: `tests/test_compare.py`.
 
-Next:
-- **T4**: active probes reading the recon evidence of another tag (`--inputs-from TAG`, recorded
-  in provenance) - the owner wants both runs after the change: inputs from the new recon (what a
-  fresh attacker reaches) and inputs from the old recon (does the CDN stop a known attack
-  surface); a run that goes to the origin directly, around the CDN (needs the origin address in
-  the scope record); a note of the run conditions per tag (source address, CDN settings).
+Delivered in T4:
+- Known-attack-surface run (`--inputs-from TAG`, migration `0020`): `runner.input_paths` resolves
+  `{ev:ID}` inputs from the newest complete version carrying the given tag on each input's owner
+  (via `Store.tag_latest_dir`), instead of the owner's selected-tag `latest`. `jobs.inputs_from`
+  carries it through the worker; each result's `meta.inputs_from` records it, shown on the evidence
+  page. The web Active-probes form offers it; `enqueue` allows it only for the Active-probes run
+  (or a single `--evidence`), since a recon run collects its own inputs. An owner with no version
+  of the tag gives a missing input path, as an uncollected input does. This is the owner's "B run"
+  (does the CDN stop a known attack surface); the ordinary run on the tag's own recon is the "A run".
+- Run conditions per tag (`tags.conditions`, migration `0020`): free text (source address, proxy,
+  WAF/CDN settings, origin-direct), set on the Tags page or with `wstg tag-conditions`, shown in
+  the comparison header (`compare.build` carries `conditions_a` / `conditions_b`).
+- Tests: `tests/test_tags_t4.py`.
+
+Deferred to the open item below: a built-in run to the origin IP around the WAF/CDN.
 
 ### Accuracy review against the Tokumaru book (owner request): sections A-D delivered
 Reviewed `book/tokumaru.txt` (徳丸本; a copyrighted reference, git-ignored, never committed)
@@ -918,6 +927,17 @@ over a lower attachment cap or a batch run.
   - Manual browsing by the tester: HAR exported from the browser and imported (manual evidence), parsed automatically.
 - ngrep only sees plaintext HTTP, so it is not used for HTTPS targets.
 - Details are settled in M9.
+
+## Open T4 item: origin-direct run
+
+The owner wants a run that reaches the origin server directly, around the WAF/CDN, to check that
+the origin refuses connections that do not come through the CDN (a common misconfiguration after a
+CDN is added). The clean design is one resolve seam - a `host:port:ip` override passed to every
+sender and scope-checked (the host stays the FQDN, only the connection target changes, and the
+origin IP must be in the scope record) - rather than per-probe flags. Not yet built. In the
+meantime: add the origin IP and base URL to a separate FQDN target (or the scope), collect under a
+tag such as `cf-on-origin`, and record what was done in the tag's conditions; the Compare
+origin-exposure section already flags origin addresses that leak.
 
 ## Milestones
 
