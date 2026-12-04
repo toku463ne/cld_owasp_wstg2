@@ -13,6 +13,7 @@
   <a href="{{ url_for('manual_tab', name=target.name) }}" class="{{ 'on' if tab == 'manual' }}">Manual evidence</a>
   <a href="{{ url_for('auto_tab', name=target.name) }}" class="{{ 'on' if tab == 'auto' }}">Automatic evidence</a>
   <a href="{{ url_for('tools_tab', name=target.name) }}" class="{{ 'on' if tab == 'tools' }}">Tools</a>
+  <a href="{{ url_for('compare_tab', name=target.name) }}" class="{{ 'on' if tab == 'compare' }}">Compare</a>
 </nav>
 {% if tab == 'tools' and st is defined and st and st.inputs %}{% set old = outdated_inputs(st.inputs) %}{% if old %}
 <div class="warnbox" id="outdated-inputs"><b>{{ 'This run read' if st.running else 'The last run read' }} an older input:</b>

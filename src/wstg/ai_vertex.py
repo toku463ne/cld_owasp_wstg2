@@ -33,6 +33,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import compare
 from . import ai_files
 from . import ai_review
 from . import catalog as catmod
@@ -500,6 +501,7 @@ def run(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store
                 res["message"] = f"invalid answer, saved {tid}.json.raw: {e}"
                 continue
             ai_files._write(answers / f"{tid}.json", text)
+            compare.record_model(answers, tid, cfg.vertex_model)   # for the comparison of two tags
             res.update(status="written", message=f"{in_t} in ({c_t} cached) / {out_t} out tokens"
                        if c_t else f"{in_t} in / {out_t} out tokens")
     finally:

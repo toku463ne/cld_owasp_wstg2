@@ -151,6 +151,15 @@ current latest version of every evidence* copies the existing ones to the new ta
 commands take `--tag NAME`. A finding is one record for all tags; its page and the Findings list
 show the tags it was reproduced under.
 
+**Compare.** The *Compare* tab (or `uv run wstg compare TARGET cf-off cf-on [--out FILE]`) shows two
+tags side by side: per evidence what each tag holds and whether it was blocked, the public IP
+addresses that the evidence of both tags contains (an origin address still visible behind the CDN
+is a way around it), the status and step verdicts of each test with the AI's overall verdict, and
+the findings by tag. Tests are sorted by what the change means: new failures, failing under both
+(the application needs the fix), blocked by the WAF/CDN (mitigated, not fixed), fail to pass.
+Warnings say when the two sides were not made the same way (recon mode, AI model, evidence under
+one tag only). *Download Markdown / JSON* saves the comparison as a file.
+
 **Blocked by a WAF/CDN.** When requests of a collection or probe are answered by a WAF or CDN (a
 block or challenge page) instead of the target, the evidence version is marked *blocked* (a chip on
 the lists, a box on the evidence page with the count). That is recorded apart from a failed
@@ -285,6 +294,7 @@ uv run wstg tools-check --remote          # tools on the jump host of WSTG_DIREC
 uv run wstg worker [--once]               # run queued automatic evidence jobs (systemd: wstg2-worker)
 uv run wstg collect TARGET [--mode light|full] [--evidence ID [--force]] [--run]   # queue (or with --run, run now) a collection
 uv run wstg collect TARGET --tag NAME ...                # select the tag first, then collect under it
+uv run wstg compare TARGET TAG1 TAG2 [--format md|json] [--out FILE]   # two tags side by side (also the Compare tab)
 uv run wstg tag-list TARGET                              # tags of a target (* = selected)
 uv run wstg tag-add TARGET NAME [--note TEXT] [--latest] [--select]   # --latest: label what is already collected
 uv run wstg tag-select TARGET NAME|--none                # the tag new evidence gets and collected evidence is read from

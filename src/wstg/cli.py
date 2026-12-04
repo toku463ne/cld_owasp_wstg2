@@ -310,6 +310,23 @@ def cmd_tag_set(args) -> int:
     return 0
 
 
+def cmd_compare(args) -> int:
+    import json
+    from . import compare as cmpmod
+    r, t = _tag_target(args)
+    try:
+        data = cmpmod.build(r.cfg, r.db, r.cat, r.store, t, args.a, args.b)
+    except cmpmod.CompareError as e:
+        raise config.ConfigError(str(e)) from None
+    text = cmpmod.to_markdown(data) if args.format == "md" else json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    if args.out:
+        Path(args.out).write_text(text)
+        print(f"wrote {args.out}")
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
 def cmd_collect(args) -> int:
     from . import runner as rmod, tags as tagmod, targets as tmod
     r = _runner(_cfg())
@@ -686,6 +703,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--tag", help="select this tag of the target first: the run collects what has no version with "
                                  "the tag, and the new versions get it")
     s.set_defaults(func=cmd_collect)
+
+    s = sub.add_parser("compare", help="compare a target under two tags (evidence, blocks, verdicts, AI reviews, findings)")
+    s.add_argument("target")
+    s.add_argument("a", help="the reference tag, e.g. cf-off")
+    s.add_argument("b", help="the tag compared with it, e.g. cf-on")
+    s.add_argument("--format", choices=("md", "json"), default="md")
+    s.add_argument("--out", help="write to this file instead of the terminal")
+    s.set_defaults(func=cmd_compare)
 
     s = sub.add_parser("tag-list", help="list the tags of a target (* = selected)")
     s.add_argument("target")

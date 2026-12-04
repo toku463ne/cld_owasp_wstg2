@@ -7,6 +7,7 @@ URLs: /t/<target>/ (WSTG index), /t/<target>/findings, /t/<target>/manual,
 from __future__ import annotations
 
 import io
+import json
 import re
 
 from flask import (Flask, abort, flash, g, redirect, render_template, request,
@@ -14,6 +15,7 @@ from flask import (Flask, abort, flash, g, redirect, render_template, request,
 from markupsafe import Markup, escape
 
 from . import catalog as catmod
+from . import compare as cmpmod
 from . import db as dbmod
 from . import evidence as evmod
 from . import findings as fmod
@@ -169,6 +171,32 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             except tmod.TargetError as e:
                 flash(str(e))
         return render_template("target_new.html", domains=domains, form=form)
+
+    @app.get("/t/<name>/compare")
+    @login_required
+    def compare_tab(name: str):
+        """Two tags side by side. `format=md|json` downloads the comparison as a file."""
+        t = load_target(name)
+        names = [g["name"] for g in tagmod.list_all(db, t)]
+        sel = tagmod.selected_name(db, t)
+        a, b = request.args.get("a", ""), request.args.get("b", "")
+        if not a and not b and len(names) >= 2:
+            # default: the selected tag against the first other one (the older tag is the reference)
+            b = sel if sel and sel != names[0] else names[1]
+            a = next(n for n in names if n != b)
+        data, error = None, ""
+        if a and b:
+            try:
+                data = cmpmod.build(cfg, db, cat, store, t, a, b)
+            except cmpmod.CompareError as e:
+                error = str(e)
+        fmt = request.args.get("format", "")
+        if data and fmt in ("md", "json"):
+            body = cmpmod.to_markdown(data) if fmt == "md" else json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+            return send_file(io.BytesIO(body.encode()), as_attachment=True,
+                             download_name=f"compare-{t.name}-{data['a']}-{data['b']}.{fmt}",
+                             mimetype="text/markdown" if fmt == "md" else "application/json")
+        return render_template("compare.html", tab="compare", names=names, a=a, b=b, d=data, error=error)
 
     @app.get("/t/<name>/tags")
     @login_required

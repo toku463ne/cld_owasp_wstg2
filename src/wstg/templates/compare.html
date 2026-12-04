@@ -1,0 +1,135 @@
+{% extends "target_base.html" %}
+{% block title %}Compare · {{ target.name }}{% endblock %}
+{% macro side(s, name) %}
+{%- if s.state == 'not collected' %}<span class="muted">not collected</span>
+{%- elif s.state == 'failed' %}<a href="{{ url_for('evidence_page', name=target.name, eid=name, v=s.version) }}">v{{ s.version }}</a> <span class="status s-fail">failed</span>{% if s.blocked %} <span class="chip warn" title="{{ s.blocked_note }}">blocked</span>{% endif %}
+{%- else %}<a href="{{ url_for('evidence_page', name=target.name, eid=name, v=s.version) }}">v{{ s.version }}</a>
+  <span class="muted small">{{ s.created_at[:10] }}</span>{% if s.blocked %} <span class="chip warn" title="{{ s.blocked_note }}">blocked</span>{% endif %}<br>
+  <span class="small">{{ s.lines }} lines · {{ s.files }} files</span>
+  {%- for k, v in s.flags | dictsort %}<br><span class="small"><code>{{ k }}</code> {{ v }}</span>{% endfor %}
+{%- endif %}
+{% endmacro %}
+{% macro cv(c) %}{% if c %}<span class="sev sev-{{ c.severity | lower }}">{{ c.score }} {{ c.severity }}</span>{% else %}<span class="muted">not rated</span>{% endif %}{% endmacro %}
+{% block content %}
+<section class="overview">
+  <h3>Compare two tags</h3>
+  <p class="muted">Shows the target under two conditions side by side: what reconnaissance found, what the active probes
+  found, the test verdicts and AI reviews, and the findings. Evidence a tag has no version of is shown as
+  <b>not collected</b>; it is never filled from the other tag. The first tag is the reference.</p>
+  {% if names | length < 2 %}
+  <p>This target has {{ names | length }} tag(s). <a href="{{ url_for('tags_page', name=target.name) }}">Add tags</a> and collect under each to compare.</p>
+  {% else %}
+  <form method="get" action="{{ url_for('compare_tab', name=target.name) }}">
+    <label>Reference <select name="a">{% for n in names %}<option {{ 'selected' if n == a }}>{{ n }}</option>{% endfor %}</select></label>
+    <label>compared with <select name="b">{% for n in names %}<option {{ 'selected' if n == b }}>{{ n }}</option>{% endfor %}</select></label>
+    <button>Compare</button>
+    {% if d %}<a class="btn" href="{{ url_for('compare_tab', name=target.name, a=d.a, b=d.b, format='md') }}">Download Markdown</a>
+    <a class="btn" href="{{ url_for('compare_tab', name=target.name, a=d.a, b=d.b, format='json') }}">Download JSON</a>{% endif %}
+  </form>
+  {% endif %}
+  {% if error %}<div class="warnbox">{{ error }}</div>{% endif %}
+  {% if target.type == 'fqdn' and target.parent_name %}<p class="muted small">Domain evidence (DNS, WHOIS, certificate logs) is compared on
+    <a href="{{ url_for('compare_tab', name=target.parent_name) }}">{{ target.parent_name }}</a>, which has its own tags.</p>{% endif %}
+</section>
+
+{% if d %}
+{% if d.warnings %}<div class="warnbox" id="compare-warnings"><b>The two sides were not made the same way:</b>
+  <ul>{% for w in d.warnings %}<li>{{ w }}</li>{% endfor %}</ul></div>{% endif %}
+
+{% set s = d.summary %}
+<section class="overview" id="compare-summary">
+  <h3>Summary: <span class="chip">{{ d.a }}</span> &rarr; <span class="chip warn">{{ d.b }}</span></h3>
+  <table>
+    <tr><th>Tests</th><td><b>{{ s.tests.still }}</b> fail under both <span class="muted">(the application needs the fix)</span> ·
+      <b>{{ s.tests.blocked }}</b> blocked by the WAF/CDN <span class="muted">(mitigated, not fixed)</span> ·
+      <b>{{ s.tests.fixed }}</b> fail &rarr; pass · <b>{{ s.tests.regressed }}</b> new failures under {{ d.b }} ·
+      {{ s.tests.changed }} other changes · {{ s.tests.same }} the same</td></tr>
+    <tr><th>Evidence</th><td><b>{{ s.evidence.blocked }}</b> blocked by a WAF/CDN · <b>{{ s.evidence.less }}</b> with less found under {{ d.b }} ·
+      {{ s.evidence.more }} with more or different · {{ s.evidence.same }} the same · {{ s.evidence.incomparable }} not comparable</td></tr>
+    <tr><th>Findings reproduced</th><td>{{ s.findings_a }} under {{ d.a }} (highest CVSS {{ s.top_cvss_a or '-' }}) ·
+      {{ s.findings_b }} under {{ d.b }} (highest CVSS {{ s.top_cvss_b or '-' }})</td></tr>
+    <tr><th>Origin exposure</th><td><b>{{ s.origin_both }}</b> public address(es) in the evidence of both tags <a href="#origin">see below</a></td></tr>
+  </table>
+</section>
+
+{% for g in d.groups %}
+<h3 id="g-{{ g.key }}">{{ g.title }}</h3>
+<p class="muted small">{{ g.note }}</p>
+{% if g.rows %}
+<table>
+  <tr><th>Evidence</th><th>{{ d.a }}</th><th>{{ d.b }}</th><th>Change</th></tr>
+  {% for r in g.rows %}
+  <tr>
+    <td><a href="{{ url_for('evidence_page', name=target.name, eid=r.id) }}">{{ r.id }}</a><br><span class="muted small">{{ r.title }}</span></td>
+    <td>{{ side(r.a, r.id) }}</td><td>{{ side(r.b, r.id) }}</td>
+    <td>{% if r.change == 'blocked' %}<span class="chip warn">blocked</span> {% endif %}<span class="{{ 'muted' if r.change in ('same', 'incomparable') }}">{{ r.change_text }}</span></td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}<p class="muted">Nothing collected under either tag.</p>{% endif %}
+{% if g.skipped %}<p class="muted small">{{ g.skipped }} more evidence not collected under either tag.</p>{% endif %}
+{% endfor %}
+
+<h3 id="origin">Origin exposure</h3>
+<p class="muted small">Public IP addresses found in the evidence. An address that the evidence of both tags contains is still visible
+under <b>{{ d.b }}</b>: if it is the server's own address, the WAF/CDN can be bypassed by connecting to it directly. Addresses of
+third parties (name servers, mail, the CDN itself) are listed too; judge each one.</p>
+{% if d.origin.both %}
+<table>
+  <tr><th>Address</th><th>In {{ d.a }}</th><th>In {{ d.b }}</th></tr>
+  {% for i in d.origin.both %}<tr><td><code>{{ i.ip }}</code></td><td>{{ i.a | join(', ') }}</td><td>{{ i.b | join(', ') }}</td></tr>{% endfor %}
+</table>
+{% else %}<p class="muted">No public address appears under both tags.</p>{% endif %}
+{% for key, name in (('only_a', d.a), ('only_b', d.b)) %}{% if d.origin[key] %}
+<p class="small"><b>Only under {{ name }}</b> ({{ d.origin[key] | length }}):
+  {% for i in d.origin[key][:40] %}<code title="{{ i.in | join(', ') }}">{{ i.ip }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% if d.origin[key] | length > 40 %}, and {{ d.origin[key] | length - 40 }} more{% endif %}</p>
+{% endif %}{% endfor %}
+
+<h3 id="tests">Tests</h3>
+{% if d.tests %}
+<table>
+  <tr><th>Test</th><th>{{ d.a }}</th><th>{{ d.b }}</th><th>AI {{ d.a }}</th><th>AI {{ d.b }}</th><th>Change</th></tr>
+  {% for r in d.tests %}
+  <tr>
+    <td><a href="{{ url_for('wstg_page', name=target.name, test_id=r.id) }}">{{ r.id }}</a> {{ r.title }}</td>
+    <td><span class="status s-{{ r.a | statusclass }}">{{ r.a }}</span></td>
+    <td><span class="status s-{{ r.b | statusclass }}">{{ r.b }}</span></td>
+    <td>{{ r.ai_a or '-' }}</td><td>{{ r.ai_b or '-' }}</td>
+    <td>{% if r.change == 'blocked' %}<span class="chip warn">blocked</span> {% endif %}<span class="{{ 'muted' if r.change == 'same' }}">{{ r.change_text }}</span>
+      {% if r.blocked_b %}<br><span class="muted small">blocked under {{ d.b }}: {{ r.blocked_b | join(', ') }}</span>{% endif %}
+      {% if r.blocked_a %}<br><span class="muted small">blocked under {{ d.a }}: {{ r.blocked_a | join(', ') }}</span>{% endif %}
+      {% for st in r.steps %}<br><span class="small">step {{ st.step }}: {{ st.a }} &rarr; {{ st.b }} <span class="muted">{{ st.summary }}</span></span>{% endfor %}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}<p class="muted">No test was judged under either tag.</p>{% endif %}
+{% if s.tests_untouched %}<p class="muted small">{{ s.tests_untouched }} tests not started under either tag.</p>{% endif %}
+
+<h3 id="findings">Findings</h3>
+{% set rec = d.findings.recorded %}
+<table>
+  <tr><th>Reproduced under</th><th>Finding</th><th>WSTG</th><th>Status</th><th>CVSS</th></tr>
+  {% for key, label in (('both', 'both'), ('only_a', d.a ~ ' only'), ('only_b', d.b ~ ' only')) %}
+  {% for f in rec[key] %}
+  <tr><td>{{ label }}</td><td><a href="{{ url_for('finding_page', name=target.name, fid=f.id) }}">{{ f.title }}</a></td>
+    <td class="nowrap">{{ f.test }}</td><td>{{ f.status }}</td><td class="nowrap">{{ cv(f.cvss) }}</td></tr>
+  {% endfor %}{% endfor %}
+  {% if not (rec.both or rec.only_a or rec.only_b) %}<tr><td colspan="5" class="muted">No finding carries either tag.</td></tr>{% endif %}
+</table>
+{% if rec.neither %}<p class="muted small">{{ rec.neither }} findings carry neither tag.</p>{% endif %}
+{% if d.findings.proposals %}
+<h4>Findings proposed by the AI reviews</h4>
+<p class="muted small">The findings the newest AI review of each test proposed under each tag, matched by kind and subject (or title).</p>
+<table>
+  <tr><th>Test</th><th>Finding</th><th>CVSS {{ d.a }}</th><th>CVSS {{ d.b }}</th><th>Change</th></tr>
+  {% for p in d.findings.proposals %}
+  <tr><td class="nowrap">{{ p.test }}</td><td>{{ p.title }}</td>
+    <td class="nowrap">{% if p.in_a %}{{ cv(p.cvss_a) }}{% else %}<span class="muted">not proposed</span>{% endif %}</td>
+    <td class="nowrap">{% if p.in_b %}{{ cv(p.cvss_b) }}{% else %}<span class="muted">not proposed</span>{% endif %}</td>
+    <td class="{{ 'muted' if p.change == 'same' }}">{{ p.change }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+<p class="muted small">Generated {{ d.generated_at }}.</p>
+{% endif %}
+{% endblock %}

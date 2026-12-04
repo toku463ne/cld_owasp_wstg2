@@ -20,7 +20,7 @@ Last updated: 2026-12-04
 | M9 | More automation | **In progress** (part 1 HAR analysis, part 2 HAR capture) | `src/wstg/har.py` (`wstg-har`), `src/wstg/capture.py` (`wstg capture`), wired into SESS-02/04/05, ATHN-01, CRYP-03 |
 | T1 | Tags | **Done** | Tags on evidence versions, selected tag per target, `latest` follows it, per-tag skip, web + CLI |
 | T2 | Verdicts and AI reviews per tag; "blocked" result | **Done** | Per-tag judgement state and `_ai` folder, finding tags, `edge.py` block detection, pass refused on blocked evidence |
-| T3 | Compare tab | Planned | |
+| T3 | Compare tab | **Done** | `compare.py`, Compare tab, `wstg compare`, Markdown / JSON export |
 | T4 | Probes reading another tag's recon; origin-direct run; run conditions | Planned | |
 
 ### Tags and comparison of two conditions (owner request, 2026-12-04): T1 delivered
@@ -91,11 +91,33 @@ Delivered in T2:
   complete/failed, so a blocked collection is not collected again on every run.
 - Tests: `tests/test_edge.py`, more in `tests/test_tags.py` and `tests/test_ai_review.py`.
 
+Delivered in T3:
+- `src/wstg/compare.py`: `build(cfg, db, cat, store, target, a, b)` reads both tags by tag id
+  (it does not change the selected tag) and returns one JSON-ready dict, used by the Compare tab,
+  `wstg compare` and the export (`to_markdown`).
+- Evidence, in three groups (reconnaissance / active probes / manual and Tools-tab results), each
+  ID with the newest version carrying each tag: collected / failed / not collected, blocked, text
+  lines, files, bytes, and the probes' result words (`SUSPECTED-*`, `CONFIRMED-*`, `REFLECTED-*`,
+  `ACCEPTED`, `FRAMED`) counted in the output. The amount measure is generic on purpose: it needs
+  no per-tool parser and still shows "the crawl found 80% less". "Not collected" is never filled
+  from the other tag.
+- Origin exposure: public IP addresses in the evidence text of both tags (private, loopback and
+  documentation ranges left out), with the evidence they appear in, plus the addresses of one
+  tag only. Third-party addresses are listed too; the tester judges.
+- Tests: status under each tag (as the index computes it, with the override), step verdict
+  changes, the AI overall verdict, and a change class: new failure, fails under both (the
+  application needs the fix), blocked by the WAF/CDN (mitigated, not fixed), fail to pass, other.
+  As in the AI import, a challenge inside a browser capture does not count as blocked.
+- Findings: recorded findings by the tags they carry; the findings the newest AI review of each
+  test proposed under each tag, matched by kind and subject (or title), with both CVSS scores.
+- Warnings: a bulk run (light / full / active) finished under one tag only (from `jobs.tag`),
+  evidence collected under one tag only, AI reviews on one side only, different or unrecorded AI
+  models. `wstg ai-run` now notes its model per answer in `_ai/answers/.models.json`.
+- Web: Compare tab (two tag lists, summary, the sections above, Download Markdown / JSON;
+  read-only, so guests can use it). CLI: `wstg compare TARGET TAG1 TAG2 [--format md|json] [--out FILE]`.
+- Tests: `tests/test_compare.py`.
+
 Next:
-- **T3**: Compare tab and `wstg compare TARGET TAG1 TAG2`: recon (amount found per evidence,
-  blocked or not, origin IP exposure), active probes (result changes), AI review (step verdict
-  changes, findings added / gone, CVSS changes); "not collected" for a tag without a version (never
-  filled from the other tag); warnings when recon mode or AI model differ; export to a file.
 - **T4**: active probes reading the recon evidence of another tag (`--inputs-from TAG`, recorded
   in provenance) - the owner wants both runs after the change: inputs from the new recon (what a
   fresh attacker reaches) and inputs from the old recon (does the CDN stop a known attack
@@ -843,6 +865,7 @@ over a lower attachment cap or a batch run.
 
 ### Open items carried forward
 - Tags (T1): a Tools-tab probe that is still running when the tag is switched stores its result under the new tag (only collection jobs block the switch); stop running probes before switching. A tag cannot be renamed or deleted yet. The Tools-tab pages show the last run of a probe whatever tag it ran under.
+- Compare (T3): the amount measure is generic (lines, files, result words); a per-tool count (URLs of a crawl, open ports, ffuf hits) can be added where the generic one is not telling enough. The comparison is per target: an FQDN target does not include its domain target's evidence (compare the domain target, which has its own tags). The AI model is known only for `wstg ai-run`; for uploaded answers the warning asks the tester to check. Answers written by ai-run before this change have no model recorded.
 - Blocked (T2): blocks are seen only where the answer is visible - the tool's own senders (`entrypoints.fetch`, `replay.send`) and stored output that holds headers or bodies. Not seen yet: tools that print status codes only (ffuf JSON, nmap), the raw-socket senders (`rawreq`, `hostinj`, `ws`), `openredir._fetch`, `cryp._request`, and the headless-browser probes unless the page text is stored. Check the signatures against the real block pages of the lab once it is behind the CDN, and extend. A test whose steps rest on blocked evidence stays `started` (no "blocked" verdict); T3 shows it as blocked in the comparison.
 - Tags: before the lab is put behind the CDN, check with the owner whether the lab can be reset between the two runs (state-changing probes run twice).
 - Check on Kali: katana `-sr -srd` (store responses) and the responses folder layout; gitleaks package and `detect --no-git --redact --report-format json` output fields (RuleID, File, StartLine, Match); the jump host (Ubuntu 24.04) with real whois/traceroute/nmap/sslscan; RDAP for the target's TLD; the proxy options of each tool (openssl, testssl, whatweb, nikto, ffuf, katana, subfinder, wafw00f) behind the real proxy; Kali package names in `catalog/tools.yaml` (katana, padbuster, theharvester); browser clipboard paste into the capture box, the worker with real tools against a lab target (tool options such as katana `-ct`), backup.
