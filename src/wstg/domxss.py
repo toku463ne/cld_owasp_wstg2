@@ -20,6 +20,7 @@ WSTG-INPV-01 / reflection-check; this is specifically the client-side source-to-
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import re
 import sys
@@ -141,6 +142,76 @@ def _drive(url: str, state: dict | None, proxy: str, timeout_ms: int = 12000) ->
         return {"fired": False, "error": str(e).splitlines()[0]}
 
 
+def _sync_playwright():
+    """The Playwright entry point, as a seam tests replace with a fake browser."""
+    from playwright.sync_api import sync_playwright
+    return sync_playwright
+
+
+@contextlib.contextmanager
+def _browser_session(proxy: str, state: dict | None):
+    """Yield a drive(url, ...) callable backed by ONE chromium kept open for the whole run.
+
+    _drive() launches and tears down a browser per payload, which on a site with dozens of
+    targets x five payloads means hundreds of chromium start-ups - most of a run's wall clock,
+    and the reason the collection timed out. The marker (`window.__wstgdom`) is reset by the
+    `_INIT` init script on every navigation, so one reused page isolates loads just as well.
+    On any launch failure the callable reports the error per load (verdict stays unknown)."""
+    try:
+        sync_playwright = _sync_playwright()
+    except ImportError as e:
+        yield lambda *a, **k: {"fired": False, "error": f"Playwright not installed ({e})"}
+        return
+    try:
+        pw = sync_playwright().start()
+    except Exception as e:   # noqa: BLE001
+        yield lambda *a, **k: {"fired": False, "error": str(e).splitlines()[0]}
+        return
+    browser = ctx = None
+    try:
+        browser = pw.chromium.launch(headless=True, proxy={"server": proxy} if proxy else None)
+        ctx = browser.new_context(storage_state=state, ignore_https_errors=True)
+        ctx.add_init_script(_INIT)
+        page = ctx.new_page()
+        page.on("dialog", lambda d: d.dismiss())
+    except Exception as e:   # noqa: BLE001 - launch/context failure: error every load, do not crash
+        msg = str(e).splitlines()[0]
+        for c in (ctx, browser):
+            if c is not None:
+                try:
+                    c.close()
+                except Exception:   # noqa: BLE001
+                    pass
+        try:
+            pw.stop()
+        except Exception:   # noqa: BLE001
+            pass
+        yield lambda *a, **k: {"fired": False, "error": msg}
+        return
+
+    def drive(url: str, _state=None, _proxy=None, timeout_ms: int = 12000) -> dict:
+        try:
+            page.goto(url, wait_until="load", timeout=timeout_ms)
+            page.wait_for_timeout(900)
+            return {"fired": bool(page.evaluate(f"window.{MARK}")), "error": ""}
+        except Exception as e:   # noqa: BLE001 - one bad load errors; the page stays up for the next
+            return {"fired": False, "error": str(e).splitlines()[0]}
+
+    try:
+        yield drive
+    finally:
+        for c in (ctx, browser):
+            if c is not None:
+                try:
+                    c.close()
+                except Exception:   # noqa: BLE001
+                    pass
+        try:
+            pw.stop()
+        except Exception:   # noqa: BLE001
+            pass
+
+
 @dataclass
 class Finding:
     target: Target
@@ -214,21 +285,27 @@ def run(args, drive=_drive) -> int:
     def should_stop() -> bool:
         return bool(stop and stop.is_file())
 
+    # One chromium for the whole run (see _browser_session) instead of a fresh launch per
+    # payload - that per-load start-up is what timed the collection out. A test that injects
+    # its own driver keeps it; the default driver is pooled.
+    session = _browser_session(proxy, state) if drive is _drive else contextlib.nullcontext(drive)
+
     suspected = errored = 0
-    for pos, n in enumerate(sorted(chosen), 1):
-        if should_stop():
-            print(f"\n# stopped: {pos - 1}/{len(chosen)} done.", flush=True)
-            break
-        c = cands[n - 1]
-        if args.pause and pos > 1:
-            time.sleep(args.pause)
-        f = probe(c, state, proxy, args.pause, should_stop, drive)
-        print(f"\n[{pos}/{len(chosen)}] #{n} {c.where} {c.url}", flush=True)
-        if f.verdict == "SUSPECTED-dom-xss":
-            suspected += 1
-        elif f.verdict == "error":
-            errored += 1
-        print(f"    => {f.verdict}: {f.detail} [{f.sent} loads]", flush=True)
+    with session as drv:
+        for pos, n in enumerate(sorted(chosen), 1):
+            if should_stop():
+                print(f"\n# stopped: {pos - 1}/{len(chosen)} done.", flush=True)
+                break
+            c = cands[n - 1]
+            if args.pause and pos > 1:
+                time.sleep(args.pause)
+            f = probe(c, state, proxy, args.pause, should_stop, drv)
+            print(f"\n[{pos}/{len(chosen)}] #{n} {c.where} {c.url}", flush=True)
+            if f.verdict == "SUSPECTED-dom-xss":
+                suspected += 1
+            elif f.verdict == "error":
+                errored += 1
+            print(f"    => {f.verdict}: {f.detail} [{f.sent} loads]", flush=True)
 
     if errored and not suspected and errored == len(chosen):
         print(f"\n# every load errored (browser/launch problem); verdict unknown.", file=sys.stderr)

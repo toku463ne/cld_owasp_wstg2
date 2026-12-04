@@ -39,6 +39,7 @@ evidence:
     pause_args: [--pause, "{pause}"]
     est: 180
     timeout: 1200
+    requests: 300
     load_note: Drives marker payloads from the URL fragment and query params into a sink in a headless browser; GET only, nothing is changed - agree the test window with the owner.
     description: >-
       Per source-to-sink path found in the client JavaScript (location.hash, query,

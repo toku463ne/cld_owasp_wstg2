@@ -632,6 +632,23 @@ read `auth-pages` now go through it (`{ev:auth-pages}/stdout.txt` -> `wstg-authp
 longer reported as a login/registration form. Tests: `tests/test_authpages.py`, catalog guards in
 `tests/test_catalog.py`.
 
+### DOM-XSS probe keeps one browser open for the whole run (2026-12-04): delivered
+`dom-xss-tests` (`wstg-domxss`) was killed at the 1200 s timeout (exit -15) part-way through 49
+targets (reached 35/49). The probe drives five payloads into each target in a headless browser,
+and `_drive` launched and tore down a fresh chromium **per payload** - ~245 browser start-ups for
+this target, which is most of the wall clock. Added `domxss._browser_session(proxy, state)`: one
+chromium/context/page kept open for the whole run, reused across every load; the `_INIT` init
+script resets the `window.__wstgdom` marker on each navigation, so one page isolates loads just as
+well as a fresh context. `run()` uses the pooled session for the default driver and leaves an
+injected test driver untouched (`drive is _drive` check); a launch failure reports the error per
+load (verdict stays unknown, exit 4) instead of crashing. `_sync_playwright()` is a seam a fake
+browser replaces. Also declared `requests: 300` on `dom-xss-tests` so `paused_timeout` grows the
+limit under `--pause` like the other active probes. Tests: `test_domxss.py`
+`test_default_driver_reuses_one_browser_for_every_load` (5 targets x 5 payloads -> one launch, 25
+loads, one teardown) and `test_browser_session_reports_error_when_playwright_missing`. The other
+headless-browser probes (htmli `--confirm`, cres, clickjack, pmsg/xssi confirm) still launch per
+load; fold them into `_browser_session` if they time out too.
+
 ### Injection packs declare their request budget so the timeout fits WSTG_PAUSE (2026-12-04): delivered
 `sqli-tests` was killed at the 900 s timeout (exit -15) part-way through 60 candidates under
 `--pause 1`: the sqli pack sends 16 requests per candidate (error + boolean + time), so ~960
