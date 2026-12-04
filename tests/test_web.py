@@ -77,6 +77,8 @@ def test_security_headers(app):
     assert r.headers["X-Frame-Options"] == "DENY"
     assert "default-src 'self'" in r.headers["Content-Security-Policy"]
     assert "HttpOnly" in r.headers["Set-Cookie"]
+    # Dynamic HTML is never cached, so a redeploy is seen on the next load (WSTG-ATHN-06 too).
+    assert r.mimetype == "text/html" and r.headers["Cache-Control"] == "no-store"
 
 
 def test_refuses_pending_migrations(cfg, tmp_path):

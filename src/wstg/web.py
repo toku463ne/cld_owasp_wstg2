@@ -114,6 +114,12 @@ def create_app(cfg: Config, db: dbmod.Database | None = None, cat: catmod.Catalo
             "Content-Security-Policy",
             "default-src 'self'; img-src 'self' data: blob:; object-src 'none'; "
             "base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+        # Dynamic pages must not be cached. An authenticated security tool should not leave its
+        # pages in the browser cache (it is what WSTG-ATHN-06 checks for), and a page served from
+        # the cache after a redeploy kept being read as "the change did not take effect". Static
+        # assets and file downloads set their own Cache-Control and are left as they are.
+        if resp.mimetype == "text/html":
+            resp.headers.setdefault("Cache-Control", "no-store")
         return resp
 
     @app.context_processor

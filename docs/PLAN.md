@@ -632,6 +632,17 @@ read `auth-pages` now go through it (`{ev:auth-pages}/stdout.txt` -> `wstg-authp
 longer reported as a login/registration form. Tests: `tests/test_authpages.py`, catalog guards in
 `tests/test_catalog.py`.
 
+### Dynamic pages are never cached, so a redeploy shows at once (2026-12-04): delivered
+After a deploy the Collect form kept looking unchanged even though the new template (each radio /
+checkbox / button on its own line, inline `display:block`, no CSS override) was live in the served
+HTML - the browser was showing a cached copy of the page. The app set security headers but no
+`Cache-Control` on its HTML responses, so the browser was free to reuse a stale page (and an
+authenticated security tool leaving pages in the cache is exactly what WSTG-ATHN-06 flags). The
+`after_request` hook now adds `Cache-Control: no-store` to every `text/html` response (via
+`setdefault`, so the evidence-file download keeps its own `private, max-age=3600` and static assets
+keep theirs). Next deploy is seen on the next load without a hard refresh. Test: `test_web.py`
+`test_security_headers` now asserts `Cache-Control: no-store` on an HTML page.
+
 ### Stale active / mutating probes can join "Collect stale again" with agreement (2026-12-04): delivered
 When the only stale evidence is an active probe (e.g. `dom-xss-tests` after a new `har-browse`
 capture), the web had no single button to collect it: `Collect stale again` ran only the recon
