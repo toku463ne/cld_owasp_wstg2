@@ -632,6 +632,23 @@ read `auth-pages` now go through it (`{ev:auth-pages}/stdout.txt` -> `wstg-authp
 longer reported as a login/registration form. Tests: `tests/test_authpages.py`, catalog guards in
 `tests/test_catalog.py`.
 
+### Stale active / mutating probes can join "Collect stale again" with agreement (2026-12-04): delivered
+When the only stale evidence is an active probe (e.g. `dom-xss-tests` after a new `har-browse`
+capture), the web had no single button to collect it: `Collect stale again` ran only the recon
+stale set (`stale_plan` with `agreed=False`), so the probe was shown under "Left out: ... collect
+it with the owner's agreement" and had to be re-collected one at a time from the Active-probes
+table. The CLI already supported it (`collect --stale --agree`, `enqueue_stale(agreed=...)`); only
+the UI was missing. The stale form now carries an owner-agreement checkbox (like the main Active
+probes run): the page computes the agreed plan too (`stale_plan(..., agreed=True)`) and offers the
+agreement-only extras (`redo_extra`) behind the box, listing them; ticking it passes `agree=1` so
+`auto_collect_stale` calls `enqueue_stale(agreed=True)` and the stale active/mutating probes join
+the one job. Unticked, they stay left out (the handler flashes the reason). `redo_notes` now come
+from the agreed plan, so the only "Left out" lines left are genuine blocks (e.g. an after-capture
+not ready). Tools-tab probe results (forge/limit/busl3/timing) are unchanged - they are produced
+by the Tools tab, not the worker, and are re-run from there. Test: `test_web_targets.py`
+`test_stale_active_probe_joins_the_run_only_with_agreement` (offered behind the box, refused
+without it, queued with it).
+
 ### DOM-XSS probe keeps one browser open for the whole run (2026-12-04): delivered
 `dom-xss-tests` (`wstg-domxss`) was killed at the 1200 s timeout (exit -15) part-way through 49
 targets (reached 35/49). The probe drives five payloads into each target in a headless browser,

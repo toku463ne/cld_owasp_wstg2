@@ -358,6 +358,43 @@ def test_stale_evidence_is_shown_and_collected_again(admin_client, guest_client,
     assert "stale evidence again" in admin_client.get("/t/www.example.com/auto").get_data(as_text=True)
 
 
+def test_stale_active_probe_joins_the_run_only_with_agreement(admin_client, db, cfg):
+    # A stale ACTIVE probe (dom-xss-tests) is left out of the plain stale run; the owner-agreement
+    # box on the stale form lets it join, so the whole stale set collects in one click.
+    from wstg import evidence as evmod
+    from wstg import runner as rmod
+    t = tm.create(db, cfg, "www.example.com", "fqdn")
+    tm.update_scope(db, t, allowed_hosts="www.example.com", allowed_ports="80,443",
+                    base_url="https://www.example.com", authorization_ref="Contract 2026-001",
+                    valid_from="2000-01-01", valid_until="2099-12-31", actor="test")
+    store = evmod.Store(cfg, db)
+    har = b'{"log": {"entries": []}}'
+    store.add_file(t, "har-browse", har, "user-20260101-1200.har", "", "test")
+    tmp = store.begin(t, "dom-xss-tests")
+    (tmp / "out.txt").write_text("x\n")
+    store.commit(t, "dom-xss-tests", tmp, source="auto", actor="test", summary="collected",
+                 items=[evmod.Item(type="text", file="out.txt", sha256="", size=0)],
+                 extra_meta={"inputs": {"har-browse": {"owner": t.name, "version": 1}}})
+    store.add_file(t, "har-browse", har, "user-20260102-1200.har", "", "test")      # a new capture
+
+    page = admin_client.get("/t/www.example.com/auto").get_data(as_text=True)
+    # offered behind the agreement checkbox, not run outright
+    assert "also collect the stale active" in page and "dom-xss-tests" in page
+    assert "+1 with agreement" in page
+
+    # without the box: refused, nothing queued
+    admin_client.post("/t/www.example.com/auto/collect-stale",
+                      data={"csrf": csrf_of(admin_client), "mode": "full", "from": "har-browse"})
+    assert rmod.last_job(db, t) is None
+
+    # with the box: the active probe is queued
+    admin_client.post("/t/www.example.com/auto/collect-stale",
+                      data={"csrf": csrf_of(admin_client), "mode": "full", "from": "har-browse", "agree": "1"})
+    job = rmod.last_job(db, t)
+    assert job and job["stale"] == 1
+    assert [i["evidence_id"] for i in rmod.job_items(db, job["id"])] == ["dom-xss-tests"]
+
+
 def test_auto_collect_recollect_checkbox_forces_the_job(admin_client, db, cfg):
     from wstg import runner as rmod
     t = tm.create(db, cfg, "www.example.com", "fqdn")

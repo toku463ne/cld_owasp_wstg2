@@ -57,13 +57,19 @@
   </ul>
   {% endif %}
   {% for n in redo_notes %}<p class="note warn">Left out: {{ n }}.</p>{% endfor %}
-  {% if can_write and redo %}
-  <form method="post" class="inline" action="{{ url_for('auto_collect_stale', name=target.name) }}">
+  {% if can_write and (redo or redo_extra) %}
+  {% set all_redo = redo + redo_extra %}
+  {% set heavy = all_redo | selectattr('heavy') | map(attribute='id') | list %}
+  <form method="post" action="{{ url_for('auto_collect_stale', name=target.name) }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="mode" value="full">
-    {% set heavy = redo | selectattr('heavy') | map(attribute='id') | list %}
-    <button {{ 'disabled' if active or scope_problems }}
-      data-confirm="Collect again {{ redo | length }} evidence: {{ redo | map(attribute='id') | join(', ') }}?{% if heavy %} Heavy: {{ heavy | join(', ') }}.{% endif %}">Collect stale again ({{ redo | length }})</button>
+    {% if redo_extra %}
+    <label class="small" style="display:block; margin:.25em 0 .5em"><input type="checkbox" name="agree" value="1">
+      I have agreed the test window with the owner — also collect the stale active / may-change-target probes
+      ({{ redo_extra | map(attribute='id') | join(', ') }})</label>
+    {% endif %}
+    <button style="display:block" {{ 'disabled' if active or scope_problems }}
+      data-confirm="Collect again {{ all_redo | length }} stale evidence: {{ all_redo | map(attribute='id') | join(', ') }}?{% if redo_extra %} The active / may-change-target ones ({{ redo_extra | map(attribute='id') | join(', ') }}) run only if the owner-agreement box is ticked.{% endif %}{% if heavy %} Heavy: {{ heavy | join(', ') }}.{% endif %}">Collect stale again ({% if redo %}{{ redo | length }}{% endif %}{% if redo_extra %}{% if redo %}, {% endif %}+{{ redo_extra | length }} with agreement{% endif %})</button>
   </form>
   {% endif %}
 </section>

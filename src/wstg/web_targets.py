@@ -295,12 +295,18 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         outdated = {e.id: rmod.stale_inputs(store, cat, t, e) for e in cat.evidence.values()
                     if e.kind == "auto" and e.target_type == t.type and e.inputs and e.id in have}
         outdated = {k: v for k, v in outdated.items() if v}
-        redo, redo_notes = rmod.stale_plan(cat, store, cfg, t, "full") if outdated else ([], [])
+        # What "Collect stale again" collects without agreement (recon stale), and the fuller set
+        # when the owner's test window is agreed (active / mutating stale probes join in, e.g. a
+        # stale dom-xss-tests). redo_extra is just the agreement-only part, offered via a checkbox.
+        redo = rmod.stale_plan(cat, store, cfg, t, "full")[0] if outdated else []
+        redo_agreed, redo_notes = rmod.stale_plan(cat, store, cfg, t, "full", agreed=True) if outdated else ([], [])
+        redo_ids = {e.id for e in redo}
+        redo_extra = [e for e in redo_agreed if e.id not in redo_ids]
         old_results = provenance.outdated_results(store, cat, t)
         return render_template("auto_tab.html", tab="auto", evidence=evs, after=after, mutating=mutating,
                                active_probes=active_probes,
                                cat=cat, have=have, failed=failed, outdated=outdated,
-                               redo=redo, redo_notes=redo_notes, old_results=old_results,
+                               redo=redo, redo_extra=redo_extra, redo_notes=redo_notes, old_results=old_results,
                                job=job, items=items, active=active, waiting=waiting,
                                stale=bool(job and rmod.stale(db, cfg, job)),
                                light_count=len(rmod.plan(cat, t, "light")), full_count=len(rmod.plan(cat, t, "full")),
@@ -333,9 +339,12 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
     def auto_collect_stale(name: str):
         t = load_target(name)
         from_ids = tuple(i for i in request.form.getlist("from") if i)
+        # The owner-agreement box lets a stale active / mutating probe (e.g. dom-xss-tests) join
+        # the stale run; without it those stay left out (collect them one at a time instead).
+        agreed = bool(request.form.get("agree"))
         try:
             job, evs, notes = rmod.enqueue_stale(db, cat, store, cfg, t, request.form.get("mode", "full"),
-                                                 g.user["username"], from_ids=from_ids)
+                                                 g.user["username"], from_ids=from_ids, agreed=agreed)
             flash(f"Job {job} queued: collect again {', '.join(e.id for e in evs)} (earlier versions are kept)."
                   + (" Left out: " + "; ".join(notes) + "." if notes else ""))
         except rmod.RunError as e:
