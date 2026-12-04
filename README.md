@@ -129,6 +129,24 @@ curl -s --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}\n' http://127.0
    Prompts alone (no evidence files) are CLI only: `uv run wstg ai-prompts TARGET` and
    `uv run wstg ai-anonymize TARGET`.
 
+### Tags: the same target under two conditions
+
+A tag names the condition evidence was collected under, for example `cf-off` (no CDN) and `cf-on`
+(behind the CDN). The tag list is next to the target list (top left); `+` opens the Tags page.
+
+1. Before the change: add the tag `cf-off` with *Put it on the current latest version of every
+   evidence* ticked (labels what is already collected) and select it. Collect as usual.
+2. After the change: add `cf-on` and select it. Under `cf-on` nothing is collected yet, so the recon
+   and active-probe runs collect everything again; the `cf-off` versions are kept untouched.
+3. Later, to collect one evidence again under the first condition: select `cf-off` and use
+   *Collect again* on its page (or `uv run wstg collect TARGET --tag cf-off --evidence ID --force --run`).
+
+The selected tag belongs to the target (everyone sees the same one) and cannot be switched while a
+collection job is active. On an evidence page the Versions table shows the tags of each version;
+an admin can add or remove them there. Tags are per target: a domain target and its FQDN targets
+each have their own, and domain evidence follows the tag selected on the domain target.
+Step verdicts and AI reviews are not kept per tag yet.
+
 ### Prompt for an AI agent (bulk review)
 
 After `uv run wstg ai-prompts TARGET`, start an AI agent that can read
@@ -256,6 +274,11 @@ uv run wstg tools-check [--strict]        # which tools of catalog/tools.yaml ar
 uv run wstg tools-check --remote          # tools on the jump host of WSTG_DIRECT_SSH
 uv run wstg worker [--once]               # run queued automatic evidence jobs (systemd: wstg2-worker)
 uv run wstg collect TARGET [--mode light|full] [--evidence ID [--force]] [--run]   # queue (or with --run, run now) a collection
+uv run wstg collect TARGET --tag NAME ...                # select the tag first, then collect under it
+uv run wstg tag-list TARGET                              # tags of a target (* = selected)
+uv run wstg tag-add TARGET NAME [--note TEXT] [--latest] [--select]   # --latest: label what is already collected
+uv run wstg tag-select TARGET NAME|--none                # the tag new evidence gets and collected evidence is read from
+uv run wstg tag-set TARGET NAME --evidence ID [--version N] [--remove] | --latest   # tag / untag versions
 uv run wstg capture TARGET [--role NAME] [--url URL]     # record a browsing session as a HAR + the pages after JavaScript (opens a Chromium window on this host)
                                                          # or from the web: Tools tab > Browser capture (WSTG_CAPTURE_DISPLAY, default :0)
 uv run wstg-replay request.txt [-p name=value] [-H 'Name: value'] [--curl|--python]   # replay a request copied from Burp (also on the Tools tab)

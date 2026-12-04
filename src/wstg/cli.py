@@ -224,12 +224,98 @@ def cmd_worker(args) -> int:
     return 0
 
 
-def cmd_collect(args) -> int:
-    from . import runner as rmod, targets as tmod
+def _tag_target(args):
+    """(runner, target) for the tag commands and `collect --tag`."""
+    from . import targets as tmod
     r = _runner(_cfg())
     t = tmod.get(r.db, args.target)
     if not t:
         raise config.ConfigError(f"no such target: {args.target}")
+    return r, t
+
+
+def cmd_tag_list(args) -> int:
+    from . import tags as tagmod
+    r, t = _tag_target(args)
+    sel = tagmod.selected_name(r.db, t)
+    rows = tagmod.list_all(r.db, t)
+    for g in rows:
+        print(f"{'*' if g['name'] == sel else ' '} {g['name']:<32} evidence {g['evidence']:<4} versions {g['versions']:<5} "
+              f"{g['created_at']}  {g['note']}")
+    print(f"selected: {sel or '(no tag: the newest version of every evidence is used)'}" if rows
+          else f"{t.name} has no tags")
+    return 0
+
+
+def cmd_tag_add(args) -> int:
+    from . import tags as tagmod
+    r, t = _tag_target(args)
+    try:
+        tag = tagmod.create(r.db, t, args.name, "cli", args.note)
+        print(f"created tag {tag['name']} for {t.name}")
+        if args.latest:
+            print(f"  tagged {r.store.tag_latest(t, tag['name'], 'cli')} current latest version(s)")
+        if args.select:
+            r.store.select_tag(t, tag["name"], "cli")
+            print("  selected")
+    except tagmod.TagError as e:
+        raise config.ConfigError(str(e)) from None
+    return 0
+
+
+def cmd_tag_select(args) -> int:
+    from . import tags as tagmod
+    r, t = _tag_target(args)
+    if bool(args.name) == args.none:
+        raise config.ConfigError("give a tag name, or --none to select no tag")
+    try:
+        tag = r.store.select_tag(t, args.name or "", "cli")
+    except tagmod.TagError as e:
+        raise config.ConfigError(str(e)) from None
+    print(f"{t.name}: selected tag {tag['name']}" if tag else f"{t.name}: no tag selected")
+    return 0
+
+
+def cmd_tag_set(args) -> int:
+    from . import evidence as evmod, tags as tagmod
+    r, t = _tag_target(args)
+    try:
+        if args.latest:
+            if args.evidence or args.version or args.remove:
+                raise config.ConfigError("--latest tags the current latest version of every evidence; "
+                                         "it does not take --evidence, --version or --remove")
+            print(f"tagged {r.store.tag_latest(t, args.name, 'cli')} current latest version(s) {args.name}")
+            return 0
+        if not args.evidence:
+            raise config.ConfigError("give --evidence ID [--version N], or --latest")
+        version = args.version
+        if version is None:
+            v = r.store.load(t.name, args.evidence)
+            if v is None:
+                raise config.ConfigError(f"{args.evidence} has no current latest version; give --version N")
+            version = v.version
+        fn = r.store.untag_version if args.remove else r.store.tag_version
+        changed = fn(t, args.evidence, version, args.name, "cli")
+        print(f"{args.evidence} v{version}: tag {args.name} "
+              f"{('removed' if args.remove else 'added') if changed else 'unchanged'}")
+    except (tagmod.TagError, evmod.EvidenceError) as e:
+        raise config.ConfigError(str(e)) from None
+    return 0
+
+
+def cmd_collect(args) -> int:
+    from . import runner as rmod, tags as tagmod, targets as tmod
+    r = _runner(_cfg())
+    t = tmod.get(r.db, args.target)
+    if not t:
+        raise config.ConfigError(f"no such target: {args.target}")
+    if args.tag:
+        # Collect under this tag: it becomes the target's selected tag (as in the web UI).
+        try:
+            r.store.select_tag(t, args.tag, "cli")
+        except tagmod.TagError as e:
+            raise config.ConfigError(str(e)) from None
+        print(f"{t.name}: selected tag {args.tag}")
     if args.stale and (args.evidence or args.force):
         raise config.ConfigError("--stale collects every stale evidence; it does not take --evidence or --force")
     if args.from_ids and not args.stale:
@@ -582,7 +668,37 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--force", action="store_true", help="with --evidence: collect again even if collected")
     s.add_argument("--agree", action="store_true",
                    help="confirm the owner's agreement; required for a mutating evidence (may change the target)")
+    s.add_argument("--tag", help="select this tag of the target first: the run collects what has no version with "
+                                 "the tag, and the new versions get it")
     s.set_defaults(func=cmd_collect)
+
+    s = sub.add_parser("tag-list", help="list the tags of a target (* = selected)")
+    s.add_argument("target")
+    s.set_defaults(func=cmd_tag_list)
+
+    s = sub.add_parser("tag-add", help="add a tag (the condition evidence is collected under, e.g. cf-off)")
+    s.add_argument("target")
+    s.add_argument("name")
+    s.add_argument("--note", default="", help="what the condition is")
+    s.add_argument("--latest", action="store_true",
+                   help="put it on the current latest version of every evidence (label what is already collected)")
+    s.add_argument("--select", action="store_true", help="select it now")
+    s.set_defaults(func=cmd_tag_add)
+
+    s = sub.add_parser("tag-select", help="select the tag new evidence gets and collected evidence is read from")
+    s.add_argument("target")
+    s.add_argument("name", nargs="?")
+    s.add_argument("--none", action="store_true", help="select no tag (the newest version of every evidence is used)")
+    s.set_defaults(func=cmd_tag_select)
+
+    s = sub.add_parser("tag-set", help="put a tag on evidence versions, or take it off")
+    s.add_argument("target")
+    s.add_argument("name")
+    s.add_argument("--evidence", help="evidence ID")
+    s.add_argument("--version", type=int, help="version number (default: the current latest version)")
+    s.add_argument("--remove", action="store_true", help="take the tag off (the version is kept)")
+    s.add_argument("--latest", action="store_true", help="put it on the current latest version of every evidence")
+    s.set_defaults(func=cmd_tag_set)
 
     s = sub.add_parser("capture", help="record a browsing session as a HAR with a headful browser (M9)")
     s.add_argument("target")

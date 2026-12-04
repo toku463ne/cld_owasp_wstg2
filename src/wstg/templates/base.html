@@ -20,6 +20,20 @@
     </select>
     {% if can_write %}<a class="btn" href="{{ url_for('target_new', parent=target.domain if target else None) }}" title="Add a test target">+</a>{% endif %}
   </div>
+  {% if target %}
+  <div class="target-select" id="tag-select">
+    {% if can_write %}
+    <form method="post" action="{{ url_for('tag_select', name=target.name) }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ request.path }}">
+      <select name="tag" aria-label="Tag" data-autosubmit title="The condition evidence is collected under. New evidence gets the selected tag; evidence without it counts as not collected.">
+        <option value="">No tag</option>
+        {% for tg in target_tags %}<option value="{{ tg.name }}" {{ 'selected' if tg.name == selected_tag }}>tag: {{ tg.name }}</option>{% endfor %}
+      </select>
+    </form>
+    <a class="btn" href="{{ url_for('tags_page', name=target.name) }}" title="Add a tag">+</a>
+    {% else %}<a class="chip" href="{{ url_for('tags_page', name=target.name) }}">{{ 'tag: ' ~ selected_tag if selected_tag else 'no tag' }}</a>{% endif %}
+  </div>
+  {% endif %}
   {% endif %}
   <span class="sp"></span>
   {% if user %}

@@ -4,7 +4,7 @@ Requirements: [`VISION.md`](../VISION.md). Working rules: [`CLAUDE.md`](../CLAUD
 
 ## Progress
 
-Last updated: 2026-12-01
+Last updated: 2026-12-04
 
 | # | Milestone | Status | Notes |
 |---|---|---|---|
@@ -18,6 +18,66 @@ Last updated: 2026-12-01
 | M7 | AI prompt | **Done** | Criteria, verdicts, commands, evidence excerpts, findings |
 | M8 | Deployment | **Done** (checked on Kali) | `scripts/setup-kali.sh`, nginx :8083, user services, backup, test tools from `catalog/tools.yaml` |
 | M9 | More automation | **In progress** (part 1 HAR analysis, part 2 HAR capture) | `src/wstg/har.py` (`wstg-har`), `src/wstg/capture.py` (`wstg capture`), wired into SESS-02/04/05, ATHN-01, CRYP-03 |
+| T1 | Tags | **Done** | Tags on evidence versions, selected tag per target, `latest` follows it, per-tag skip, web + CLI |
+| T2 | Verdicts and AI reviews per tag; "blocked" result | Planned | |
+| T3 | Compare tab | Planned | |
+| T4 | Probes reading another tag's recon; origin-direct run; run conditions | Planned | |
+
+### Tags and comparison of two conditions (owner request, 2026-12-04): T1 delivered
+The owner wants to compare a site before and after putting it behind Cloudflare (lab domain
+first): recon and active probes under both conditions, and the AI review of both side by side.
+Recon is collected again after the change too, because recon that no longer works is itself a
+security gain. Evidence may be collected again later, in part, under the first condition. The
+requirements are in `VISION.md` (Tags, Compare page, and the additions to the WSTG index, WSTG
+page, Findings and Automatic evidence sections).
+
+Design decisions:
+- **A tag is a condition, not a date** (`cf-off`, `cf-on`). It is put on evidence versions; a
+  version can carry several. Collecting again under a tag makes a newer version of that tag.
+- **One selected tag per target, in the database**, not per browser session: the worker and the
+  CLI must agree with the web on what "collected" means. Tags are per target; a domain target
+  and its FQDN targets each select their own (domain evidence follows the domain's selection).
+- **`latest` follows the selected tag.** Dozens of modules read `<evidence>/latest` or
+  `Store.load()`: the skip check, `{ev:ID}` inputs, stale detection, the Tools-tab probes, the AI
+  prompts and bundles. Moving the link (`Store.relink`) makes all of them tag-aware without
+  changing them. No tag selected = the newest complete version of all, as before, so existing
+  targets behave the same until a tag is selected.
+- A manual change under a tag is based on that tag's latest version, so manual evidence under a
+  new tag starts empty.
+- The selected tag cannot be switched while a job of the target is queued or running. A switch
+  removes `.resume` folders (partial output of a resumable tool belongs to the other condition).
+- Tag changes are recorded in the audit log (`tag.create`, `tag.select`, `tag.add`,
+  `tag.remove`, `tag.add-latest`). `meta.json` keeps the tag selected when the version was made.
+
+Delivered in T1:
+- Migration `0017_tags.sql`: `tags`, `evidence_version_tags`, `selected_tags`, `jobs.tag`.
+- `src/wstg/tags.py` (database side) and the tag methods of `evidence.Store` (`select_tag`,
+  `relink`, `tag_version`, `untag_version`, `tag_latest`, `latest_rows` / `failed_rows` /
+  `newest_row` in the selected tag).
+- Runner: a job records its tag; "last attempt" of an evidence is looked up among the jobs of
+  the selected tag, so a failure under one tag is not shown under the other.
+- Web: tag list and `+` next to the target list, Tags page (add, select, tag the current latest
+  versions), tag chip on every target page, tags per version on the evidence page (add / remove),
+  note on the Automatic evidence tab. Writes are admin-only with CSRF.
+- CLI: `tag-list`, `tag-add`, `tag-select`, `tag-set`, `collect --tag`.
+- Tests: `tests/test_tags.py`, `test_collection_is_skipped_per_tag` in `tests/test_runner.py`.
+
+Next:
+- **T2**: step verdicts, status overrides, tester reviews, step comments and AI reviews per tag
+  (WSTG index and page show the selected tag's); findings stay one per issue and record the tags
+  they were reproduced under; `_ai/` prompts, answers and bundles per tag; `--tag` on the `ai-*`
+  commands; a shared detector for WAF/CDN block responses (403/challenge page, edge headers) so a
+  collection or probe result can be "blocked", which is recorded apart from failed and is never
+  a pass; the AI prompt says that blocked is a mitigation, not a fix.
+- **T3**: Compare tab and `wstg compare TARGET TAG1 TAG2`: recon (amount found per evidence,
+  blocked or not, origin IP exposure), active probes (result changes), AI review (step verdict
+  changes, findings added / gone, CVSS changes); "not collected" for a tag without a version (never
+  filled from the other tag); warnings when recon mode or AI model differ; export to a file.
+- **T4**: active probes reading the recon evidence of another tag (`--inputs-from TAG`, recorded
+  in provenance) - the owner wants both runs after the change: inputs from the new recon (what a
+  fresh attacker reaches) and inputs from the old recon (does the CDN stop a known attack
+  surface); a run that goes to the origin directly, around the CDN (needs the origin address in
+  the scope record); a note of the run conditions per tag (source address, CDN settings).
 
 ### Accuracy review against the Tokumaru book (owner request): sections A-D delivered
 Reviewed `book/tokumaru.txt` (徳丸本; a copyrighted reference, git-ignored, never committed)
@@ -759,6 +819,8 @@ over a lower attachment cap or a batch run.
   cache creation is billed at the input price as assumed, and the model's minimum cache size.
 
 ### Open items carried forward
+- Tags (T1): a Tools-tab probe that is still running when the tag is switched stores its result under the new tag (only collection jobs block the switch); stop running probes before switching. A tag cannot be renamed or deleted yet. Step verdicts and AI reviews are shared by all tags until T2.
+- Tags: before the lab is put behind the CDN, check with the owner whether the lab can be reset between the two runs (state-changing probes run twice).
 - Check on Kali: katana `-sr -srd` (store responses) and the responses folder layout; gitleaks package and `detect --no-git --redact --report-format json` output fields (RuleID, File, StartLine, Match); the jump host (Ubuntu 24.04) with real whois/traceroute/nmap/sslscan; RDAP for the target's TLD; the proxy options of each tool (openssl, testssl, whatweb, nikto, ffuf, katana, subfinder, wafw00f) behind the real proxy; Kali package names in `catalog/tools.yaml` (katana, padbuster, theharvester); browser clipboard paste into the capture box, the worker with real tools against a lab target (tool options such as katana `-ct`), backup.
 - M1 is complete (all 94 scenarios). Remaining catalog work is refinement against real lab targets, not new categories.
 - Check on Kali: the new light probes against a lab target — `error-probes` (does `%c0%ae%c0%ae/` reach the server cleanly), `cors-probe` (CORS headers on `/` and `/api`), `graphql-introspection` (endpoints and the introspection response), `host-header-probe` (reflection) — and the many manual injection/logic commands.

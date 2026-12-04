@@ -21,10 +21,11 @@ from . import ai_files, ai_review
 from . import bundle_run
 from . import runner as rmod
 from . import provenance
+from . import tags as tagmod
 from . import targets as tmod
 from . import users
 from .config import Config
-from .web import admin_required, login_required
+from .web import _local_path, admin_required, login_required
 
 _TICKS_RE = re.compile(r"`([^`]+)`")
 # Spaces that sit right before an inline numbered sub-step ("1. ", "2. " ...).
@@ -133,7 +134,10 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
     def inject_targets():
         if g.get("user") is None:
             return {}
-        return {"all_targets": tmod.list_all(db), "target": g.get("target")}
+        t = g.get("target")
+        return {"all_targets": tmod.list_all(db), "target": t,
+                "target_tags": tagmod.list_all(db, t) if t else [],
+                "selected_tag": tagmod.selected_name(db, t) if t else ""}
 
     @app.get("/")
     @login_required
@@ -165,6 +169,55 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             except tmod.TargetError as e:
                 flash(str(e))
         return render_template("target_new.html", domains=domains, form=form)
+
+    @app.get("/t/<name>/tags")
+    @login_required
+    def tags_page(name: str):
+        load_target(name)
+        return render_template("tags.html", tab="tags")
+
+    @app.post("/t/<name>/tags")
+    @admin_required
+    def tag_create(name: str):
+        t = load_target(name)
+        actor = g.user["username"]
+        try:
+            tag = tagmod.create(db, t, request.form.get("tag", ""), actor, request.form.get("note", ""))
+            msg = f"Tag {tag['name']} created."
+            if request.form.get("latest"):
+                n = store.tag_latest(t, tag["name"], actor)
+                msg += f" {n} current latest version(s) tagged."
+            if request.form.get("select"):
+                store.select_tag(t, tag["name"], actor)
+                msg += " It is now the selected tag."
+            flash(msg)
+        except tagmod.TagError as e:
+            flash(str(e))
+        return redirect(url_for("tags_page", name=t.name))
+
+    @app.post("/t/<name>/tags/select")
+    @admin_required
+    def tag_select(name: str):
+        t = load_target(name)
+        try:
+            tag = store.select_tag(t, request.form.get("tag", ""), g.user["username"])
+            flash(f"Selected tag: {tag['name']}. New evidence gets this tag; evidence without it counts as "
+                  "not collected." if tag else "No tag selected: the newest version of every evidence is used.")
+        except tagmod.TagError as e:
+            flash(str(e))
+        return redirect(_local_path(request.form.get("next")) if request.form.get("next")
+                        else url_for("wstg_index", name=t.name))
+
+    @app.post("/t/<name>/tags/<tag>/latest")
+    @admin_required
+    def tag_latest(name: str, tag: str):
+        t = load_target(name)
+        try:
+            n = store.tag_latest(t, tag, g.user["username"])
+            flash(f"{n} current latest version(s) tagged {tag}.")
+        except tagmod.TagError as e:
+            flash(str(e))
+        return redirect(url_for("tags_page", name=t.name))
 
     @app.route("/t/<name>/settings", methods=["GET", "POST"])
     @login_required
@@ -272,8 +325,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
     def auto_tab(name: str):
         t = load_target(name)
         have = {k: v for k, v in collected(t).items() if v["owner"] == t.name}
-        failed = {r["evidence_id"]: r for r in db.query(
-            "SELECT * FROM evidence_versions WHERE target_id = ? AND status = 'failed' ORDER BY version", (t.id,))}
+        failed = store.failed_rows(t)
         evs = [e for e in cat.evidence.values()
                if e.kind == "auto" and e.target_type == t.type and not e.after_capture
                and not e.mutating and e.level != "active"]

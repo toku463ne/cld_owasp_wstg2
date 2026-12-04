@@ -39,8 +39,14 @@ Rules:
 - An FQDN target normally has a parent domain target and can read the domain's evidence.
 - A target selector (list) at the top left of the main page switches the whole UI; a `+` button next to it creates a target.
 
+### Tags
+- A **tag** names the condition evidence was collected under (e.g. `cf-off`, `cf-on`). Tags belong to one target and are put on evidence **versions**; one version can carry several. A tag list (with `+`) sits to the right of the target selector.
+- Each target has at most one **selected tag** (stored in the database, shared by the web, the worker and the CLI). New versions get it; `latest` of every evidence folder points to the newest complete version carrying it, so everything that reads "the latest version" follows the selected tag, and evidence without such a version counts as **not collected** under that tag.
+- Tags can be added to / removed from a version later (audit log keeps the history), and put on every current latest version at once.
+- Planned on top of tags (see `docs/PLAN.md`): step verdicts, AI reviews and findings per tag; a "blocked by WAF/CDN" collection result that is never a pass; active probes reading another tag's recon evidence; a **Compare** tab for two tags.
+
 ### Pages
-- **Main page** with tabs: WSTG index / Findings / Manual evidence / Automatic evidence.
+- **Main page** with tabs: WSTG index / Findings / Manual evidence / Automatic evidence / Compare (planned).
 - **WSTG index**: every WSTG test with summary, link to its WSTG page, link to the official OWASP page, and status (`-`, `started`, `pass`, `fail`).
 - **WSTG page**: overview, pass/fail criteria, "AI prompt" button (copies a prompt for an AI chat to judge the results), findings (create button + related findings), and steps. Each step has: summary, verdict select (`-`, `pass`, `fail`), reset button, command line or concrete operation, and evidence.
 - **Findings list**: link to detail, link to source WSTG page, CVSS score, updated date.
@@ -77,6 +83,7 @@ Implementation plan and milestones: [`docs/PLAN.md`](docs/PLAN.md).
 - The repository never contains customer information: no real domains, host names, IPs, credentials. Use `example.com`, `.test`, and documentation addresses (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24) in code, tests, and docs.
 - Every write endpoint checks the role (guest is read-only) and CSRF on the server side; hiding buttons is only a convenience.
 - A missing or failed collection is never a `pass`.
+- The selected tag is not switched while a collection job of the target is queued or running; one job never mixes two tags. An evidence version is never changed or removed by tagging.
 - Automatic collection is resumable and idempotent: completed evidence is skipped, partial output is never treated as complete (write to a temp path, then rename).
 - Heavy, noisy, or lockout-prone steps (scanners, brute force, rate-limit tests) are marked and excluded from light mode.
 - Evidence that may change the target's state (`mutating: true`: write methods, uploads, account changes, destructive payloads, side-effects) is kept out of the read-only reconnaissance run and collected only with the owner's agreement (`collect --agree`, or the confirmed button). Read-only scans and active probes are reconnaissance, not mutating.
@@ -122,6 +129,13 @@ uv run wstg collect TARGET [--mode light|full] [--evidence ID [--force]] [--agre
                                           # bulk run is read-only recon; --agree is required to collect a mutating evidence
 uv run wstg collect TARGET --stale [--from ID] [--mode light|full] [--agree] [--run]
                                           # collect again evidence whose input (e.g. har-browse) is newer than the one it read, plus its dependents
+uv run wstg collect TARGET --tag NAME ... # select the tag first, then collect under it (what has no version with the tag is collected)
+uv run wstg tag-list TARGET               # tags of a target (* = selected)
+uv run wstg tag-add TARGET NAME [--note TEXT] [--latest] [--select]
+                                          # add a tag = the condition evidence is collected under (cf-off, cf-on); --latest labels what is already collected
+uv run wstg tag-select TARGET NAME|--none # the selected tag: new versions get it, "latest" = the newest complete version carrying it (refused while a job is active)
+uv run wstg tag-set TARGET NAME --evidence ID [--version N] [--remove] | --latest
+                                          # put a tag on a version, take it off, or tag every current latest version
 uv run wstg capture TARGET [--role NAME] [--url URL] [--headless] [--stop-file F]
                                           # record a browsing session as a HAR + DOM snapshots after JavaScript (headful Chromium, Playwright)
                                           # web: Tools tab > Browser capture starts it with --stop-file (Stop and save / Discard)
@@ -146,7 +160,7 @@ uv run pytest -q                          # tests (temporary directories only)
 
 Code layout: `src/wstg/` (`config.py`, `db.py` + `migrations/NNNN_*.sql`, `users.py`,
 `web.py`, `web_targets.py`, `web_evidence.py` + `templates/` + `static/`, `cli.py`, `catalog.py`,
-`targets.py` (targets, scope check, status), `evidence.py` (versioned store), `runner.py`
+`targets.py` (targets, scope check, status), `evidence.py` (versioned store; tags new versions, moves `latest` to the selected tag), `tags.py` (tags of a target, the selected tag, tags of versions), `runner.py`
 (jobs, worker, evidence `inputs` ordering), `har.py` (`wstg-har`), `authpages.py` (`wstg-authpages`, soft-404-aware view of the auth-pages evidence for the ATHN/IDNT step greps; auto-run local tool), `dnscheck.py` (`wstg-dns`), `entrypoints.py` (`wstg-entry`), `traversal.py` (`wstg-trav`), `sessionscan.py` + `session.py`, `sesserror.py`, `sesslogout.py`, `sesstimeout.py` (`wstg-sess`), `reflect.py` (`wstg-reflect`; `confirm` subcommand = headless-browser reflected-XSS confirmation) + `xss_run.py` (background reflected-XSS confirm from the web), `cryp.py` (`wstg-cryp`, CBC padding-oracle probe and one-block decrypt) + `cryp_run.py` (start/stop padding-decrypt from the web), `timing.py` (`wstg-timing`, two subcommands for WSTG-BUSL-04: `diff` = response-timing side-channel measurement (step 1); `race` = fire N concurrent copies of a captured state-changing request and flag SUSPECTED-double-apply when more than one succeeds, a non-atomic one-time guard (step 2); mutating) + `timing_run.py` (background race probe from the web),
 `limit.py` (`wstg-limit`, usage-limit probe for WSTG-BUSL-05 step 2: repeats one captured state-changing request in a row and flags SUSPECTED-no-limit when the response signature never changes, or the use where it changed; with `--reset-session` resends with the cookie removed and flags a per-session counter a fresh session resets; the concurrency bypass is the BUSL-04 Race probe; mutating) + `limit_run.py` (background usage-limit probe from the web),
 `misuse.py` (`wstg-misuse`, application-misuse probe for WSTG-BUSL-07 step 1 active-defence half: bursts one captured request and reports the request where a client-observable defence appeared - 429/503, Retry-After, a 403 block, a challenge page, a dropped connection - or SUSPECTED-no-active-defence, plus an optional browser-vs-scanner User-Agent check; passive logging/alerting stays the manual monitoring-answer; mutating) + `misuse_run.py` (background misuse probe from the web),

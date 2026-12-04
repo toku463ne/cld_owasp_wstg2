@@ -53,6 +53,7 @@ from urllib.parse import urlsplit
 from . import catalog as catmod
 from . import db as dbmod
 from . import evidence as evmod
+from . import tags as tagmod
 from . import targets as tmod
 from .config import Config
 
@@ -317,20 +318,23 @@ def last_job(db: dbmod.Database, target: tmod.Target) -> dict | None:
 
 
 def last_attempt(db: dbmod.Database, target: tmod.Target, evidence_id: str) -> dict | None:
-    """The most recent job item for one evidence of a target that ran (or was refused)."""
+    """The most recent job item for one evidence of a target that ran (or was refused),
+    among the jobs queued under the target's selected tag."""
     return db.one(
         "SELECT i.*, j.mode FROM job_items i JOIN jobs j ON j.id = i.job_id"
-        " WHERE j.target_id = ? AND i.evidence_id = ? AND i.status IN ('complete', 'failed', 'refused', 'cancelled')"
-        " ORDER BY i.job_id DESC LIMIT 1", (target.id, evidence_id))
+        " WHERE j.target_id = ? AND j.tag = ? AND i.evidence_id = ?"
+        " AND i.status IN ('complete', 'failed', 'refused', 'cancelled')"
+        " ORDER BY i.job_id DESC LIMIT 1", (target.id, tagmod.selected_name(db, target), evidence_id))
 
 
 def latest_item(db: dbmod.Database, target: tmod.Target, evidence_id: str) -> dict | None:
     """The newest job item for one evidence of a target, whatever its status
-    (pending and running included), with its job's status."""
+    (pending and running included), with its job's status, among the jobs queued
+    under the target's selected tag."""
     return db.one(
         "SELECT i.*, j.status AS job_status FROM job_items i JOIN jobs j ON j.id = i.job_id"
-        " WHERE j.target_id = ? AND i.evidence_id = ? ORDER BY i.job_id DESC LIMIT 1",
-        (target.id, evidence_id))
+        " WHERE j.target_id = ? AND j.tag = ? AND i.evidence_id = ? ORDER BY i.job_id DESC LIMIT 1",
+        (target.id, tagmod.selected_name(db, target), evidence_id))
 
 
 def job_items(db: dbmod.Database, job_id: int) -> list[dict]:
@@ -397,13 +401,19 @@ def _insert_job(db: dbmod.Database, target: tmod.Target, mode: str, actor: str, 
             (target.id, *ACTIVE)).fetchone()
         if busy:
             raise RunError(f"job {busy[0]} for {target.name} is still active")
+        # The tag selected now: it cannot be switched while the job is active, so every
+        # version the job stores carries it.
+        tag = conn.execute("SELECT g.name FROM selected_tags s JOIN tags g ON g.id = s.tag_id"
+                           " WHERE s.target_id = ?", (target.id,)).fetchone()
         cur = conn.execute("INSERT INTO jobs (target_id, mode, status, created_at, created_by, evidence_id, force,"
-                           " stale) VALUES (?,?,?,?,?,?,?,?)",
-                           (target.id, mode, "queued", dbmod.utcnow(), actor, evidence_id, int(force), int(stale)))
+                           " stale, tag) VALUES (?,?,?,?,?,?,?,?,?)",
+                           (target.id, mode, "queued", dbmod.utcnow(), actor, evidence_id, int(force), int(stale),
+                            tag[0] if tag else ""))
         job_id = cur.lastrowid
         conn.executemany("INSERT INTO job_items (job_id, seq, evidence_id, status) VALUES (?,?,?,'pending')",
                          [(job_id, i, e.id) for i, e in enumerate(evs, 1)])
         db.audit(conn, actor, "job.enqueue", target=target.name, job=job_id, mode=mode, items=len(evs),
+                 tag=tag[0] if tag else None,
                  evidence=evidence_id or None, force=force or None, stale=stale or None)
     return job_id
 

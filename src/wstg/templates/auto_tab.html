@@ -17,6 +17,9 @@
   {% if active_probes %}The active probes are listed under <a href="#active-probes">Active probes</a>.{% endif %}
   {% if mutating %}Evidence that may change the target is listed under
   <a href="#mutating">May change the target</a> and collected only with the owner's agreement.{% endif %}</p>
+  {% if selected_tag %}<p>Collecting under the tag <span class="chip warn">{{ selected_tag }}</span>: evidence that has no version
+    with this tag is collected (again), and the new versions get the tag. Versions of other tags are kept.
+    The tag cannot be switched while a job is active.</p>{% endif %}
   {% if can_write %}
   <form method="post" action="{{ url_for('auto_collect', name=target.name) }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -78,7 +81,7 @@
 {% if job %}
 <section class="overview">
   <h3>Job {{ job.id }} · {% if job.evidence_id %}{{ job.evidence_id }}{% if job.force %} (again){% endif %}{% elif job.stale %}stale evidence again{% else %}{{ job.mode }}{% endif %} · <span class="status s-{{ 'pass' if job.status == 'done' else ('started' if job.status in ('queued', 'running', 'cancelling') else 'fail') }}">{{ job.status }}</span></h3>
-  <p class="muted">Queued {{ job.created_at }} by {{ job.created_by }}{% if job.started_at %} · started {{ job.started_at }}{% endif %}{% if job.finished_at %} · finished {{ job.finished_at }}{% endif %}{% if active %} · this page refreshes every 5 s{% endif %}</p>
+  <p class="muted">Queued {{ job.created_at }} by {{ job.created_by }}{% if job.tag %} · tag <span class="chip">{{ job.tag }}</span>{% endif %}{% if job.started_at %} · started {{ job.started_at }}{% endif %}{% if job.finished_at %} · finished {{ job.finished_at }}{% endif %}{% if active %} · this page refreshes every 5 s{% endif %}</p>
   {% if waiting %}<div class="warnbox">Waiting for the worker. If this does not start, check <code>systemctl --user status wstg2-worker</code>.</div>{% endif %}
   {% if stale %}<div class="warnbox">No heartbeat from the worker recently. It may have stopped; restart it (<code>systemctl --user restart wstg2-worker</code>) and collect again.</div>{% endif %}
   {% if can_write and active %}

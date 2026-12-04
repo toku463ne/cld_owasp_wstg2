@@ -1,0 +1,64 @@
+{% extends "target_base.html" %}
+{% block title %}Tags · {{ target.name }}{% endblock %}
+{% block content %}
+<section class="overview">
+  <h3>Tags</h3>
+  <p class="muted">A tag is a label for the <b>condition</b> evidence was collected under, for example <code>cf-off</code>
+  and <code>cf-on</code>. It is put on evidence versions; one version can carry several tags.
+  While a tag is selected (the list next to the target, top left), every new evidence version gets it, and the tool
+  uses the newest version carrying it. Evidence that has no version with the selected tag counts as
+  <b>not collected</b>, so a collection run collects it again under this tag; the versions of other tags are kept.
+  Name tags after the condition, not the date: collecting again later under the same tag simply makes a newer
+  version of that tag.</p>
+</section>
+
+{% if target_tags %}
+<table>
+  <tr><th>Tag</th><th>Note</th><th>Evidence collected</th><th>Versions</th><th>Created</th><th>By</th>{% if can_write %}<th></th>{% endif %}</tr>
+  {% for tg in target_tags %}
+  <tr class="{{ 'current' if tg.name == selected_tag }}">
+    <td><span class="chip{{ ' warn' if tg.name == selected_tag }}">{{ tg.name }}</span>{% if tg.name == selected_tag %} selected{% endif %}</td>
+    <td>{{ tg.note }}</td><td>{{ tg.evidence }}</td><td>{{ tg.versions }}</td>
+    <td class="nowrap">{{ tg.created_at }}</td><td>{{ tg.created_by }}</td>
+    {% if can_write %}<td class="nowrap">
+      {% if tg.name != selected_tag %}<form method="post" action="{{ url_for('tag_select', name=target.name) }}" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tag" value="{{ tg.name }}">
+        <input type="hidden" name="next" value="{{ request.path }}"><button>Select</button></form>{% endif %}
+      <form method="post" action="{{ url_for('tag_latest', name=target.name, tag=tg.name) }}" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button title="Put this tag on the version each evidence shows now ({{ 'tag ' ~ selected_tag if selected_tag else 'no tag selected: the newest version' }})"
+                data-confirm="Put the tag {{ tg.name }} on the current latest version of every evidence of {{ target.name }}?">Tag the current latest versions</button></form>
+    </td>{% endif %}
+  </tr>
+  {% endfor %}
+</table>
+{% if can_write and selected_tag %}
+<form method="post" action="{{ url_for('tag_select', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tag" value="">
+  <input type="hidden" name="next" value="{{ request.path }}"><button>Select no tag</button>
+  <span class="muted small">With no tag selected the newest version of every evidence is used, whatever its tags.</span>
+</form>
+{% endif %}
+{% else %}
+<p class="muted">No tags yet. Without tags the newest version of every evidence is used.</p>
+{% endif %}
+
+{% if can_write %}
+<section class="overview">
+  <h3>Add a tag</h3>
+  <form method="post" action="{{ url_for('tag_create', name=target.name) }}" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p><label>Name <input name="tag" required maxlength="32" pattern="[a-z0-9][a-z0-9._-]*" placeholder="cf-off"></label>
+      <span class="muted small">lower-case letters, digits, <code>.</code> <code>_</code> <code>-</code></span></p>
+    <p><label>Note <input name="note" maxlength="300" size="60" placeholder="What the condition is"></label></p>
+    <p><label><input type="checkbox" name="latest" value="1"> Put it on the current latest version of every evidence
+      <span class="muted small">(label what is already collected{{ ' under ' ~ selected_tag if selected_tag }})</span></label></p>
+    <p><label><input type="checkbox" name="select" value="1" checked> Select it now</label></p>
+    <p><button>Add tag</button></p>
+  </form>
+</section>
+{% endif %}
+<p class="muted small">Tags belong to this target. {% if target.type == 'fqdn' and target.parent_name %}Domain evidence follows the tag selected on
+  <a href="{{ url_for('tags_page', name=target.parent_name) }}">{{ target.parent_name }}</a>.{% endif %}
+  Step verdicts and AI reviews are not yet kept per tag.</p>
+{% endblock %}

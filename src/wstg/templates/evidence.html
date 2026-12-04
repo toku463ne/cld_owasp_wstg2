@@ -320,13 +320,27 @@
 
 {% if history %}
 <h3>Versions</h3>
+{% if selected_tag %}<p class="muted small">Selected tag: <b>{{ selected_tag }}</b>. The page shows the newest complete version carrying it{% if not latest_exists %} &mdash; none yet, so this evidence counts as <b>not collected</b> under this tag{% endif %}. Versions of other tags are kept below.</p>{% endif %}
 <table>
-  <tr><th>Version</th><th>Source</th><th>Status</th><th>Created</th><th>By</th><th>Change</th><th>Items</th></tr>
+  <tr><th>Version</th><th>Source</th><th>Status</th><th>Created</th><th>By</th><th>Change</th><th>Items</th>{% if target_tags %}<th>Tags</th>{% endif %}</tr>
   {% for h in history %}
   <tr class="{{ 'current' if version and h.version == version.version }}">
     <td><a href="{{ url_for('evidence_page', name=target.name, eid=ev.id, v=h.version) }}">v{{ h.version }}</a></td>
     <td>{{ h.source }}</td><td>{{ h.status }}</td><td class="nowrap">{{ h.created_at }}</td><td>{{ h.created_by }}</td>
     <td>{{ h.summary }}</td><td>{{ h.item_count }}</td>
+    {% if target_tags %}<td class="tags-cell">
+      {% for tg in h.tags %}<form method="post" action="{{ url_for('evidence_tag', name=target.name, eid=ev.id) }}" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="version" value="{{ h.version }}">
+        <input type="hidden" name="tag" value="{{ tg }}"><input type="hidden" name="action" value="remove">
+        <span class="chip{{ ' warn' if tg == selected_tag }}">{{ tg }}{% if can_write %} <button class="linklike" title="Take the tag {{ tg }} off v{{ h.version }} (the version is kept)" data-confirm="Take the tag {{ tg }} off v{{ h.version }}?">&times;</button>{% endif %}</span>
+      </form>{% endfor %}
+      {% set free = target_tags | map(attribute='name') | reject('in', h.tags) | list %}
+      {% if can_write and free %}<form method="post" action="{{ url_for('evidence_tag', name=target.name, eid=ev.id) }}" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="version" value="{{ h.version }}">
+        <select name="tag" aria-label="Tag to add to v{{ h.version }}">{% for n in free %}<option>{{ n }}</option>{% endfor %}</select>
+        <button>Add</button>
+      </form>{% endif %}
+    </td>{% endif %}
   </tr>
   {% endfor %}
 </table>

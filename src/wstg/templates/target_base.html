@@ -2,7 +2,7 @@
 {% block title %}{{ target.name }} · WSTG Runner{% endblock %}
 {% block body %}
 <div class="target-head">
-  <h2>{{ target.name }} <span class="chip">{{ target.type }}</span></h2>
+  <h2>{{ target.name }} <span class="chip">{{ target.type }}</span>{% if selected_tag %} <a class="chip warn" href="{{ url_for('tags_page', name=target.name) }}" title="Evidence shown and collected under this tag">tag: {{ selected_tag }}</a>{% endif %}</h2>
   {% if target.parent_name %}<span class="muted">in <a href="{{ url_for('wstg_index', name=target.parent_name) }}">{{ target.parent_name }}</a></span>{% endif %}
   <span class="sp"></span>
   <a href="{{ url_for('target_settings', name=target.name) }}" class="{{ 'on' if tab == 'settings' }}">Settings and scope</a>

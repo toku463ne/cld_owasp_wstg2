@@ -14,6 +14,7 @@ from flask import (Flask, abort, flash, g, jsonify, redirect, render_template, r
 from . import catalog as catmod
 from . import evidence as evmod
 from . import runner as rmod
+from . import tags as tagmod
 from . import targets as tmod
 from .web import admin_required, login_required
 
@@ -50,9 +51,9 @@ def input_rows(store: evmod.Store, cat: catmod.Catalog, t: tmod.Target, ev: catm
         owner = tmod.evidence_owner(t, iev.target_type)
         ot = tmod.get(store.db, owner) if owner else None
         latest = store.load(owner, iid) if owner else None
-        hist = store.history(ot, iid) if ot else []
+        newest = store.newest_row(ot, iid) if ot else None
         rows.append({"ev": iev, "owner": owner, "latest": latest, "newer": iid in newer,
-                     "failed": bool(hist and hist[0]["status"] == "failed"),
+                     "failed": bool(newest and newest["status"] == "failed"),
                      "files": [it.name or it.caption or it.file for it in latest.items][:12] if latest else [],
                      "more": max(0, len(latest.items) - 12) if latest else 0})
     return rows
@@ -116,8 +117,9 @@ def register(app: Flask, store: evmod.Store, cat: catmod.Catalog) -> None:
         latest = store.load(t.name, eid)
         # The newest collection failed: show its command and output right away.
         failed, failed_logs = None, []
-        if not v and history and history[0]["status"] == "failed":
-            failed = store.load(t.name, eid, history[0]["version"])
+        newest = store.newest_row(t, eid)
+        if not v and newest and newest["status"] == "failed":
+            failed = store.load(t.name, eid, newest["version"])
             if failed:
                 for it in failed.items:
                     if it.type == "text" and it.file.endswith(".txt"):
@@ -140,6 +142,25 @@ def register(app: Flask, store: evmod.Store, cat: catmod.Catalog) -> None:
                                latest_exists=latest is not None,
                                job_active=ev.kind == "auto" and rmod.active_job(store.db, t) is not None,
                                attempt=rmod.last_attempt(store.db, t, eid) if ev.kind == "auto" else None)
+
+    @app.post("/t/<name>/evidence/<eid>/tags")
+    @admin_required
+    def evidence_tag(name: str, eid: str):
+        """Put a tag on one version, or take it off (the version is kept either way)."""
+        t, ev = resolve(name, eid)
+        version = request.form.get("version", type=int)
+        tag, remove = request.form.get("tag", ""), request.form.get("action") == "remove"
+        try:
+            if not version or not tag:
+                raise tagmod.TagError("choose a tag")
+            if remove:
+                store.untag_version(t, eid, version, tag, g.user["username"])
+            else:
+                store.tag_version(t, eid, version, tag, g.user["username"])
+            flash(f"Tag {tag} {'removed from' if remove else 'added to'} v{version}.")
+        except (tagmod.TagError, evmod.EvidenceError) as e:
+            flash(str(e))
+        return back(t, eid)
 
     @app.post("/t/<name>/evidence/<eid>/images")
     @admin_required

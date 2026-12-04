@@ -119,3 +119,11 @@ form.replay textarea, textarea.out { max-width: 1000px; }
 form.replay details label { display: block; margin: 4px 0; }
 pre.replay-out { max-width: 1000px; max-height: 480px; overflow: auto; white-space: pre-wrap; word-break: break-all;
   border: 1px solid var(--line); border-radius: 4px; padding: 6px; }
+
+/* tags */
+#tag-select form { display: inline; }
+.tags-cell form.inline { margin-right: 4px; }
+.tags-cell select { padding: 1px 4px; font-size: 12px; }
+.tags-cell button { padding: 1px 6px; font-size: 12px; }
+button.linklike { background: none; border: none; padding: 0 0 0 2px; color: var(--muted); cursor: pointer; }
+button.linklike:hover { color: var(--bad); }

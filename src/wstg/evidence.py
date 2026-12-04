@@ -3,7 +3,7 @@
     <evidence root>/<target>/<evidence id>/
         v0001/  meta.json, items/...     one complete version
         v0002/  ...                      every change makes a new version
-        latest -> v0002                  newest complete version
+        latest -> v0002                  newest complete version (of the selected tag)
 
 A version is a full snapshot: adding, editing, or removing an item writes a
 new version with the whole item set. Earlier versions are never changed;
@@ -12,6 +12,11 @@ written to a temporary folder and renamed into place only when complete, so a
 partial write is never mistaken for evidence.
 
 Item types: image (PNG/JPEG, with a caption), file (any upload), text.
+
+Tags (tags.py): while the target has a selected tag, a new version gets that
+tag and `latest` points to the newest complete version carrying it; an evidence
+with no such version has no `latest` link, so it counts as not collected under
+that tag. Everything that reads "the latest version" follows the selected tag.
 """
 
 from __future__ import annotations
@@ -26,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import db as dbmod
+from . import tags as tagmod
 from . import targets as tmod
 from .config import Config
 
@@ -129,16 +135,45 @@ class Store:
         return Version(target, evidence_id, version, path, meta, items)
 
     def history(self, target: tmod.Target, evidence_id: str) -> list[dict]:
-        return self.db.query(
+        """Every version of one evidence, newest first, each with its `tags` (names)."""
+        rows = self.db.query(
             "SELECT * FROM evidence_versions WHERE target_id = ? AND evidence_id = ? ORDER BY version DESC",
             (target.id, evidence_id))
+        tags = tagmod.of_versions(self.db, target, evidence_id)
+        for r in rows:
+            r["tags"] = tags.get(r["version"], [])
+        return rows
+
+    def _rows(self, target: tmod.Target, status: str | None, evidence_id: str | None = None) -> list[dict]:
+        """Version rows of the target's selected tag (of all versions when no tag is
+        selected), oldest first."""
+        sel = tagmod.selected(self.db, target)
+        sql, args = "SELECT v.* FROM evidence_versions v", []
+        if sel:
+            sql += " JOIN evidence_version_tags x ON x.version_id = v.id AND x.tag_id = ?"
+            args.append(sel["id"])
+        sql += " WHERE v.target_id = ?"
+        args.append(target.id)
+        if status:
+            sql += " AND v.status = ?"
+            args.append(status)
+        if evidence_id:
+            sql += " AND v.evidence_id = ?"
+            args.append(evidence_id)
+        return self.db.query(sql + " ORDER BY v.version", args)
 
     def latest_rows(self, target: tmod.Target) -> dict[str, dict]:
-        """{evidence_id: newest complete version row} for one target."""
-        rows = self.db.query(
-            "SELECT * FROM evidence_versions WHERE target_id = ? AND status = 'complete' ORDER BY version",
-            (target.id,))
-        return {r["evidence_id"]: r for r in rows}
+        """{evidence_id: newest complete version row} for one target, in its selected tag."""
+        return {r["evidence_id"]: r for r in self._rows(target, "complete")}
+
+    def failed_rows(self, target: tmod.Target) -> dict[str, dict]:
+        """{evidence_id: newest failed version row} for one target, in its selected tag."""
+        return {r["evidence_id"]: r for r in self._rows(target, "failed")}
+
+    def newest_row(self, target: tmod.Target, evidence_id: str) -> dict | None:
+        """The newest version row (complete or failed) of one evidence, in the selected tag."""
+        rows = self._rows(target, None, evidence_id)
+        return rows[-1] if rows else None
 
     def file_path(self, version: Version, rel: str) -> Path:
         """Path of a file listed in the version's items (nothing else is served)."""
@@ -175,12 +210,18 @@ class Store:
                 _fsync(path)
                 it.sha256, it.size = _sha256(path), path.stat().st_size
             now = dbmod.utcnow()
+            # The tag selected now is put on the new version (inside the transaction
+            # below). meta.json keeps its name as a record of the condition the version
+            # was made under; the tags a version carries later are in the database.
+            tag = tagmod.selected(self.db, target)
             meta = {
                 "schema_version": 1, "target": target.name, "evidence_id": evidence_id,
                 "source": source, "status": status, "created_at": now, "created_by": actor,
                 "summary": summary, "based_on": based_on,
                 "items": [i.to_dict() for i in items], **(extra_meta or {}),
             }
+            if tag:
+                meta["tag"] = tag["name"]
             (tmp / META).write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
             _fsync(tmp / META)
             _fsync(tmp)
@@ -194,24 +235,129 @@ class Store:
                     raise EvidenceError(f"{final} already exists; the index and the folder disagree")
                 os.rename(tmp, final)
                 try:
-                    conn.execute(
+                    cur = conn.execute(
                         "INSERT INTO evidence_versions (target_id, evidence_id, version, source, status,"
                         " created_at, created_by, summary, item_count) VALUES (?,?,?,?,?,?,?,?,?)",
                         (target.id, evidence_id, version, source, status, now, actor, summary, len(items)))
+                    if tag:
+                        conn.execute("INSERT INTO evidence_version_tags (version_id, tag_id, created_at, created_by)"
+                                     " VALUES (?,?,?,?)", (cur.lastrowid, tag["id"], now, actor))
                     self.db.audit(conn, actor, f"evidence.{source}", target=target.name, evidence=evidence_id,
                                   version=version, status=status, summary=summary)
                 except BaseException:
                     os.rename(final, tmp)   # not indexed: back to temp, removed below
                     raise
             _fsync(base)
+            # The new version carries the selected tag, so relink finds it (or, if the tag
+            # was switched meanwhile, the right version of the tag selected now).
             if status == "complete":
-                link_tmp = base / f".latest-{secrets.token_hex(4)}"
-                os.symlink(final.name, link_tmp)
-                os.replace(link_tmp, base / "latest")
+                self.relink(target, evidence_id)
             return self.load(target.name, evidence_id, version)
         finally:
             if tmp.exists():
                 shutil.rmtree(tmp, ignore_errors=True)
+
+    # ---- tags ---------------------------------------------------------------
+
+    def relink(self, target: tmod.Target, evidence_id: str) -> int | None:
+        """Point `latest` of one evidence folder to the newest complete version of the
+        selected tag (of all versions when no tag is selected); remove the link when
+        there is none. Returns that version number."""
+        base = self.folder(target.name, evidence_id)
+        if not base.is_dir():
+            return None
+        rows = self._rows(target, "complete", evidence_id)
+        link = base / "latest"
+        if not rows or not (base / f"v{rows[-1]['version']:04d}").is_dir():
+            if link.is_symlink():
+                link.unlink()
+            return None
+        name = f"v{rows[-1]['version']:04d}"
+        if not (link.is_symlink() and os.readlink(link) == name):
+            link_tmp = base / f".latest-{secrets.token_hex(4)}"
+            os.symlink(name, link_tmp)
+            os.replace(link_tmp, link)
+        return rows[-1]["version"]
+
+    def relink_all(self, target: tmod.Target) -> None:
+        for r in self.db.query("SELECT DISTINCT evidence_id FROM evidence_versions WHERE target_id = ?",
+                               (target.id,)):
+            self.relink(target, r["evidence_id"])
+
+    def select_tag(self, target: tmod.Target, name: str, actor: str) -> dict | None:
+        """Select a tag of the target ('' = none) and move every `latest` link to it.
+        Refused while a collection job of the target is queued or running, so one job
+        never mixes two tags. Partial output kept for resuming an interrupted
+        collection (`.resume`) belongs to the tag it was started under and is removed."""
+        tag = tagmod.need(self.db, target, name) if name else None
+        with self.db.tx() as conn:
+            busy = conn.execute("SELECT id FROM jobs WHERE target_id = ? AND status IN"
+                                " ('queued', 'running', 'cancelling')", (target.id,)).fetchone()
+            if busy:
+                raise tagmod.TagError(f"job {busy[0]} for {target.name} is still active; "
+                                      "switch the tag when it has finished")
+            old = conn.execute("SELECT tag_id FROM selected_tags WHERE target_id = ?", (target.id,)).fetchone()
+            if (old[0] if old else None) == (tag["id"] if tag else None):
+                return tag
+            conn.execute("DELETE FROM selected_tags WHERE target_id = ?", (target.id,))
+            if tag:
+                conn.execute("INSERT INTO selected_tags (target_id, tag_id) VALUES (?,?)", (target.id, tag["id"]))
+            self.db.audit(conn, actor, "tag.select", target=target.name, tag=tag["name"] if tag else None)
+        self.relink_all(target)
+        root = tmod.evidence_dir(self.cfg, target.name)
+        if root.is_dir():
+            for resume in root.glob("*/.resume"):
+                shutil.rmtree(resume, ignore_errors=True)
+        return tag
+
+    def _version_id(self, conn, target: tmod.Target, evidence_id: str, version: int) -> int:
+        row = conn.execute("SELECT id FROM evidence_versions WHERE target_id = ? AND evidence_id = ? AND version = ?",
+                           (target.id, evidence_id, version)).fetchone()
+        if not row:
+            raise EvidenceError(f"{evidence_id} has no version {version}")
+        return row[0]
+
+    def tag_version(self, target: tmod.Target, evidence_id: str, version: int, name: str, actor: str) -> bool:
+        """Put a tag on one version. False when it already carries it."""
+        tag = tagmod.need(self.db, target, name)
+        with self.db.tx() as conn:
+            vid = self._version_id(conn, target, evidence_id, version)
+            cur = conn.execute("INSERT OR IGNORE INTO evidence_version_tags (version_id, tag_id, created_at,"
+                               " created_by) VALUES (?,?,?,?)", (vid, tag["id"], dbmod.utcnow(), actor))
+            if cur.rowcount:
+                self.db.audit(conn, actor, "tag.add", target=target.name, tag=tag["name"],
+                              evidence=evidence_id, version=version)
+        self.relink(target, evidence_id)
+        return bool(cur.rowcount)
+
+    def untag_version(self, target: tmod.Target, evidence_id: str, version: int, name: str, actor: str) -> bool:
+        """Take a tag off one version (the version itself is kept). False when it did not carry it."""
+        tag = tagmod.need(self.db, target, name)
+        with self.db.tx() as conn:
+            vid = self._version_id(conn, target, evidence_id, version)
+            cur = conn.execute("DELETE FROM evidence_version_tags WHERE version_id = ? AND tag_id = ?",
+                               (vid, tag["id"]))
+            if cur.rowcount:
+                self.db.audit(conn, actor, "tag.remove", target=target.name, tag=tag["name"],
+                              evidence=evidence_id, version=version)
+        self.relink(target, evidence_id)
+        return bool(cur.rowcount)
+
+    def tag_latest(self, target: tmod.Target, name: str, actor: str) -> int:
+        """Put a tag on the current latest version of every evidence of the target (the
+        newest complete version of the selected tag, or of all when none is selected).
+        Returns how many versions got the tag."""
+        tag = tagmod.need(self.db, target, name)
+        rows = self.latest_rows(target)
+        now, n = dbmod.utcnow(), 0
+        with self.db.tx() as conn:
+            for r in rows.values():
+                n += conn.execute("INSERT OR IGNORE INTO evidence_version_tags (version_id, tag_id, created_at,"
+                                  " created_by) VALUES (?,?,?,?)", (r["id"], tag["id"], now, actor)).rowcount
+            self.db.audit(conn, actor, "tag.add-latest", target=target.name, tag=tag["name"], versions=n,
+                          evidence=sorted(rows))
+        self.relink_all(target)
+        return n
 
     def _write_version(self, target: tmod.Target, evidence_id: str, *, source: str, actor: str,
                        summary: str, items: list[Item], prev: Version | None,

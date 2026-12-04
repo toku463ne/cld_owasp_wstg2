@@ -588,3 +588,43 @@ def test_bulk_recollect_with_force_reruns_completed_evidence(cfg, db, site):
     item = {i["evidence_id"]: i for i in rmod.job_items(r.db, job)}["hello"]
     assert item["status"] == "complete"
     assert [h["version"] for h in store.history(site, "hello")] == [2, 1]
+
+
+def test_collection_is_skipped_per_tag(cfg, db, site):
+    from wstg import tags as tagmod
+    r, store = make(cfg, db,
+                    ev("a", [PY, "-c", "print('a')"]),
+                    ev("b", [PY, "-c", "import sys; print(open(sys.argv[1] + '/stdout.txt').read().strip() + 'b')",
+                             "{ev:a}"], inputs=("a",)))
+    assert {k: v["status"] for k, v in run(r, site).items()} == {"a": "complete", "b": "complete"}
+    tagmod.create(db, site, "cf-off", "test")
+    tagmod.create(db, site, "cf-on", "test")
+    store.tag_latest(site, "cf-off", "test")
+    store.select_tag(site, "cf-off", "test")
+    assert {k: v["status"] for k, v in run(r, site).items()} == {"a": "skipped", "b": "skipped"}
+
+    # collected under cf-off is not collected under cf-on: both run again, and b reads the cf-on a
+    store.select_tag(site, "cf-on", "test")
+    assert rmod.last_attempt(db, site, "a") is None
+    items = run(r, site)
+    assert {k: v["status"] for k, v in items.items()} == {"a": "complete", "b": "complete"}
+    assert db.one("SELECT tag FROM jobs ORDER BY id DESC")["tag"] == "cf-on"
+    b = store.load(site.name, "b")
+    assert b.version == 2 and b.meta["inputs"]["a"]["version"] == 2 and b.meta["tag"] == "cf-on"
+    assert rmod.stale_inputs(store, r.cat, site, r.cat.evidence["b"]) == []
+    assert rmod.last_attempt(db, site, "a")["status"] == "complete"
+    assert {k: v["status"] for k, v in run(r, site).items()} == {"a": "skipped", "b": "skipped"}
+
+    # one evidence again under cf-off: the cf-on versions stay as they are
+    store.select_tag(site, "cf-off", "test")
+    assert store.load(site.name, "a").version == 1
+    job = rmod.enqueue(db, r.cat, site, "light", "test", evidence_id="a", force=True)
+    assert r.claim() == job
+    r.run_job(job)
+    assert store.load(site.name, "a").version == 3
+    assert {h["version"]: h["tags"] for h in store.history(site, "a")} == {1: ["cf-off"], 2: ["cf-on"], 3: ["cf-off"]}
+    # b under cf-off read a v1; a is now v3 there, so b is stale under cf-off only
+    assert rmod.stale_inputs(store, r.cat, site, r.cat.evidence["b"]) == ["a"]
+    store.select_tag(site, "cf-on", "test")
+    assert store.load(site.name, "a").version == 2
+    assert rmod.stale_inputs(store, r.cat, site, r.cat.evidence["b"]) == []
