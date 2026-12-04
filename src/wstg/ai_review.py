@@ -42,6 +42,7 @@ from . import cvss
 from . import findings as fmod
 from . import db as dbmod
 from . import evidence as evmod
+from . import tags as tagmod
 from . import targets as tmod
 
 MAX_ANSWER = 400_000
@@ -211,6 +212,7 @@ def create_finding(db: dbmod.Database, target: tmod.Target, review_id: int, inde
     f = props[index]
     fid, _ = match_finding(db, target, row["test_id"], f)
     if fid is not None:
+        fmod.tag_selected(db, target, fid, AI_PREFIX + actor)   # reproduced under the selected tag too
         return fid, False
     data = {k: f.get(k, "") for k in ("title", "summary", "impact", "reproduction", "cvss_vector",
                                       "cvss_rationale", "kind", "subject")}
@@ -240,6 +242,23 @@ def missing_evidence(store: evmod.Store, cat: catmod.Catalog, target: tmod.Targe
     return out
 
 
+def blocked_evidence(store: evmod.Store, cat: catmod.Catalog, target: tmod.Target, step: catmod.Step) -> list[str]:
+    """Evidence of a step whose version holds requests answered by a WAF/CDN instead of
+    the target (meta `edge`, see edge.py). A blocked request was not tested, so such
+    evidence is not the basis of a pass. A browser capture (har-browse, ...) is left out:
+    the tester passes a challenge page there and goes on, so one challenge in it does not
+    make the whole capture unusable (the prompt still tells the AI about it)."""
+    captures = {eid for eid, _ in catmod.CAPTURE_KINDS.values()}
+    out = []
+    for eid in step.evidence:
+        ev = cat.evidence[eid]
+        owner = tmod.evidence_owner(target, ev.target_type)
+        v = store.load(owner, eid) if owner else None
+        if v and v.meta.get("edge") and eid not in captures:
+            out.append(eid)
+    return out
+
+
 def commented_evidence(db: dbmod.Database, cat: catmod.Catalog, target: tmod.Target, test_id: str) -> set[str]:
     """Manual evidence a tester marked collected by a comment (it stands in for an
     evidence there is nothing to attach for), among the evidence this test uses."""
@@ -253,9 +272,10 @@ def apply(db: dbmod.Database, store: evmod.Store, cat: catmod.Catalog, target: t
           review: Review, answer: str, actor: str, *, overwrite: bool = False,
           create_findings: bool = False) -> dict:
     sc = cat.scenarios[review.test]
+    tag = tagmod.selected_id(db, target)
     current = {r["step"]: r for r in db.query(
-        "SELECT step, verdict, updated_by FROM step_verdicts WHERE target_id = ? AND test_id = ?",
-        (target.id, review.test))}
+        "SELECT step, verdict, updated_by FROM step_verdicts WHERE target_id = ? AND tag_id = ? AND test_id = ?",
+        (target.id, tag, review.test))}
     covered = commented_evidence(db, cat, target, review.test)
     results = []
     for s in review.steps:
@@ -268,6 +288,9 @@ def apply(db: dbmod.Database, store: evmod.Store, cat: catmod.Catalog, target: t
             res.update(outcome="unchanged", note="already " + v)
         elif v == "pass" and (missing := missing_evidence(store, cat, target, sc.steps[n - 1], covered)):
             res.update(outcome="refused", note="evidence missing or failed: " + ", ".join(missing))
+        elif v == "pass" and (blocked := blocked_evidence(store, cat, target, sc.steps[n - 1])):
+            res.update(outcome="refused", note="requests were blocked by a WAF/CDN in " + ", ".join(blocked)
+                       + ": a block is a mitigation, not a pass")
         elif cur and not cur["updated_by"].startswith(AI_PREFIX) and not overwrite:
             res.update(outcome="kept", note=f"tester verdict {cur['verdict']} kept (by {cur['updated_by']})")
         else:
@@ -276,9 +299,9 @@ def apply(db: dbmod.Database, store: evmod.Store, cat: catmod.Catalog, target: t
         results.append(res)
     with db.tx() as conn:
         cur_ = conn.execute(
-            "INSERT INTO ai_reviews (target_id, test_id, created_at, created_by, answer, review, results)"
-            " VALUES (?,?,?,?,?,?,?)",
-            (target.id, review.test, dbmod.utcnow(), actor, answer, review.to_json(), json.dumps(results)))
+            "INSERT INTO ai_reviews (target_id, tag_id, test_id, created_at, created_by, answer, review, results)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            (target.id, tag, review.test, dbmod.utcnow(), actor, answer, review.to_json(), json.dumps(results)))
         review_id = cur_.lastrowid
         db.audit(conn, actor, "ai_review.import", target=target.name, test=review.test, review=review_id,
                  applied=sum(r["outcome"] == "applied" for r in results))
@@ -292,8 +315,8 @@ def apply(db: dbmod.Database, store: evmod.Store, cat: catmod.Catalog, target: t
 
 
 def latest(db: dbmod.Database, target: tmod.Target, test_id: str) -> dict | None:
-    row = db.one("SELECT * FROM ai_reviews WHERE target_id = ? AND test_id = ? ORDER BY id DESC LIMIT 1",
-                 (target.id, test_id))
+    row = db.one("SELECT * FROM ai_reviews WHERE target_id = ? AND tag_id = ? AND test_id = ? ORDER BY id DESC LIMIT 1",
+                 (target.id, tagmod.selected_id(db, target), test_id))
     if not row:
         return None
     review = json.loads(row["review"])
@@ -312,17 +335,20 @@ def latest(db: dbmod.Database, target: tmod.Target, test_id: str) -> dict | None
 def setters(db: dbmod.Database, target: tmod.Target, test_id: str) -> dict[int, str]:
     """{step: updated_by} of the current verdicts."""
     return {r["step"]: r["updated_by"] for r in db.query(
-        "SELECT step, updated_by FROM step_verdicts WHERE target_id = ? AND test_id = ?", (target.id, test_id))}
+        "SELECT step, updated_by FROM step_verdicts WHERE target_id = ? AND tag_id = ? AND test_id = ?",
+        (target.id, tagmod.selected_id(db, target), test_id))}
 
 
 def reset_test(db: dbmod.Database, target: tmod.Target, test_id: str, actor: str) -> dict:
-    """Reset one WSTG test on a target: every step verdict and every imported AI
-    review go. Evidence, findings, and saved prompt/answer files are kept."""
+    """Reset one WSTG test on a target, in its selected tag: every step verdict and every
+    imported AI review of that tag go. Evidence, findings, saved prompt/answer files, and
+    the other tags are kept."""
+    tag = tagmod.selected_id(db, target)
     with db.tx() as conn:
-        n_verdicts = conn.execute("DELETE FROM step_verdicts WHERE target_id = ? AND test_id = ?",
-                                  (target.id, test_id)).rowcount
-        n_reviews = conn.execute("DELETE FROM ai_reviews WHERE target_id = ? AND test_id = ?",
-                                 (target.id, test_id)).rowcount
+        n_verdicts = conn.execute("DELETE FROM step_verdicts WHERE target_id = ? AND tag_id = ? AND test_id = ?",
+                                  (target.id, tag, test_id)).rowcount
+        n_reviews = conn.execute("DELETE FROM ai_reviews WHERE target_id = ? AND tag_id = ? AND test_id = ?",
+                                 (target.id, tag, test_id)).rowcount
         db.audit(conn, actor, "test.reset", target=target.name, test=test_id,
                  verdicts=n_verdicts, ai_reviews=n_reviews)
     return {"verdicts": n_verdicts, "ai_reviews": n_reviews}

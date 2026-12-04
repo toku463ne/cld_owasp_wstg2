@@ -14,9 +14,12 @@ tags new versions, moves the `latest` links, and changes the selected tag.
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING
 
 from . import db as dbmod
-from . import targets as tmod
+
+if TYPE_CHECKING:
+    from . import targets as tmod
 
 _NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 MAX_NOTE = 300
@@ -76,6 +79,46 @@ def selected(db: dbmod.Database, target: tmod.Target) -> dict | None:
 def selected_name(db: dbmod.Database, target: tmod.Target) -> str:
     tag = selected(db, target)
     return tag["name"] if tag else ""
+
+
+def selected_id(db: dbmod.Database, target: tmod.Target) -> int:
+    """The id of the selected tag, 0 when none is selected. Step verdicts, tester reviews,
+    evidence comments and AI reviews are kept per this id."""
+    row = db.one("SELECT tag_id FROM selected_tags WHERE target_id = ?", (target.id,))
+    return row["tag_id"] if row else 0
+
+
+# Per-tag judgement state: (table, key columns after target_id and tag_id, other columns).
+_STATE = (
+    ("step_verdicts", "test_id, step", "verdict, updated_at, updated_by"),
+    ("test_reviews", "test_id", "no_need, tester_review, updated_at, updated_by, status_override"),
+    ("evidence_comments", "evidence_id", "comment, collected, updated_at, updated_by"),
+)
+
+
+def copy_state(conn, target: tmod.Target, src: int, dst: int) -> dict[str, int]:
+    """Copy the judgement state of tag id `src` (0 = no tag) to tag id `dst` where `dst`
+    has none: step verdicts, tester reviews, evidence comments, and the newest AI review
+    of each test. Used when a new tag labels what is already collected, so the verdicts
+    given on that evidence go with it. Returns the rows copied per table."""
+    out = {}
+    if src == dst:
+        return out
+    for table, keys, cols in _STATE:
+        out[table] = conn.execute(
+            f"INSERT OR IGNORE INTO {table} (target_id, tag_id, {keys}, {cols})"
+            f" SELECT target_id, ?, {keys}, {cols} FROM {table} WHERE target_id = ? AND tag_id = ?",
+            (dst, target.id, src)).rowcount
+    out["ai_reviews"] = conn.execute(
+        "INSERT INTO ai_reviews (target_id, tag_id, test_id, created_at, created_by, answer, review, results)"
+        " SELECT target_id, ?, test_id, created_at, created_by, answer, review, results FROM ai_reviews a"
+        " WHERE target_id = ? AND tag_id = ?"
+        " AND id = (SELECT MAX(id) FROM ai_reviews WHERE target_id = a.target_id AND tag_id = a.tag_id"
+        "           AND test_id = a.test_id)"
+        " AND NOT EXISTS (SELECT 1 FROM ai_reviews WHERE target_id = a.target_id AND tag_id = ?"
+        "                 AND test_id = a.test_id)",
+        (dst, target.id, src, dst)).rowcount
+    return out
 
 
 def of_versions(db: dbmod.Database, target: tmod.Target, evidence_id: str) -> dict[int, list[str]]:

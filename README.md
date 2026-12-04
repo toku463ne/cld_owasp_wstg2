@@ -145,7 +145,17 @@ The selected tag belongs to the target (everyone sees the same one) and cannot b
 collection job is active. On an evidence page the Versions table shows the tags of each version;
 an admin can add or remove them there. Tags are per target: a domain target and its FQDN targets
 each have their own, and domain evidence follows the tag selected on the domain target.
-Step verdicts and AI reviews are not kept per tag yet.
+Step verdicts, tester reviews, evidence comments, AI reviews and the saved AI prompts and answers
+(`_ai`) are kept per tag: the WSTG index and pages show those of the selected tag, and *Put it on the
+current latest version of every evidence* copies the existing ones to the new tag. The `ai-*`
+commands take `--tag NAME`. A finding is one record for all tags; its page and the Findings list
+show the tags it was reproduced under.
+
+**Blocked by a WAF/CDN.** When requests of a collection or probe are answered by a WAF or CDN (a
+block or challenge page) instead of the target, the evidence version is marked *blocked* (a chip on
+the lists, a box on the evidence page with the count). That is recorded apart from a failed
+collection and is never a pass: a blocked payload was not tested. The AI prompt says so, and
+*Import AI answers* refuses a pass on a step that rests on blocked evidence.
 
 ### Prompt for an AI agent (bulk review)
 

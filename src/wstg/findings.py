@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from . import cvss
 from . import db as dbmod
+from . import tags as tagmod
 from . import targets as tmod
 
 STATUSES = ("open", "in progress", "closed")
@@ -43,7 +44,47 @@ def _decorate(row: dict | None) -> dict | None:
     if row is None:
         return None
     row["cvss"] = cvss.try_score(row["cvss_vector"])
+    row.setdefault("tags", [])
     return row
+
+
+# ---- tags: a finding is one record per issue; its tags say under which conditions
+# (tags.py) it was reproduced.
+
+
+def tags_of(db: dbmod.Database, target: tmod.Target) -> dict[int, list[str]]:
+    """{finding id: [tag names]} for the target's findings."""
+    out: dict[int, list[str]] = {}
+    for r in db.query("SELECT x.finding_id, g.name FROM finding_tags x JOIN tags g ON g.id = x.tag_id"
+                      " JOIN findings f ON f.id = x.finding_id WHERE f.target_id = ? ORDER BY g.id", (target.id,)):
+        out.setdefault(r["finding_id"], []).append(r["name"])
+    return out
+
+
+def set_tag(db: dbmod.Database, target: tmod.Target, finding_id: int, name: str, on: bool, actor: str) -> bool:
+    """Record (or remove the record) that a finding was reproduced under a tag.
+    False when nothing changed."""
+    tag = tagmod.need(db, target, name)
+    with db.tx() as conn:
+        if not conn.execute("SELECT 1 FROM findings WHERE id = ? AND target_id = ?",
+                            (finding_id, target.id)).fetchone():
+            raise FindingError("no such finding")
+        if on:
+            n = conn.execute("INSERT OR IGNORE INTO finding_tags (finding_id, tag_id, created_at, created_by)"
+                             " VALUES (?,?,?,?)", (finding_id, tag["id"], dbmod.utcnow(), actor)).rowcount
+        else:
+            n = conn.execute("DELETE FROM finding_tags WHERE finding_id = ? AND tag_id = ?",
+                             (finding_id, tag["id"])).rowcount
+        if n:
+            db.audit(conn, actor, "finding.tag" if on else "finding.untag", target=target.name,
+                     finding=finding_id, tag=tag["name"])
+    return bool(n)
+
+
+def tag_selected(db: dbmod.Database, target: tmod.Target, finding_id: int, actor: str) -> bool:
+    """Record that a finding was reproduced under the target's selected tag (if any)."""
+    name = tagmod.selected_name(db, target)
+    return set_tag(db, target, finding_id, name, True, actor) if name else False
 
 
 def _clean(data: dict, kinds=None) -> dict:
@@ -102,8 +143,14 @@ def create(db: dbmod.Database, target: tmod.Target, test_id: str, data: dict, ac
             (target.id, test_id, f["title"], f["status"], f["summary"], f["impact"], f["reproduction"],
              f["cvss_vector"], f["cvss_rationale"], now, actor, now, actor,
              now if f["status"] == "closed" else None, f["kind"], f["subject"]))
-        db.audit(conn, actor, "finding.create", target=target.name, finding=cur.lastrowid, test=test_id)
-        return cur.lastrowid
+        fid = cur.lastrowid
+        # Created under the selected tag: reproduced under that condition.
+        tag = conn.execute("SELECT tag_id FROM selected_tags WHERE target_id = ?", (target.id,)).fetchone()
+        if tag:
+            conn.execute("INSERT INTO finding_tags (finding_id, tag_id, created_at, created_by) VALUES (?,?,?,?)",
+                         (fid, tag[0], now, actor))
+        db.audit(conn, actor, "finding.create", target=target.name, finding=fid, test=test_id)
+        return fid
 
 
 def update(db: dbmod.Database, target: tmod.Target, finding_id: int, data: dict, actor: str,
@@ -134,7 +181,10 @@ def update(db: dbmod.Database, target: tmod.Target, finding_id: int, data: dict,
 
 
 def get(db: dbmod.Database, target: tmod.Target, finding_id: int) -> dict | None:
-    return _decorate(db.one("SELECT * FROM findings WHERE id = ? AND target_id = ?", (finding_id, target.id)))
+    f = _decorate(db.one("SELECT * FROM findings WHERE id = ? AND target_id = ?", (finding_id, target.id)))
+    if f:
+        f["tags"] = tags_of(db, target).get(finding_id, [])
+    return f
 
 
 def list_for(db: dbmod.Database, target: tmod.Target, test_id: str | None = None) -> list[dict]:
@@ -143,6 +193,9 @@ def list_for(db: dbmod.Database, target: tmod.Target, test_id: str | None = None
         sql += " AND test_id = ?"
         args.append(test_id)
     rows = [_decorate(r) for r in db.query(sql + " ORDER BY id", args)]
+    tags = tags_of(db, target)
+    for r in rows:
+        r["tags"] = tags.get(r["id"], [])
     # Highest score first, unrated after rated, then newest update first.
     rows.sort(key=lambda r: r["updated_at"], reverse=True)
     rows.sort(key=lambda r: -(r["cvss"]["score"] if r["cvss"] else -1))

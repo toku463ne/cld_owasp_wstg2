@@ -113,7 +113,7 @@
     <td><a href="{{ url_for('evidence_page', name=target.name, eid=e.id) }}"><b>{{ e.title }}</b></a><br><code class="muted">{{ e.id }}</code></td>
     <td class="nowrap">{{ e.level }}{% if e.heavy %} <span class="chip warn">heavy</span>{% endif %}{% if e.passive %} <span class="chip">passive</span>{% endif %}</td>
     <td><code class="small">{{ e.argv | reject('in', ['{proxy_args}', '{pause_args}']) | join(' ') }}</code>{% if e.load_note %}<div class="note">{{ e.load_note }}</div>{% endif %}</td>
-    <td class="nowrap">{% if have.get(e.id) %}{{ have[e.id].created_at }}<br><span class="muted">v{{ have[e.id].version }}</span>{% if outdated.get(e.id) %} <a href="#stale" class="chip warn" title="newer input: {{ outdated[e.id] | join(', ') }}">stale</a>{% endif %}
+    <td class="nowrap">{% if have.get(e.id) %}{{ have[e.id].created_at }}<br><span class="muted">v{{ have[e.id].version }}</span>{% if have[e.id].blocked %} <span class="chip warn" title="{{ have[e.id].blocked_note }}: answered by a WAF/CDN, not the target. Never a pass.">blocked</span>{% endif %}{% if outdated.get(e.id) %} <a href="#stale" class="chip warn" title="newer input: {{ outdated[e.id] | join(', ') }}">stale</a>{% endif %}
       {% elif failed.get(e.id) %}<a href="{{ url_for('evidence_page', name=target.name, eid=e.id) }}#failed-log"><span class="status s-fail">failed</span></a><br><span class="muted small">{{ failed[e.id].summary }}</span>
       {% else %}<span class="muted">not collected</span>{% endif %}</td>
     <td>{{ test_links(cat.tests_using(e.id), target) }}</td>
@@ -144,7 +144,7 @@
       → <a href="{{ url_for('evidence_page', name=target.name, eid=a.capture) }}">{{ a.capture }}</a><br>
       {% if a.status[0] %}<span class="status s-pass">ready</span>{% else %}<span class="status s-none">waiting</span>{% endif %}
       <span class="muted small">{{ a.status[1] }}</span></td>
-    <td class="nowrap">{% if have.get(e.id) %}{{ have[e.id].created_at }}<br><span class="muted">v{{ have[e.id].version }}</span>{% if outdated.get(e.id) %} <a href="#stale" class="chip warn" title="newer input: {{ outdated[e.id] | join(', ') }}">stale</a>{% endif %}
+    <td class="nowrap">{% if have.get(e.id) %}{{ have[e.id].created_at }}<br><span class="muted">v{{ have[e.id].version }}</span>{% if have[e.id].blocked %} <span class="chip warn" title="{{ have[e.id].blocked_note }}: answered by a WAF/CDN, not the target. Never a pass.">blocked</span>{% endif %}{% if outdated.get(e.id) %} <a href="#stale" class="chip warn" title="newer input: {{ outdated[e.id] | join(', ') }}">stale</a>{% endif %}
       {% elif failed.get(e.id) %}<a href="{{ url_for('evidence_page', name=target.name, eid=e.id) }}#failed-log"><span class="status s-fail">failed</span></a><br><span class="muted small">{{ failed[e.id].summary }}</span>
       {% else %}<span class="muted">not collected</span>{% endif %}</td>
     <td>{{ test_links(cat.tests_using(e.id), target) }}</td>
@@ -171,7 +171,7 @@
       {% if e.mutating %} <span class="chip warn">may change target</span>{% else %} <span class="chip">active probe</span>{% endif %}</td>
     <td class="nowrap">{{ e.level }}{% if e.heavy %} <span class="chip warn">heavy</span>{% endif %}</td>
     <td><code class="small">{{ e.argv | reject('in', ['{proxy_args}', '{pause_args}']) | join(' ') }}</code>{% if e.load_note %}<div class="note">{{ e.load_note }}</div>{% endif %}</td>
-    <td class="nowrap">{% if have.get(e.id) %}{{ have[e.id].created_at }}<br><span class="muted">v{{ have[e.id].version }}</span>{% if outdated.get(e.id) %} <a href="#stale" class="chip warn" title="newer input: {{ outdated[e.id] | join(', ') }}">stale</a>{% endif %}
+    <td class="nowrap">{% if have.get(e.id) %}{{ have[e.id].created_at }}<br><span class="muted">v{{ have[e.id].version }}</span>{% if have[e.id].blocked %} <span class="chip warn" title="{{ have[e.id].blocked_note }}: answered by a WAF/CDN, not the target. Never a pass.">blocked</span>{% endif %}{% if outdated.get(e.id) %} <a href="#stale" class="chip warn" title="newer input: {{ outdated[e.id] | join(', ') }}">stale</a>{% endif %}
       {% elif failed.get(e.id) %}<a href="{{ url_for('evidence_page', name=target.name, eid=e.id) }}#failed-log"><span class="status s-fail">failed</span></a><br><span class="muted small">{{ failed[e.id].summary }}</span>
       {% else %}<span class="muted">not collected</span>{% endif %}</td>
     <td>{{ test_links(cat.tests_using(e.id), target) }}</td>
@@ -201,7 +201,7 @@
       <span class="chip warn">may change target</span></td>
     <td class="nowrap">{{ e.level }}{% if e.heavy %} <span class="chip warn">heavy</span>{% endif %}</td>
     <td><code class="small">{{ e.argv | reject('in', ['{proxy_args}', '{pause_args}']) | join(' ') }}</code>{% if e.load_note %}<div class="note">{{ e.load_note }}</div>{% endif %}</td>
-    <td class="nowrap">{% if have.get(e.id) %}{{ have[e.id].created_at }}<br><span class="muted">v{{ have[e.id].version }}</span>{% if outdated.get(e.id) %} <a href="#stale" class="chip warn" title="newer input: {{ outdated[e.id] | join(', ') }}">stale</a>{% endif %}
+    <td class="nowrap">{% if have.get(e.id) %}{{ have[e.id].created_at }}<br><span class="muted">v{{ have[e.id].version }}</span>{% if have[e.id].blocked %} <span class="chip warn" title="{{ have[e.id].blocked_note }}: answered by a WAF/CDN, not the target. Never a pass.">blocked</span>{% endif %}{% if outdated.get(e.id) %} <a href="#stale" class="chip warn" title="newer input: {{ outdated[e.id] | join(', ') }}">stale</a>{% endif %}
       {% elif failed.get(e.id) %}<a href="{{ url_for('evidence_page', name=target.name, eid=e.id) }}#failed-log"><span class="status s-fail">failed</span></a><br><span class="muted small">{{ failed[e.id].summary }}</span>
       {% else %}<span class="muted">not collected</span>{% endif %}</td>
     <td>{{ test_links(cat.tests_using(e.id), target) }}</td>

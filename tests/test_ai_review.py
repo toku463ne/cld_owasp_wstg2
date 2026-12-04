@@ -98,3 +98,30 @@ def test_web_import(admin_client, guest_client, db, cfg):
     assert "AI review imported: 1 applied" in page and "AI: fail" in page and "r1" in page
     r = post(admin_client, url + "/ai-review", answer="nothing")
     assert "AI answer not imported" in admin_client.get(url).get_data(as_text=True)
+
+
+def test_reviews_are_applied_and_kept_per_tag(db, setup):
+    from wstg import tags as tagmod
+    t, cat, store = setup
+    tagmod.create(db, t, "cf-off", "admin")
+    tagmod.create(db, t, "cf-on", "admin")
+    store.tag_latest(t, "cf-off", "admin")
+    store.select_tag(t, "cf-off", "admin")
+    text = answer([(1, "fail"), (3, "fail")])
+    rv = ar.parse(text, test_id="WSTG-INFO-02", target_name=t.name, step_count=4)
+    ar.apply(db, store, cat, t, rv, text, "admin")
+    assert tm.verdicts(db, t)["WSTG-INFO-02"] == {1: "fail", 3: "fail"}
+
+    # under cf-on: no review yet, note-a is not collected there, so a pass on step 1 is refused
+    store.select_tag(t, "cf-on", "admin")
+    assert ar.latest(db, t, "WSTG-INFO-02") is None and tm.verdicts(db, t) == {}
+    text2 = answer([(1, "pass"), (3, "pass")], overall="pass")
+    rv2 = ar.parse(text2, test_id="WSTG-INFO-02", target_name=t.name, step_count=4)
+    out = {r["step"]: r["outcome"] for r in ar.apply(db, store, cat, t, rv2, text2, "admin")["results"]}
+    assert out == {1: "refused", 3: "applied"}
+    assert ar.latest(db, t, "WSTG-INFO-02")["overall"] == "pass"
+    assert ar.reset_test(db, t, "WSTG-INFO-02", "admin") == {"verdicts": 1, "ai_reviews": 1}
+
+    store.select_tag(t, "cf-off", "admin")
+    assert ar.latest(db, t, "WSTG-INFO-02")["overall"] == "fail"
+    assert tm.verdicts(db, t)["WSTG-INFO-02"] == {1: "fail", 3: "fail"}

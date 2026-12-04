@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import db as dbmod
+from . import edge
 from . import tags as tagmod
 from . import targets as tmod
 from .config import Config
@@ -222,6 +223,12 @@ class Store:
             }
             if tag:
                 meta["tag"] = tag["name"]
+            # Requests answered by a WAF/CDN instead of the target (edge.py): recorded with
+            # the version, apart from complete/failed. Blocked evidence is never a pass.
+            found = edge.scan_files(tmp)
+            blocked_note = edge.note(found)
+            if found:
+                meta["edge"] = dict(found, note=blocked_note)
             (tmp / META).write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
             _fsync(tmp / META)
             _fsync(tmp)
@@ -237,13 +244,15 @@ class Store:
                 try:
                     cur = conn.execute(
                         "INSERT INTO evidence_versions (target_id, evidence_id, version, source, status,"
-                        " created_at, created_by, summary, item_count) VALUES (?,?,?,?,?,?,?,?,?)",
-                        (target.id, evidence_id, version, source, status, now, actor, summary, len(items)))
+                        " created_at, created_by, summary, item_count, blocked, blocked_note)"
+                        " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                        (target.id, evidence_id, version, source, status, now, actor, summary, len(items),
+                         int(bool(found)), blocked_note))
                     if tag:
                         conn.execute("INSERT INTO evidence_version_tags (version_id, tag_id, created_at, created_by)"
                                      " VALUES (?,?,?,?)", (cur.lastrowid, tag["id"], now, actor))
                     self.db.audit(conn, actor, f"evidence.{source}", target=target.name, evidence=evidence_id,
-                                  version=version, status=status, summary=summary)
+                                  version=version, status=status, summary=summary, blocked=blocked_note or None)
                 except BaseException:
                     os.rename(final, tmp)   # not indexed: back to temp, removed below
                     raise
@@ -308,7 +317,59 @@ class Store:
         if root.is_dir():
             for resume in root.glob("*/.resume"):
                 shutil.rmtree(resume, ignore_errors=True)
+        self._point_ai(target, tag["name"] if tag else "")
         return tag
+
+    # AI prompts, answers and bundles (<target>/_ai) are kept per tag like `latest`: the
+    # real folders are <target>/_ai-tags/<tag>/ (`_none` for no tag) and `_ai` is a link
+    # to the selected one, so everything that reads or writes `_ai` follows the tag.
+    AI_FOLDER, AI_TAGS, AI_NONE = "_ai", "_ai-tags", "_none"
+
+    def _ai_folder(self, target: tmod.Target, name: str) -> Path:
+        return tmod.evidence_dir(self.cfg, target.name) / self.AI_TAGS / (name or self.AI_NONE)
+
+    def _point_ai(self, target: tmod.Target, name: str) -> None:
+        root = tmod.evidence_dir(self.cfg, target.name)
+        if not root.is_dir():
+            return
+        link = root / self.AI_FOLDER
+        dest = self._ai_folder(target, name)
+        (root / self.AI_TAGS).mkdir(mode=0o700, exist_ok=True)
+        if link.is_dir() and not link.is_symlink():
+            # The folder from before tags: it becomes the no-tag folder.
+            none = self._ai_folder(target, "")
+            if none.exists():
+                raise EvidenceError(f"both {link} and {none} exist; move one away")
+            os.rename(link, none)
+        dest.mkdir(mode=0o700, exist_ok=True)
+        tmp = root / f".ai-{secrets.token_hex(4)}"
+        os.symlink(f"{self.AI_TAGS}/{dest.name}", tmp)
+        os.replace(tmp, link)
+
+    def adopt_ai(self, target: tmod.Target) -> bool:
+        """A target that got tags before `_ai` was kept per tag still has one real `_ai`
+        folder, shared by all its tags: give every tag a copy and turn `_ai` into the link
+        of the selected tag. True when something was changed. Run by `wstg migrate`."""
+        link = tmod.evidence_dir(self.cfg, target.name) / self.AI_FOLDER
+        names = [g["name"] for g in tagmod.list_all(self.db, target)]
+        if not names or not link.is_dir() or link.is_symlink():
+            return False
+        for name in names:
+            self._copy_ai(target, "", name)
+        self._point_ai(target, tagmod.selected_name(self.db, target))
+        return True
+
+    def _copy_ai(self, target: tmod.Target, src: str, dst: str) -> None:
+        """Copy the saved prompts and answers of tag `src` ('' = none) to tag `dst` when
+        `dst` has none yet (a new tag that labels what is already collected)."""
+        link = tmod.evidence_dir(self.cfg, target.name) / self.AI_FOLDER
+        a = link if link.is_dir() and not link.is_symlink() and not src else self._ai_folder(target, src)
+        b = self._ai_folder(target, dst)
+        if not a.is_dir() or (b.is_dir() and any(b.iterdir())):
+            return
+        b.parent.mkdir(mode=0o700, exist_ok=True)
+        shutil.copytree(a, b, symlinks=True, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns(".bundle", "*.zip"))
 
     def _version_id(self, conn, target: tmod.Target, evidence_id: str, version: int) -> int:
         row = conn.execute("SELECT id FROM evidence_versions WHERE target_id = ? AND evidence_id = ? AND version = ?",
@@ -345,17 +406,24 @@ class Store:
 
     def tag_latest(self, target: tmod.Target, name: str, actor: str) -> int:
         """Put a tag on the current latest version of every evidence of the target (the
-        newest complete version of the selected tag, or of all when none is selected).
+        newest complete version of the selected tag, or of all when none is selected), and
+        copy the judgement state shown now (step verdicts, tester reviews, evidence
+        comments, AI reviews, saved AI prompts and answers) to the tag where it has none.
         Returns how many versions got the tag."""
         tag = tagmod.need(self.db, target, name)
         rows = self.latest_rows(target)
+        src = tagmod.selected(self.db, target)
         now, n = dbmod.utcnow(), 0
         with self.db.tx() as conn:
             for r in rows.values():
                 n += conn.execute("INSERT OR IGNORE INTO evidence_version_tags (version_id, tag_id, created_at,"
                                   " created_by) VALUES (?,?,?,?)", (r["id"], tag["id"], now, actor)).rowcount
+            # The judgements made on that evidence go with it: verdicts, tester reviews,
+            # evidence comments and AI reviews are copied where the tag has none.
+            state = tagmod.copy_state(conn, target, src["id"] if src else 0, tag["id"])
             self.db.audit(conn, actor, "tag.add-latest", target=target.name, tag=tag["name"], versions=n,
-                          evidence=sorted(rows))
+                          evidence=sorted(rows), state=state)
+        self._copy_ai(target, src["name"] if src else "", tag["name"])
         self.relink_all(target)
         return n
 

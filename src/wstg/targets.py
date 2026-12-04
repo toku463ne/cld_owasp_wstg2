@@ -18,6 +18,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import db as dbmod
+from . import tags as tagmod
 from .config import Config
 
 TYPES = ("domain", "fqdn")
@@ -332,9 +333,9 @@ def evidence_owner(target: Target, evidence_target_type: str) -> str | None:
 
 
 def verdicts(db: dbmod.Database, target: Target, test_id: str | None = None) -> dict:
-    """{test_id: {step: verdict}} for the target (or one test)."""
-    sql = "SELECT test_id, step, verdict FROM step_verdicts WHERE target_id = ?"
-    args: tuple = (target.id,)
+    """{test_id: {step: verdict}} for the target (or one test), in its selected tag."""
+    sql = "SELECT test_id, step, verdict FROM step_verdicts WHERE target_id = ? AND tag_id = ?"
+    args: tuple = (target.id, tagmod.selected_id(db, target))
     if test_id:
         sql += " AND test_id = ?"
         args += (test_id,)
@@ -346,21 +347,22 @@ def verdicts(db: dbmod.Database, target: Target, test_id: str | None = None) -> 
 
 def set_verdict(db: dbmod.Database, target: Target, test_id: str, step: int, verdict: str | None,
                 actor: str) -> None:
-    """Set a step verdict; None (or "-") resets the step."""
+    """Set a step verdict in the target's selected tag; None (or "-") resets the step."""
+    tag = tagmod.selected_id(db, target)
     if verdict in (None, "", "-"):
         with db.tx() as conn:
-            conn.execute("DELETE FROM step_verdicts WHERE target_id=? AND test_id=? AND step=?",
-                         (target.id, test_id, step))
+            conn.execute("DELETE FROM step_verdicts WHERE target_id=? AND tag_id=? AND test_id=? AND step=?",
+                         (target.id, tag, test_id, step))
             db.audit(conn, actor, "verdict.reset", target=target.name, test=test_id, step=step)
         return
     if verdict not in VERDICTS:
         raise TargetError(f"verdict must be one of -, {', '.join(VERDICTS)}")
     with db.tx() as conn:
         conn.execute(
-            "INSERT INTO step_verdicts (target_id, test_id, step, verdict, updated_at, updated_by)"
-            " VALUES (?,?,?,?,?,?) ON CONFLICT (target_id, test_id, step) DO UPDATE SET"
+            "INSERT INTO step_verdicts (target_id, tag_id, test_id, step, verdict, updated_at, updated_by)"
+            " VALUES (?,?,?,?,?,?,?) ON CONFLICT (target_id, tag_id, test_id, step) DO UPDATE SET"
             " verdict=excluded.verdict, updated_at=excluded.updated_at, updated_by=excluded.updated_by",
-            (target.id, test_id, step, verdict, dbmod.utcnow(), actor))
+            (target.id, tag, test_id, step, verdict, dbmod.utcnow(), actor))
         db.audit(conn, actor, "verdict.set", target=target.name, test=test_id, step=step, verdict=verdict)
 
 
@@ -371,8 +373,9 @@ def evidence_comments(db: dbmod.Database, target: Target, evidence_id: str | Non
     """{evidence_id: {"comment", "collected" (bool), "updated_at", "updated_by"}} for the
     target (or one evidence). The comment is the tester's record where there is nothing to
     attach; `collected` is the tester's decision that it stands in for the manual evidence."""
-    sql = "SELECT evidence_id, comment, collected, updated_at, updated_by FROM evidence_comments WHERE target_id = ?"
-    args: tuple = (target.id,)
+    sql = ("SELECT evidence_id, comment, collected, updated_at, updated_by FROM evidence_comments"
+           " WHERE target_id = ? AND tag_id = ?")
+    args: tuple = (target.id, tagmod.selected_id(db, target))
     if evidence_id:
         sql += " AND evidence_id = ?"
         args += (evidence_id,)
@@ -397,20 +400,21 @@ def set_evidence_comment(db: dbmod.Database, target: Target, evidence_id: str, c
     """Set an evidence's tester comment and its `collected` flag; a row with an empty
     comment and collected False is removed."""
     comment = (comment or "").replace("\r\n", "\n").strip()
+    tag = tagmod.selected_id(db, target)
     if len(comment) > MAX_EVIDENCE_COMMENT:
         raise TargetError(f"the comment is longer than {MAX_EVIDENCE_COMMENT} characters")
     with db.tx() as conn:
         if not comment and not collected:
-            conn.execute("DELETE FROM evidence_comments WHERE target_id=? AND evidence_id=?",
-                         (target.id, evidence_id))
+            conn.execute("DELETE FROM evidence_comments WHERE target_id=? AND tag_id=? AND evidence_id=?",
+                         (target.id, tag, evidence_id))
             db.audit(conn, actor, "evidence_comment.clear", target=target.name, evidence=evidence_id)
             return
         conn.execute(
-            "INSERT INTO evidence_comments (target_id, evidence_id, comment, collected, updated_at, updated_by)"
-            " VALUES (?,?,?,?,?,?) ON CONFLICT (target_id, evidence_id) DO UPDATE SET"
+            "INSERT INTO evidence_comments (target_id, tag_id, evidence_id, comment, collected, updated_at, updated_by)"
+            " VALUES (?,?,?,?,?,?,?) ON CONFLICT (target_id, tag_id, evidence_id) DO UPDATE SET"
             " comment=excluded.comment, collected=excluded.collected,"
             " updated_at=excluded.updated_at, updated_by=excluded.updated_by",
-            (target.id, evidence_id, comment, int(collected), dbmod.utcnow(), actor))
+            (target.id, tag, evidence_id, comment, int(collected), dbmod.utcnow(), actor))
         db.audit(conn, actor, "evidence_comment.set", target=target.name, evidence=evidence_id,
                  collected=int(collected))
 
@@ -444,7 +448,7 @@ def test_review(db: dbmod.Database, target: Target, test_id: str) -> dict:
 
     override is the tester-set status ('' = auto, i.e. use the computed status)."""
     r = db.one("SELECT status_override, tester_review, updated_at, updated_by FROM test_reviews "
-               "WHERE target_id = ? AND test_id = ?", (target.id, test_id))
+               "WHERE target_id = ? AND tag_id = ? AND test_id = ?", (target.id, tagmod.selected_id(db, target), test_id))
     if not r:
         return {"override": "", "review": "", "updated_at": "", "updated_by": ""}
     return {"override": r["status_override"], "review": r["tester_review"],
@@ -455,7 +459,7 @@ def test_reviews(db: dbmod.Database, target: Target) -> dict[str, dict]:
     """{test_id: {override, review, ...}} for every test with a tester annotation."""
     out = {}
     for r in db.query("SELECT test_id, status_override, tester_review, updated_at, updated_by "
-                      "FROM test_reviews WHERE target_id = ?", (target.id,)):
+                      "FROM test_reviews WHERE target_id = ? AND tag_id = ?", (target.id, tagmod.selected_id(db, target))):
         out[r["test_id"]] = {"override": r["status_override"], "review": r["tester_review"],
                              "updated_at": r["updated_at"], "updated_by": r["updated_by"]}
     return out
@@ -464,18 +468,19 @@ def test_reviews(db: dbmod.Database, target: Target) -> dict[str, dict]:
 def _write_test_review(db: dbmod.Database, target: Target, test_id: str, override: str,
                        review: str, actor: str, action: str) -> None:
     review = review.strip()
+    tag = tagmod.selected_id(db, target)
     with db.tx() as conn:
         if not override and not review:
-            conn.execute("DELETE FROM test_reviews WHERE target_id = ? AND test_id = ?",
-                         (target.id, test_id))
+            conn.execute("DELETE FROM test_reviews WHERE target_id = ? AND tag_id = ? AND test_id = ?",
+                         (target.id, tag, test_id))
         else:
             conn.execute(
-                "INSERT INTO test_reviews (target_id, test_id, status_override, tester_review, updated_at, updated_by) "
-                "VALUES (?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT (target_id, test_id) DO UPDATE SET "
+                "INSERT INTO test_reviews (target_id, tag_id, test_id, status_override, tester_review, updated_at,"
+                " updated_by) VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (target_id, tag_id, test_id) DO UPDATE SET "
                 "status_override = excluded.status_override, tester_review = excluded.tester_review, "
                 "updated_at = excluded.updated_at, updated_by = excluded.updated_by",
-                (target.id, test_id, override, review, dbmod.utcnow(), actor))
+                (target.id, tag, test_id, override, review, dbmod.utcnow(), actor))
         db.audit(conn, actor, action, target=target.name, test=test_id, status=override or "auto")
 
 

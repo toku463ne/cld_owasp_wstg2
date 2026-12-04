@@ -162,7 +162,7 @@
         {% if e.owner and e.owner != target.name %}<br><span class="muted">from {{ e.owner }}</span>{% endif %}
         {% if e.ev.kind == 'auto' %}<br><code class="muted small">{{ e.ev.argv | reject('in', ['{proxy_args}', '{pause_args}']) | join(' ') }}</code>{% else %}<br><span class="muted">{{ e.desc | desctext }}</span>{% endif %}</td>
       <td class="nowrap">{{ e.ev.kind }}{% if e.ev.level %} · {{ e.ev.level }}{% endif %}{% if e.ev.heavy %} <span class="chip warn">heavy</span>{% endif %}{% if e.ev.mutating %} <span class="chip warn">may change target</span>{% endif %}</td>
-      <td class="nowrap">{% if not e.owner %}<span class="muted">no parent domain</span>{% elif e.row and e.row.by_comment %}<span title="marked collected by a tester comment">by tester comment</span><br><span class="muted">{{ e.row.created_at }}</span>{% elif e.row %}{{ e.row.created_at }}<br><span class="muted">v{{ e.row.version }} · {{ e.row.item_count }} item(s)</span>{% else %}<span class="muted">not collected</span>{% endif %}</td>
+      <td class="nowrap">{% if not e.owner %}<span class="muted">no parent domain</span>{% elif e.row and e.row.by_comment %}<span title="marked collected by a tester comment">by tester comment</span><br><span class="muted">{{ e.row.created_at }}</span>{% elif e.row %}{{ e.row.created_at }}<br><span class="muted">v{{ e.row.version }} · {{ e.row.item_count }} item(s)</span>{% if e.row.blocked %} <span class="chip warn" title="{{ e.row.blocked_note }}: answered by a WAF/CDN, not the target. Never a pass.">blocked</span>{% endif %}{% else %}<span class="muted">not collected</span>{% endif %}</td>
       <td>{{ test_links(e.used_by, target) }}</td>
     </tr>
     {% endfor %}

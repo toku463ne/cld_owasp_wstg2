@@ -12,7 +12,7 @@
       {% if r.ev.mutating %}<span class="chip warn" title="May change the target; do it only with the owner's agreement">may change target</span>{% endif %}
       <div class="muted small">{{ r.desc | desctext }}</div></td>
     <td>{{ test_links(r.used_by, target) }}</td>
-    <td class="nowrap">{% if r.row and r.row.by_comment %}<span title="marked collected by a tester comment">by tester comment</span><br><span class="muted">{{ r.row.created_at }}</span>{% elif r.row %}{{ r.row.created_at }}<br><span class="muted">v{{ r.row.version }} · {{ r.row.item_count }} item(s)</span>{% if old_results.get(r.ev.id) %} <a href="{{ url_for('evidence_page', name=r.owner, eid=r.ev.id) }}" class="chip warn" title="newest probe result made from an older {{ old_results[r.ev.id] | map(attribute='id') | join(', ') }}">stale</a>{% endif %}{% else %}<span class="muted">not collected</span>{% endif %}</td>
+    <td class="nowrap">{% if r.row and r.row.by_comment %}<span title="marked collected by a tester comment">by tester comment</span><br><span class="muted">{{ r.row.created_at }}</span>{% elif r.row %}{{ r.row.created_at }}<br><span class="muted">v{{ r.row.version }} · {{ r.row.item_count }} item(s)</span>{% if r.row.blocked %} <span class="chip warn" title="{{ r.row.blocked_note }}: answered by a WAF/CDN, not the target. Never a pass.">blocked</span>{% endif %}{% if old_results.get(r.ev.id) %} <a href="{{ url_for('evidence_page', name=r.owner, eid=r.ev.id) }}" class="chip warn" title="newest probe result made from an older {{ old_results[r.ev.id] | map(attribute='id') | join(', ') }}">stale</a>{% endif %}{% else %}<span class="muted">not collected</span>{% endif %}</td>
   </tr>
   {% endfor %}
 </table>

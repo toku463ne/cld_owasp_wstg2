@@ -7,6 +7,10 @@
   {% if ev.ask_owner %}<span class="chip">ask owner</span>{% endif %}
   {% if ev.mutating %}<span class="chip warn">may change target</span>{% elif ev.passive %}<span class="chip">passive</span>{% endif %}
 </div>
+{% if version and version.meta.edge %}<div class="warnbox" id="blocked"><b>Blocked by a WAF/CDN:</b> {{ version.meta.edge.note }}.
+  Those requests were answered by the WAF or CDN in front of the target (a block or challenge page), not by the application,
+  so they were not tested. This is recorded apart from a failed collection and is <b>never a pass</b>: it is a mitigation, not a fix.
+  {% if version.meta.edge.files %}<span class="muted small">Seen in: {{ version.meta.edge.files | join(', ') }}</span>{% endif %}</div>{% endif %}
 {% if ev.mutating %}<div class="warnbox"><b>May change the target — needs the owner's agreement.</b>
   Running this is not read-only reconnaissance; it may change the target's state. It is left out of the Light/Full recon run.
   {% if ev.load_note %}{{ ev.load_note }}{% endif %}</div>{% endif %}
@@ -326,7 +330,7 @@
   {% for h in history %}
   <tr class="{{ 'current' if version and h.version == version.version }}">
     <td><a href="{{ url_for('evidence_page', name=target.name, eid=ev.id, v=h.version) }}">v{{ h.version }}</a></td>
-    <td>{{ h.source }}</td><td>{{ h.status }}</td><td class="nowrap">{{ h.created_at }}</td><td>{{ h.created_by }}</td>
+    <td>{{ h.source }}</td><td>{{ h.status }}{% if h.blocked %} <span class="chip warn" title="{{ h.blocked_note }}">blocked</span>{% endif %}</td><td class="nowrap">{{ h.created_at }}</td><td>{{ h.created_by }}</td>
     <td>{{ h.summary }}</td><td>{{ h.item_count }}</td>
     {% if target_tags %}<td class="tags-cell">
       {% for tg in h.tags %}<form method="post" action="{{ url_for('evidence_tag', name=target.name, eid=ev.id) }}" class="inline">

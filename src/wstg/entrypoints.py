@@ -36,6 +36,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
+from . import edge
 from . import har as harmod
 from . import session as se
 
@@ -252,6 +253,7 @@ def fetch(url: str, cookie: str = "", extra_headers: dict | None = None,
                      (h.get("Content-Type") or "").split(";")[0].strip(), h.get("Location") or "",
                      body.decode("utf-8", "replace"), headers=list(h.items()))
         resp.close()
+        edge.count(out.status, out.headers, out.body)     # answered by a WAF/CDN, not the target?
         return out
     except (OSError, ValueError, http.client.HTTPException) as e:
         return Answer(None, error=str(getattr(e, "reason", e)))

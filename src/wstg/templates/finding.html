@@ -42,4 +42,23 @@
   {% if can_write %}<p><button>{{ 'Save' if finding else 'Create finding' }}</button></p>{% endif %}
   </fieldset>
 </form>
+{% if finding and target_tags %}
+<section class="overview" id="finding-tags">
+  <h3>Reproduced under</h3>
+  <p class="muted small">The tags (conditions) this finding was found under. A finding created, or proposed again by an
+  imported AI review, while a tag is selected gets that tag. It stays one finding for all tags.</p>
+  <p class="tags-cell">
+  {% for tg in finding.tags %}<form method="post" action="{{ url_for('finding_tag', name=target.name, fid=finding.id) }}" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="tag" value="{{ tg }}"><input type="hidden" name="action" value="remove">
+    <span class="chip{{ ' warn' if tg == selected_tag }}">{{ tg }}{% if can_write %} <button class="linklike" title="Not reproduced under {{ tg }}" data-confirm="Remove the tag {{ tg }} from this finding?">&times;</button>{% endif %}</span>
+  </form>{% else %}<span class="muted">no tag</span>{% endfor %}
+  {% set free = target_tags | map(attribute='name') | reject('in', finding.tags) | list %}
+  {% if can_write and free %}<form method="post" action="{{ url_for('finding_tag', name=target.name, fid=finding.id) }}" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <select name="tag" aria-label="Tag to add">{% for n in free %}<option {{ 'selected' if n == selected_tag }}>{{ n }}</option>{% endfor %}</select>
+    <button>Add</button>
+  </form>{% endif %}
+  </p>
+</section>
+{% endif %}
 {% endblock %}

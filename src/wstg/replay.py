@@ -64,6 +64,8 @@ from pathlib import Path
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 from xml.etree import ElementTree
 
+from . import edge
+
 HOP_BY_HOP = {"connection", "keep-alive", "proxy-connection", "te", "transfer-encoding", "upgrade",
               "content-length", "trailer"}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS", "TRACE"}
@@ -414,6 +416,7 @@ def send(req: Request, *, proxy: str = "", timeout: float = 30.0, max_read: int 
         secs = time.monotonic() - t0
         headers = list(r.getheaders())
         body = _decode(raw, r.getheader("content-encoding") or "")
+        edge.count(r.status, headers, body)               # answered by a WAF/CDN, not the target?
         return Response(r.status, r.reason, headers, body, secs, len(raw))
     finally:
         conn.close()

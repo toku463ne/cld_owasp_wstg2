@@ -31,6 +31,7 @@ from . import evidence as evmod
 from . import findings as fmod
 from . import har as harmod
 from . import prompt
+from . import tags as tagmod
 from . import targets as tmod
 from .config import Config
 
@@ -862,8 +863,9 @@ def import_answers(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: 
             res["message"] = f"larger than {MAX_FILE} bytes"
             continue
         text = path.read_text(errors="replace")
-        last = db.one("SELECT answer FROM ai_reviews WHERE target_id = ? AND test_id = ? ORDER BY id DESC LIMIT 1",
-                      (t.id, tid))
+        last = db.one("SELECT answer FROM ai_reviews WHERE target_id = ? AND tag_id = ? AND test_id = ?"
+                      " ORDER BY id DESC LIMIT 1",
+                      (t.id, tagmod.selected_id(db, t), tid))
         if last and last["answer"] == text:
             res.update(status="skipped", message="already imported")
             continue

@@ -45,8 +45,15 @@ def cmd_check_config(args) -> int:
 def cmd_migrate(args) -> int:
     cfg = _cfg()
     config.ensure_dirs(cfg)
-    applied = dbmod.migrate(_db(cfg))
+    db = _db(cfg)
+    applied = dbmod.migrate(db)
     print("applied: " + ", ".join(applied) if applied else "up to date")
+    # Targets that got tags before the AI files were kept per tag (see Store.adopt_ai).
+    from . import evidence as evmod, targets as tmod
+    store = evmod.Store(cfg, db)
+    for t in tmod.list_all(db):
+        if store.adopt_ai(t):
+            print(f"{t.name}: _ai is now kept per tag (_ai-tags/)")
     return 0
 
 
@@ -401,18 +408,26 @@ def _role_kind(role: str) -> str:
     return ""
 
 
-def _target(r, name):
-    from . import targets as tmod
+def _target(r, name, tag=None):
+    """The target; with `tag` (the --tag option of the ai-* commands) that tag is selected
+    first, so the command works on the evidence, verdicts and _ai folder of that tag."""
+    from . import tags as tagmod, targets as tmod
     t = tmod.get(r.db, name)
     if not t:
         raise config.ConfigError(f"no such target: {name}")
+    if tag:
+        try:
+            r.store.select_tag(t, tag, "cli")
+        except tagmod.TagError as e:
+            raise config.ConfigError(str(e)) from None
+        print(f"{t.name}: selected tag {tag}")
     return t
 
 
 def cmd_ai_prompts(args) -> int:
     from . import ai_files
     r = _runner(_cfg())
-    t = _target(r, args.target)
+    t = _target(r, args.target, args.tag)
     for tid in args.test or []:
         if tid not in ai_files.tests_with_scenarios(r.cat, t):
             raise config.ConfigError(f"{tid} has no scenario for {t.type} targets")
@@ -431,7 +446,7 @@ def cmd_ai_prompts(args) -> int:
 def cmd_ai_import(args) -> int:
     from . import ai_files
     r = _runner(_cfg())
-    t = _target(r, args.target)
+    t = _target(r, args.target, args.tag)
     results = ai_files.import_answers(r.cfg, r.db, r.cat, r.store, t, args.actor,
                                       overwrite=args.overwrite, create_findings=args.findings)
     if not results:
@@ -444,7 +459,7 @@ def cmd_ai_import(args) -> int:
 def cmd_ai_anonymize(args) -> int:
     from . import ai_files
     r = _runner(_cfg())
-    t = _target(r, args.target)
+    t = _target(r, args.target, args.tag)
     res = ai_files.anonymized_zip(r.cfg, r.db, r.cat, r.store, t,
                                   extra=args.extra or [], evidence=args.evidence,
                                   existing="overwrite")
@@ -462,7 +477,7 @@ def cmd_ai_anonymize(args) -> int:
 def cmd_ai_bundle(args) -> int:
     from . import ai_files
     r = _runner(_cfg())
-    t = _target(r, args.target)
+    t = _target(r, args.target, args.tag)
     if not ai_files.bundle_tests(r.cfg, r.db, r.cat, r.store, t, args.evidence):
         print("no AI prompts to bundle; collect evidence first, or use --evidence all")
         return 1
@@ -495,7 +510,7 @@ def cmd_ai_run(args) -> int:
     from dataclasses import replace
     from . import ai_files, ai_vertex
     r = _runner(_cfg())
-    t = _target(r, args.target)
+    t = _target(r, args.target, args.tag)
     if args.model:
         r.cfg = replace(r.cfg, vertex_model=args.model)
     if not ai_files.bundle_tests(r.cfg, r.db, r.cat, r.store, t, args.evidence):
@@ -553,7 +568,7 @@ def cmd_ai_run(args) -> int:
 def cmd_ai_deanonymize(args) -> int:
     from . import ai_files
     r = _runner(_cfg())
-    t = _target(r, args.target)
+    t = _target(r, args.target, args.tag)
     try:
         res = ai_files.deanonymize_answers(r.cfg, t)
     except FileNotFoundError as e:
@@ -717,6 +732,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="complete: only tests whose evidence is all collected (default); any: at least one; all: every test")
     s.add_argument("--existing", choices=("skip", "overwrite"), default="skip",
                    help="what to do when a prompt file exists (default: skip)")
+    s.add_argument("--tag", help="select this tag of the target first (its evidence, verdicts and _ai folder)")
     s.set_defaults(func=cmd_ai_prompts)
 
     s = sub.add_parser("ai-import", help="import AI answers from <evidence>/<target>/_ai/answers/WSTG-*.json")
@@ -724,6 +740,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--overwrite", action="store_true", help="also replace verdicts a tester set")
     s.add_argument("--findings", action="store_true", help="create the findings the AI proposes")
     s.add_argument("--actor", default="cli", help="recorded as ai:<actor> (default: cli)")
+    s.add_argument("--tag", help="select this tag of the target first (its evidence, verdicts and _ai folder)")
     s.set_defaults(func=cmd_ai_import)
 
     s = sub.add_parser("ai-anonymize",
@@ -734,6 +751,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--evidence", choices=("complete", "any", "all"), default="complete",
                    help="which tests to include, like ai-prompts (default: complete)")
     s.add_argument("--out", help="write the zip here (default: <evidence>/<target>/_ai/<target>-ai-anon.zip)")
+    s.add_argument("--tag", help="select this tag of the target first (its evidence, verdicts and _ai folder)")
     s.set_defaults(func=cmd_ai_anonymize)
 
     s = sub.add_parser("ai-bundle",
@@ -758,6 +776,7 @@ def build_parser() -> argparse.ArgumentParser:
                         "_ai/anon-extra.txt terms")
     s.add_argument("--out", help="write the zip here (default: <evidence>/<target>/_ai/<target>-ai-bundle.zip, "
                                  "or -ai-anon-bundle.zip with --anonymize)")
+    s.add_argument("--tag", help="select this tag of the target first (its evidence, verdicts and _ai folder)")
     s.set_defaults(func=cmd_ai_bundle)
 
     s = sub.add_parser("ai-run",
@@ -777,11 +796,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("-y", "--yes", action="store_true", help="skip the confirmation prompt")
     s.add_argument("-v", "--verbose", action="store_true", help="show input tokens per test")
     s.add_argument("--actor", default="cli", help="recorded as ai:<actor> on import (default: cli)")
+    s.add_argument("--tag", help="select this tag of the target first (its evidence, verdicts and _ai folder)")
     s.set_defaults(func=cmd_ai_run)
 
     s = sub.add_parser("ai-deanonymize",
                        help="restore real values in _ai/answers/WSTG-*.json from _ai/anon-map.json before import")
     s.add_argument("target")
+    s.add_argument("--tag", help="select this tag of the target first (its evidence, verdicts and _ai folder)")
     s.set_defaults(func=cmd_ai_deanonymize)
 
     s = sub.add_parser("backup", help="copy the database to a backup folder (keeps the newest N)")

@@ -1,18 +1,20 @@
 {% extends "target_base.html" %}
 {% block content %}
-<p class="muted">Findings are created from a WSTG page ("Create finding"). Severity is computed from the CVSS 3.1 vector.</p>
+<p class="muted">Findings are created from a WSTG page ("Create finding"). Severity is computed from the CVSS 3.1 vector.
+{% if target_tags %}A finding is one record for all tags; <b>Reproduced under</b> lists the tags it was found under.{% endif %}</p>
 <table>
-  <tr><th>Finding</th><th>WSTG</th><th>Status</th><th>CVSS</th><th>Updated</th></tr>
+  <tr><th>Finding</th><th>WSTG</th><th>Status</th><th>CVSS</th>{% if target_tags %}<th title="The tags (conditions) the finding was reproduced under">Reproduced under</th>{% endif %}<th>Updated</th></tr>
   {% for f in findings %}
   <tr>
     <td><a href="{{ url_for('finding_page', name=target.name, fid=f.id) }}"><b>{{ f.title }}</b></a>{% if f.kind %}<br><code class="muted small">{{ f.kind }}: {{ f.subject }}</code>{% endif %}</td>
     <td class="nowrap"><a href="{{ url_for('wstg_page', name=target.name, test_id=f.test_id) }}">{{ f.test_id }}</a></td>
     <td class="nowrap">{{ f.status }}</td>
     <td class="nowrap">{% if f.cvss %}<span class="sev sev-{{ f.cvss.severity | lower }}">{{ f.cvss.score }} {{ f.cvss.severity }}</span>{% else %}<span class="muted">not rated</span>{% endif %}</td>
+    {% if target_tags %}<td>{% for tg in f.tags %}<span class="chip{{ ' warn' if tg == selected_tag }}">{{ tg }}</span> {% else %}<span class="muted">-</span>{% endfor %}</td>{% endif %}
     <td class="nowrap">{{ f.updated_at }}</td>
   </tr>
   {% else %}
-  <tr><td colspan="5" class="muted">No findings yet.</td></tr>
+  <tr><td colspan="6" class="muted">No findings yet.</td></tr>
   {% endfor %}
 </table>
 {% endblock %}

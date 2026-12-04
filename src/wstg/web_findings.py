@@ -8,6 +8,7 @@ from . import catalog as catmod
 from . import cvss
 from . import db as dbmod
 from . import findings as fmod
+from . import tags as tagmod
 from . import targets as tmod
 from . import users
 from .web import admin_required, login_required
@@ -88,6 +89,19 @@ def register(app: Flask, db: dbmod.Database, cat: catmod.Catalog) -> None:
         return render_template("finding.html", tab="findings", finding=f, data=data, kinds=kinds_for(f["test_id"]),
                                test=cat.tests.get(f["test_id"]), metrics=cvss.METRICS,
                                statuses=fmod.STATUSES, score=cvss.try_score(data.get("cvss_vector")))
+
+    @app.post("/t/<name>/findings/<int:fid>/tags")
+    @admin_required
+    def finding_tag(name: str, fid: int):
+        """Record that the finding was reproduced under a tag, or remove that record."""
+        t = load_target(name)
+        tag, on = request.form.get("tag", ""), request.form.get("action") != "remove"
+        try:
+            fmod.set_tag(db, t, fid, tag, on, g.user["username"])
+            flash(f"Tag {tag} {'added' if on else 'removed'}.")
+        except (fmod.FindingError, tagmod.TagError) as e:
+            flash(str(e))
+        return redirect(url_for("finding_page", name=t.name, fid=fid))
 
     @app.get("/api/cvss")
     @login_required

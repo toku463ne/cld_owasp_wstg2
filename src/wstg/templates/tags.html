@@ -8,6 +8,7 @@
   While a tag is selected (the list next to the target, top left), every new evidence version gets it, and the tool
   uses the newest version carrying it. Evidence that has no version with the selected tag counts as
   <b>not collected</b>, so a collection run collects it again under this tag; the versions of other tags are kept.
+  The WSTG index and pages show the verdicts and AI reviews of the selected tag.
   Name tags after the condition, not the date: collecting again later under the same tag simply makes a newer
   version of that tag.</p>
 </section>
@@ -60,5 +61,6 @@
 {% endif %}
 <p class="muted small">Tags belong to this target. {% if target.type == 'fqdn' and target.parent_name %}Domain evidence follows the tag selected on
   <a href="{{ url_for('tags_page', name=target.parent_name) }}">{{ target.parent_name }}</a>.{% endif %}
-  Step verdicts and AI reviews are not yet kept per tag.</p>
+  Step verdicts, tester reviews, evidence comments, AI reviews and the saved AI prompts and answers are kept per tag;
+  <b>Tag the current latest versions</b> also copies them to the tag where it has none. A finding is one record for all tags and lists the tags it was reproduced under.</p>
 {% endblock %}

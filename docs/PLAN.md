@@ -19,7 +19,7 @@ Last updated: 2026-12-04
 | M8 | Deployment | **Done** (checked on Kali) | `scripts/setup-kali.sh`, nginx :8083, user services, backup, test tools from `catalog/tools.yaml` |
 | M9 | More automation | **In progress** (part 1 HAR analysis, part 2 HAR capture) | `src/wstg/har.py` (`wstg-har`), `src/wstg/capture.py` (`wstg capture`), wired into SESS-02/04/05, ATHN-01, CRYP-03 |
 | T1 | Tags | **Done** | Tags on evidence versions, selected tag per target, `latest` follows it, per-tag skip, web + CLI |
-| T2 | Verdicts and AI reviews per tag; "blocked" result | Planned | |
+| T2 | Verdicts and AI reviews per tag; "blocked" result | **Done** | Per-tag judgement state and `_ai` folder, finding tags, `edge.py` block detection, pass refused on blocked evidence |
 | T3 | Compare tab | Planned | |
 | T4 | Probes reading another tag's recon; origin-direct run; run conditions | Planned | |
 
@@ -62,13 +62,36 @@ Delivered in T1:
 - CLI: `tag-list`, `tag-add`, `tag-select`, `tag-set`, `collect --tag`.
 - Tests: `tests/test_tags.py`, `test_collection_is_skipped_per_tag` in `tests/test_runner.py`.
 
+Delivered in T2:
+- Migration `0018_state_per_tag.sql`: `tag_id` (0 = no tag) in the keys of `step_verdicts`,
+  `test_reviews`, `evidence_comments` and on `ai_reviews`; `finding_tags`. State that existed
+  before is kept under no tag and copied to every tag the target already had (it was shared).
+- `targets.py` / `ai_review.py` / `ai_files.py` read and write that state for the selected tag,
+  so the WSTG index, the WSTG page, the reset button and the AI import follow the tag with no
+  change to their callers. `tags.copy_state` (called by `Store.tag_latest`) copies verdicts,
+  tester reviews, evidence comments and the newest AI review of each test to a tag that labels
+  what is already collected.
+- `_ai` per tag by the same trick as `latest`: real folders in `<target>/_ai-tags/<tag>/`
+  (`_none` = no tag), `_ai` is a link moved by `select_tag`; the folder from before tags becomes
+  `_none`. `wstg migrate` converts a target tagged before this (`Store.adopt_ai`). The `ai-*`
+  commands take `--tag`.
+- Findings: `finding_tags`, set when a finding is created under a selected tag or proposed
+  again by an imported AI review; shown and editable on the finding page, listed on the Findings
+  tab.
+- Blocked (`edge.py`, migration `0019_blocked.sql`): block-specific signatures only (Cloudflare
+  challenge / block / 10xx, AWS WAF, Akamai, Imperva, F5, Sucuri, ModSecurity, Azure Front Door) -
+  a normal answer of a site behind a CDN (`cf-ray`, `server: cloudflare`, the bot script) is not
+  a block. `entrypoints.fetch` and `replay.send` (the senders most probes use) count blocked
+  answers and a `wstg-*` tool prints `EDGE-BLOCK: N of M responses blocked ...` at exit;
+  `Store.commit` scans every new version (tool output, saved responses, HAR, DOM snapshots) and
+  records `meta.edge` + `evidence_versions.blocked/blocked_note`. Shown as a chip on the lists
+  and a box on the evidence page. The prompt marks such evidence `BLOCKED BY A WAF/CDN`, tells
+  the AI to answer "-" (not pass) and names the tag; `ai_review.apply` refuses a pass on a step
+  with blocked evidence (the browser captures excepted). The status of a version stays
+  complete/failed, so a blocked collection is not collected again on every run.
+- Tests: `tests/test_edge.py`, more in `tests/test_tags.py` and `tests/test_ai_review.py`.
+
 Next:
-- **T2**: step verdicts, status overrides, tester reviews, step comments and AI reviews per tag
-  (WSTG index and page show the selected tag's); findings stay one per issue and record the tags
-  they were reproduced under; `_ai/` prompts, answers and bundles per tag; `--tag` on the `ai-*`
-  commands; a shared detector for WAF/CDN block responses (403/challenge page, edge headers) so a
-  collection or probe result can be "blocked", which is recorded apart from failed and is never
-  a pass; the AI prompt says that blocked is a mitigation, not a fix.
 - **T3**: Compare tab and `wstg compare TARGET TAG1 TAG2`: recon (amount found per evidence,
   blocked or not, origin IP exposure), active probes (result changes), AI review (step verdict
   changes, findings added / gone, CVSS changes); "not collected" for a tag without a version (never
@@ -819,7 +842,8 @@ over a lower attachment cap or a batch run.
   cache creation is billed at the input price as assumed, and the model's minimum cache size.
 
 ### Open items carried forward
-- Tags (T1): a Tools-tab probe that is still running when the tag is switched stores its result under the new tag (only collection jobs block the switch); stop running probes before switching. A tag cannot be renamed or deleted yet. Step verdicts and AI reviews are shared by all tags until T2.
+- Tags (T1): a Tools-tab probe that is still running when the tag is switched stores its result under the new tag (only collection jobs block the switch); stop running probes before switching. A tag cannot be renamed or deleted yet. The Tools-tab pages show the last run of a probe whatever tag it ran under.
+- Blocked (T2): blocks are seen only where the answer is visible - the tool's own senders (`entrypoints.fetch`, `replay.send`) and stored output that holds headers or bodies. Not seen yet: tools that print status codes only (ffuf JSON, nmap), the raw-socket senders (`rawreq`, `hostinj`, `ws`), `openredir._fetch`, `cryp._request`, and the headless-browser probes unless the page text is stored. Check the signatures against the real block pages of the lab once it is behind the CDN, and extend. A test whose steps rest on blocked evidence stays `started` (no "blocked" verdict); T3 shows it as blocked in the comparison.
 - Tags: before the lab is put behind the CDN, check with the owner whether the lab can be reset between the two runs (state-changing probes run twice).
 - Check on Kali: katana `-sr -srd` (store responses) and the responses folder layout; gitleaks package and `detect --no-git --redact --report-format json` output fields (RuleID, File, StartLine, Match); the jump host (Ubuntu 24.04) with real whois/traceroute/nmap/sslscan; RDAP for the target's TLD; the proxy options of each tool (openssl, testssl, whatweb, nikto, ffuf, katana, subfinder, wafw00f) behind the real proxy; Kali package names in `catalog/tools.yaml` (katana, padbuster, theharvester); browser clipboard paste into the capture box, the worker with real tools against a lab target (tool options such as katana `-ct`), backup.
 - M1 is complete (all 94 scenarios). Remaining catalog work is refinement against real lab targets, not new categories.

@@ -43,7 +43,10 @@ Rules:
 - A **tag** names the condition evidence was collected under (e.g. `cf-off`, `cf-on`). Tags belong to one target and are put on evidence **versions**; one version can carry several. A tag list (with `+`) sits to the right of the target selector.
 - Each target has at most one **selected tag** (stored in the database, shared by the web, the worker and the CLI). New versions get it; `latest` of every evidence folder points to the newest complete version carrying it, so everything that reads "the latest version" follows the selected tag, and evidence without such a version counts as **not collected** under that tag.
 - Tags can be added to / removed from a version later (audit log keeps the history), and put on every current latest version at once.
-- Planned on top of tags (see `docs/PLAN.md`): step verdicts, AI reviews and findings per tag; a "blocked by WAF/CDN" collection result that is never a pass; active probes reading another tag's recon evidence; a **Compare** tab for two tags.
+- **Judgement state is per tag**: step verdicts, tester status overrides and reviews, evidence comments and AI reviews carry the tag id they were made under (0 = no tag) and are read and written for the selected tag. The AI files follow it too: `<target>/_ai` is a link to `<target>/_ai-tags/<tag>/` (`_none` for no tag). Tagging the current latest versions also copies this state to the tag where it has none.
+- **Findings stay one per issue** and record the tags they were reproduced under (`finding_tags`): the tag selected when the finding is created, or when an imported AI review proposes it again.
+- **Blocked by a WAF/CDN** (`edge.py`): when a version is stored its files are scanned for block / challenge page signatures and for the `EDGE-BLOCK:` summary line the `wstg-*` tools print when their own requests were blocked. The result is recorded with the version (`meta.json` `edge`, `evidence_versions.blocked`), apart from complete/failed.
+- Planned on top of tags (see `docs/PLAN.md`): a **Compare** tab for two tags; active probes reading another tag's recon evidence.
 
 ### Pages
 - **Main page** with tabs: WSTG index / Findings / Manual evidence / Automatic evidence / Compare (planned).
@@ -83,6 +86,7 @@ Implementation plan and milestones: [`docs/PLAN.md`](docs/PLAN.md).
 - The repository never contains customer information: no real domains, host names, IPs, credentials. Use `example.com`, `.test`, and documentation addresses (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24) in code, tests, and docs.
 - Every write endpoint checks the role (guest is read-only) and CSRF on the server side; hiding buttons is only a convenience.
 - A missing or failed collection is never a `pass`.
+- Evidence blocked by a WAF/CDN is never the basis of a `pass`: a blocked request was not tested (a mitigation, not a fix). The AI answer import refuses a pass on a step whose evidence is marked blocked (browser captures excepted: the tester passes a challenge there), and the prompt tells the AI so.
 - The selected tag is not switched while a collection job of the target is queued or running; one job never mixes two tags. An evidence version is never changed or removed by tagging.
 - Automatic collection is resumable and idempotent: completed evidence is skipped, partial output is never treated as complete (write to a temp path, then rename).
 - Heavy, noisy, or lockout-prone steps (scanners, brute force, rate-limit tests) are marked and excluded from light mode.
@@ -114,7 +118,7 @@ scripts/setup-kali.sh [--no-packages] [--dry-run]   # set up / update a Kali hos
 
 uv sync                                   # install dependencies
 uv run wstg check-config                  # show settings; fails if data paths are inside the repo
-uv run wstg migrate                       # create data dirs, apply migrations (backs up the DB first)
+uv run wstg migrate                       # create data dirs, apply migrations (backs up the DB first); moves a shared _ai folder of a tagged target to _ai-tags/
 uv run wstg user-add NAME --role admin    # admin|guest; password from WSTG_NEW_USER_PASSWORD or prompt
 uv run wstg user-passwd NAME
 uv run wstg user-disable NAME [--enable]
@@ -139,6 +143,7 @@ uv run wstg tag-set TARGET NAME --evidence ID [--version N] [--remove] | --lates
 uv run wstg capture TARGET [--role NAME] [--url URL] [--headless] [--stop-file F]
                                           # record a browsing session as a HAR + DOM snapshots after JavaScript (headful Chromium, Playwright)
                                           # web: Tools tab > Browser capture starts it with --stop-file (Stop and save / Discard)
+                                          # every ai-* command below takes --tag NAME: select that tag first (its evidence, verdicts and _ai folder)
 uv run wstg ai-prompts TARGET [--test WSTG-..] [--evidence complete|any|all] [--existing skip|overwrite]
                                           # save AI prompts to <evidence>/TARGET/_ai/prompts
 uv run wstg ai-anonymize TARGET [--extra TERM] [--evidence complete|any|all] [--out ZIP]
@@ -160,7 +165,7 @@ uv run pytest -q                          # tests (temporary directories only)
 
 Code layout: `src/wstg/` (`config.py`, `db.py` + `migrations/NNNN_*.sql`, `users.py`,
 `web.py`, `web_targets.py`, `web_evidence.py` + `templates/` + `static/`, `cli.py`, `catalog.py`,
-`targets.py` (targets, scope check, status), `evidence.py` (versioned store; tags new versions, moves `latest` to the selected tag), `tags.py` (tags of a target, the selected tag, tags of versions), `runner.py`
+`targets.py` (targets, scope check, status), `evidence.py` (versioned store; tags new versions, moves `latest` to the selected tag), `tags.py` (tags of a target, the selected tag, tags of versions, copy of the per-tag judgement state), `edge.py` (WAF/CDN block detection: response check counted by `entrypoints.fetch` and `replay.send`, `EDGE-BLOCK:` summary line of the `wstg-*` tools, scan of a stored version), `runner.py`
 (jobs, worker, evidence `inputs` ordering), `har.py` (`wstg-har`), `authpages.py` (`wstg-authpages`, soft-404-aware view of the auth-pages evidence for the ATHN/IDNT step greps; auto-run local tool), `dnscheck.py` (`wstg-dns`), `entrypoints.py` (`wstg-entry`), `traversal.py` (`wstg-trav`), `sessionscan.py` + `session.py`, `sesserror.py`, `sesslogout.py`, `sesstimeout.py` (`wstg-sess`), `reflect.py` (`wstg-reflect`; `confirm` subcommand = headless-browser reflected-XSS confirmation) + `xss_run.py` (background reflected-XSS confirm from the web), `cryp.py` (`wstg-cryp`, CBC padding-oracle probe and one-block decrypt) + `cryp_run.py` (start/stop padding-decrypt from the web), `timing.py` (`wstg-timing`, two subcommands for WSTG-BUSL-04: `diff` = response-timing side-channel measurement (step 1); `race` = fire N concurrent copies of a captured state-changing request and flag SUSPECTED-double-apply when more than one succeeds, a non-atomic one-time guard (step 2); mutating) + `timing_run.py` (background race probe from the web),
 `limit.py` (`wstg-limit`, usage-limit probe for WSTG-BUSL-05 step 2: repeats one captured state-changing request in a row and flags SUSPECTED-no-limit when the response signature never changes, or the use where it changed; with `--reset-session` resends with the cookie removed and flags a per-session counter a fresh session resets; the concurrency bypass is the BUSL-04 Race probe; mutating) + `limit_run.py` (background usage-limit probe from the web),
 `misuse.py` (`wstg-misuse`, application-misuse probe for WSTG-BUSL-07 step 1 active-defence half: bursts one captured request and reports the request where a client-observable defence appeared - 429/503, Retry-After, a 403 block, a challenge page, a dropped connection - or SUSPECTED-no-active-defence, plus an optional browser-vs-scanner User-Agent check; passive logging/alerting stays the manual monitoring-answer; mutating) + `misuse_run.py` (background misuse probe from the web),
