@@ -4,7 +4,7 @@ Requirements: [`VISION.md`](../VISION.md). Working rules: [`CLAUDE.md`](../CLAUD
 
 ## Progress
 
-Last updated: 2026-12-04
+Last updated: 2026-12-06
 
 | # | Milestone | Status | Notes |
 |---|---|---|---|
@@ -24,6 +24,68 @@ Last updated: 2026-12-04
 | T3b | Compare across two host names | **Done** | two different same-type targets as the two sides (reuse a CDN-less host's evidence); findings matched by kind+subject |
 | T4 | Probes reading another tag's recon; run conditions | **Done** | `--inputs-from TAG`, `tags.conditions` |
 | T4b | Origin-direct run (around the WAF/CDN) | **Done** | `resolve.py` seam (`WSTG_RESOLVE`), `tags.origin` + scope `origin_ips`, `wstg tag-origin`, shown on the Tags page and in Compare |
+| Z1 | ZAP alongside the tool: plan from evidence, approval, report import | **Done** (stages a-c; ZAP run itself stays manual) | `zapgen.py`, `zap_ai.py`, `zap_report.py`, Tools > ZAP plan, `wstg zap-*`, migration 0022 |
+
+### Faster test runs (owner request, 2026-12-06): delivered
+The suite had grown to 1107 tests and 9.5 minutes. Measured with `--durations`: about 1 s of
+setup in every web test (the catalog parsed by `create_app`, 0.46 s, plus scrypt password
+hashes), and a few tests that wait on purpose.
+- `catalog.py` parses with libyaml's safe loader when present (0.46 s -> 0.08 s; checked equal to
+  `yaml.safe_load` on every catalog file). Production benefits too.
+- `tests/conftest.py`: an autouse fixture gives the tests a cheap pbkdf2 hash (production hashing
+  unchanged).
+- `slow` marker on the tests that wait deliberately (time-based injection, traversal callback
+  timeouts, runner command timeouts).
+- `scripts/test-changed.py`: runs only the tests a change can affect, without `slow` ones; core
+  files (db, config, migrations, conftest, pyproject) select the whole suite. The whole suite still
+  runs before a commit. Tested in `tests/test_test_changed.py`.
+
+### ZAP alongside the tool instead of re-implementing it (owner request, 2026-12-06): Z1 delivered
+The owner chose to use OWASP ZAP next to this tool rather than port its insertion points
+(`docs/zap-gap-plan.md` is not being implemented). This tool prepares ZAP's Automation
+Framework plan from the evidence it already has and reads ZAP's report back.
+
+Decisions (owner, 2026-12-06):
+1. Stage one is download only: the plan can be downloaded only once approved. Running ZAP as a
+   job is to be considered later.
+2. Technology from whatweb, the response headers and nmap; retire.js results are read when a
+   `retire*.json` is in the evidence.
+3. The AI's false-positive verdict is a draft only; an alertFilter needs a person.
+Additional requirements: link alerts to WSTG tests through their WSTG tags and show "ZAP" there;
+warn on a CSRF-like / MFA / CAPTCHA login and use the browser method; `includePaths` start with
+`^` and close the host with `/`; filters are rule + URL + parameter, broad regexes refused, with
+the removed count and a review date; warn when many report responses look logged out.
+
+Delivered:
+- (a) `zapgen.py`: scope from Settings and scope only; `technology.exclude` through
+  `catalog/zap_tech.yaml` (detected = kept; excluded only by an exclusive category or a
+  `requires` rule; the rest "unknown", kept unless the AI decides); `excludePaths` from
+  katana-crawl + har-browse through `catalog/zap_exclude.yaml`; login from the logged-in
+  har-browse capture (credential values replaced by `{%username%}`/`{%password%}`, token-like
+  values emptied). Each generation is a proposal (`zap_configs`, per tag) shown as a diff against
+  the approved plan or the template; approval records the sha256 the admin saw; download checks
+  the hash. Web: Tools > ZAP plan. CLI: `zap-gen`, `zap-approve`, `zap-yaml`.
+- (b) `zap_ai.py`: plan prompt and alert prompt; JSON answers only, every value checked against
+  what was offered (URL shapes, marker candidates found in the capture, unsettled technologies).
+  The plan answer is kept in `_ai/zap/plan-answer.json` and merged on the next generation.
+  CLI: `zap-prompts`, `zap-ai-import plan|alerts`.
+- (c) `zap_report.py`: report import (traditional-json[-plus]) into the new `zap-report`
+  evidence plus `zap_reports`/`zap_alerts`; WSTG link (index shows `ZAP open/total`, WSTG page has
+  a ZAP section); logged-out check against the approved plan's markers (warning at 30 % of at
+  least 5 checked responses); verdicts by a person; filters (`zap_filters`) made from a
+  false-positive alert, checked by `check_filter`, with hits on the latest report and a review
+  date (default 90 days, at most 365; overdue filters leave the plan). CLI: `zap-import-report`.
+- Tests: `tests/test_zap.py` (synthetic evidence and report only).
+
+Open items:
+- ZAP run as a job (worker, scope check, agreement) - owner decision 1, later.
+- The first diff against the template is large: PyYAML drops the template's comments and
+  re-indents. Later diffs (against the approved plan) are small.
+- "ZAP" on a WSTG test means alerts carried that test's tag; a test without alerts is not shown
+  to be safe by ZAP (ZAP reports alerts, not the rules it ran).
+- The ZAP prompts are not in the anonymized bundle / `ai-run` paths yet; paste them only into an
+  AI cleared for the target's data.
+- ZAP technology names are taken from ZAP's Tech list; check them against the ZAP version on Kali.
 
 ### Tags and comparison of two conditions (owner request, 2026-12-04): T1 delivered
 The owner wants to compare a site before and after putting it behind Cloudflare (lab domain

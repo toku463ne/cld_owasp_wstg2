@@ -10,6 +10,16 @@ ADMIN_PW = "admin-password-123"
 GUEST_PW = "guest-password-123"
 
 
+@pytest.fixture(autouse=True)
+def _fast_password_hash(monkeypatch):
+    """Werkzeug's default hash (scrypt) is slow on purpose; every web test creates users and
+    logs in. Tests use a cheap pbkdf2 hash instead (check_password_hash reads the method
+    from the hash itself). Production hashing is unchanged."""
+    from werkzeug.security import generate_password_hash
+    monkeypatch.setattr(users, "generate_password_hash",
+                        lambda password, **kw: generate_password_hash(password, method="pbkdf2:sha256:1"))
+
+
 @pytest.fixture
 def cfg(tmp_path: Path) -> config.Config:
     env = {

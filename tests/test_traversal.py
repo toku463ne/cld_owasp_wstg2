@@ -108,6 +108,7 @@ def server():
     srv.shutdown()
 
 
+@pytest.mark.slow
 def test_probe_flags_a_real_traversal_and_not_a_validated_param(tmp_path, server, capsys):
     lst = tmp_path / "list" / "items"
     lst.mkdir(parents=True)
@@ -130,6 +131,7 @@ def test_probe_flags_a_real_traversal_and_not_a_validated_param(tmp_path, server
     assert not any("etc/passwd" in h and "other" in h for h in Handler.seen)
 
 
+@pytest.mark.slow
 def test_probe_detects_code_execution_and_source_display(tmp_path, server, capsys):
     from wstg import traversal
     lst = tmp_path / "list" / "items"

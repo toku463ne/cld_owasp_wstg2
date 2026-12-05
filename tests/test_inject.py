@@ -375,6 +375,7 @@ def test_code_eval_marker_detected(tmp_path, capsys):
         srv.shutdown()
 
 
+@pytest.mark.slow
 def test_code_time_based_detected(tmp_path, capsys):
     """A handler that runs a language-level sleep from the parameter -> time hit."""
     class App(BaseHTTPRequestHandler):

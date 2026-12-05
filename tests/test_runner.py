@@ -77,6 +77,7 @@ def test_light_mode_collects_and_resumes(cfg, db, site):
     assert [h["version"] for h in store.history(site, "hello")] == [1]
 
 
+@pytest.mark.slow
 def test_failures_are_never_complete(cfg, db, site):
     r, store = make(cfg, db,
                     ev("exit3", [PY, "-c", "import sys; print('partial'); sys.exit(3)"]),
@@ -242,6 +243,7 @@ def test_direct_tools_run_on_the_jump_host(cfg, db, site, fake_ssh):
     assert "tester@jump.example.net" in fake_ssh.read_text()
 
 
+@pytest.mark.slow
 def test_jump_host_timeout_stops_the_remote_command(cfg, db, site, fake_ssh):
     object.__setattr__(cfg, "direct_ssh", "jump")
     r, store = make(cfg, db, ev("slow", [PY, "-c", "import time; time.sleep(30)"], direct=True, timeout=2))

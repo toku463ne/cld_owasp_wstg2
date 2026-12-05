@@ -59,6 +59,7 @@ import yaml
 
 from .config import PACKAGE_DIR
 
+_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 CATALOG_DIR = PACKAGE_DIR.parent.parent / "catalog"
 OWASP_BASE = "https://owasp.org/www-project-web-security-testing-guide/v42/4-Web_Application_Security_Testing/"
 
@@ -223,7 +224,8 @@ class Catalog:
 
 def _read_yaml(path: Path, problems: list[str]):
     try:
-        return yaml.safe_load(path.read_text(encoding="utf-8"))
+        # libyaml's safe loader when present (several times faster; same safe subset).
+        return yaml.load(path.read_text(encoding="utf-8"), Loader=_SAFE_LOADER)
     except (OSError, yaml.YAMLError) as e:
         problems.append(f"{path.name}: cannot read: {e}")
         return None
