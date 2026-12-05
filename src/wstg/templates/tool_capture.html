@@ -82,10 +82,6 @@
       Tick this to open an <b>ordinary Chrome</b> instead (launched without automation flags, with a profile kept
       between captures), which the capture then attaches to &mdash; the login sees a normal browser.</p>
     <label><input type="checkbox" name="launch_chrome" value="1"> Open a real Chrome for me (recommended for reCAPTCHA)</label>
-    <p class="muted" style="margin-top:.6em">Advanced: attach to a Chrome you started yourself on the tool's host desktop
-      (<code>google-chrome --remote-debugging-port=9222 --user-data-dir=$HOME/.wstg-chrome</code>) by giving its URL
-      (this takes precedence over the checkbox):</p>
-    <label>Attach URL <input name="cdp" size="30" placeholder="http://127.0.0.1:9222"></label>
   </details>
   <div><button>Start capture</button></div>
 </form>
