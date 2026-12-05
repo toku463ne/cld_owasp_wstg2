@@ -416,6 +416,27 @@ def cmd_capture(args) -> int:
     r = _runner(_cfg())
     t = _target(r, args.target)
     import functools
+    if args.warm_up:
+        # Open the per-(target,role) profile so the tester can sign in / warm it; no recording.
+        try:
+            if t.type != "fqdn":
+                raise capmod.CaptureError(f"{t.name} is a {t.type} target: capture needs an FQDN target")
+            scope = tmod.get_scope(r.db, t)
+            probs = tmod.scope_problems(scope)
+            if probs:
+                raise tmod.ScopeError(f"{t.name}: scope record does not allow capture ({'; '.join(probs)})")
+            url = capmod._start_url(t, scope, args.url)
+            profile = capmod.profile_for(r.cfg, t, args.role or "")
+            wait = None
+            if args.stop_file:
+                from . import capture_run
+                wait = capture_run.wait_for_stop_file(Path(args.stop_file))
+            capmod.warm_up_profile(r.cfg.chrome, profile, url, wait=wait)
+        except (capmod.CaptureError, tmod.TargetError) as e:
+            raise config.ConfigError(str(e)) from None
+        print(f"warmed the capture profile for {t.name}"
+              + (f" (role {args.role})" if args.role else "") + f": {profile}")
+        return 0
     if args.cdp:
         base_drive = functools.partial(capmod._drive_cdp, cdp_url=args.cdp)
     elif args.no_launch_chrome:
@@ -828,6 +849,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--no-launch-chrome", action="store_true",
                    help="use Playwright's built-in automated browser instead of a real Chrome (a clean, "
                         "isolated browser; strict bot checks such as reCAPTCHA may refuse the login)")
+    s.add_argument("--warm-up", action="store_true",
+                   help="just open the per-target+role Chrome profile so the tester can sign in and build the "
+                        "history/cookies reCAPTCHA wants, then close it; no recording. Later captures reuse it warm")
     s.add_argument("--stop-file", default=None,
                    help="finish when this file appears (instead of Enter); content 'discard' stores nothing")
     s.add_argument("--actor", default="", help=argparse.SUPPRESS)

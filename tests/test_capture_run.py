@@ -33,8 +33,8 @@ def sleeper(monkeypatch):
     """crun.start runs `sleep` instead of wstg capture; records the real command."""
     seen = []
 
-    def command(t, role, url, stop, actor="web", cdp="", builtin=False):
-        seen.append(REAL_COMMAND(t, role, url, stop, actor, cdp, builtin))
+    def command(t, role, url, stop, actor="web", cdp="", builtin=False, warm_up=False):
+        seen.append(REAL_COMMAND(t, role, url, stop, actor, cdp, builtin, warm_up))
         return ["sleep", "30"]
     monkeypatch.setattr(crun, "command", command)
     return seen
@@ -175,3 +175,12 @@ def test_web_capture_start_passes_builtin_opt_out(admin_client, cfg, site, monke
     monkeypatch.setattr(crun, "start", lambda cfg, t, **kw: seen.update(kw) or {"pid": 1})
     post(admin_client, "/t/www.example.com/tools/capture/start", role="user", builtin="1")
     assert seen.get("builtin") is True and not seen.get("cdp")
+
+
+def test_command_and_web_warm_up(site, tmp_path, admin_client, cfg, monkeypatch):
+    argv = crun.command(site, "user", "", tmp_path / "stop", "web", warm_up=True)
+    assert "--warm-up" in argv and "--no-launch-chrome" not in argv
+    seen = {}
+    monkeypatch.setattr(crun, "start", lambda cfg, t, **kw: seen.update(kw) or {"pid": 1})
+    post(admin_client, "/t/www.example.com/tools/capture/warmup", role="user")
+    assert seen.get("warm_up") is True and seen.get("role") == "user"

@@ -385,3 +385,47 @@ def test_bypass_proxy_for_loopback_keeps_the_debug_port_off_the_proxy(monkeypatc
         parts = os.environ[key].split(",")
         assert "127.0.0.1" in parts and "localhost" in parts and "::1" in parts
         assert "example.com" in parts          # anything already there is kept
+
+
+def test_warm_up_profile_opens_chrome_without_recording(tmp_path, monkeypatch):
+    """Warm-up launches the profile's Chrome and returns when the tester closes it; it records
+    nothing (no HAR, no CDP)."""
+    import subprocess
+    monkeypatch.setattr(cap, "find_chrome", lambda explicit="": "/usr/bin/chromium")
+    launched = {}
+
+    class FakeProc:
+        def __init__(self, args):
+            launched["args"] = args
+            self._polls = 0
+
+        def poll(self):          # "closed" after a couple of checks
+            self._polls += 1
+            return 0 if self._polls > 1 else None
+
+        def wait(self, timeout=None):
+            return 0
+
+        def terminate(self):
+            launched["terminated"] = True
+
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: FakeProc(args))
+    # CLI mode (wait=None): returns when the window closes
+    cap.warm_up_profile("/usr/bin/chromium", str(tmp_path / "prof"), "https://www.example.com/")
+    assert f"--user-data-dir={tmp_path / 'prof'}" in launched["args"]
+    assert "https://www.example.com/" in launched["args"]
+    assert "--remote-debugging-port=0" not in launched["args"]    # no debug port, no CDP, no recording
+
+
+def test_cli_capture_warm_up_opens_the_role_profile_and_records_nothing(cfg, db, site, monkeypatch):
+    from wstg import cli
+    monkeypatch.setattr(cli, "_cfg", lambda: cfg)
+    seen = {}
+    monkeypatch.setattr(cap, "warm_up_profile",
+                        lambda chrome, profile, url, wait=None: seen.update(profile=profile, url=url))
+    recorded = []
+    monkeypatch.setattr(cap, "record_session", lambda *a, **k: recorded.append(1))
+    rc = cli.main(["capture", "www.example.com", "--role", "user", "--warm-up"])
+    assert rc == 0
+    assert seen["profile"].endswith("/www.example.com-user")      # the role's own profile
+    assert not recorded                                           # warm-up records nothing
