@@ -57,6 +57,10 @@ repository. Explicit environment variables win over the file.
                             "direct"/"none"/"off" = go direct, ignoring any environment proxy
     WSTG_ZAP_TEMPLATE       ZAP Automation Framework template that `wstg zap-gen` fills in
                             (default catalog/zap/full-auth.yaml of the repository)
+    WSTG_ZAP_IMAGE          docker image `wstg zap-run` starts, pinned to a tag or digest
+                            (default zaproxy/zap-stable:2.17.1; setup-kali.sh pulls it)
+    WSTG_ZAP_TIMEOUT        seconds a ZAP run may take before it is stopped (default 21600 = 6 h)
+    WSTG_ZAP_MEMORY         memory limit of the ZAP container, docker syntax (default 4g)
     WSTG_VERTEX_TIMEOUT     seconds to wait for one Vertex request before giving up, so a stalled
                             upload fails instead of hanging (default 180)
 """
@@ -75,6 +79,7 @@ DEFAULT_APP_PORT = 5083
 DEFAULT_ALLOWED_NETWORKS = "192.168.0.0/16,127.0.0.0/8"
 DEFAULT_VERTEX_LOCATION = "us-central1"
 DEFAULT_VERTEX_MODEL = "gemini-2.5-flash"
+DEFAULT_ZAP_IMAGE = "zaproxy/zap-stable:2.17.1"
 
 
 class ConfigError(Exception):
@@ -161,6 +166,9 @@ class Config:
     vertex_cached_price: float = 0.0
     vertex_cache_ttl: int = 3600
     zap_template: str = ""
+    zap_image: str = DEFAULT_ZAP_IMAGE
+    zap_timeout: int = 21600
+    zap_memory: str = "4g"
 
     def guarded_paths(self) -> dict[str, Path]:
         return {"evidence root": self.evidence_root, "database": self.db_path}
@@ -276,9 +284,21 @@ def load(env: dict[str, str] | None = None, check_repo: bool = True) -> Config:
         vertex_cached_price=_float(env, "WSTG_VERTEX_CACHED_PRICE", 0.0),
         vertex_cache_ttl=_int(env, "WSTG_VERTEX_CACHE_TTL", 3600),
         zap_template=env.get("WSTG_ZAP_TEMPLATE", "").strip(),
+        zap_image=env.get("WSTG_ZAP_IMAGE", "").strip() or DEFAULT_ZAP_IMAGE,
+        zap_timeout=_int(env, "WSTG_ZAP_TIMEOUT", 21600),
+        zap_memory=env.get("WSTG_ZAP_MEMORY", "").strip().lower() or "4g",
     )
     if not 0 <= cfg.pause <= 60:
         raise ConfigError("WSTG_PAUSE must be 0..60 seconds")
+    if not re.fullmatch(r"\d+[kmg]", cfg.zap_memory):
+        raise ConfigError("WSTG_ZAP_MEMORY must be a docker memory size such as 4g or 4096m")
+    if cfg.zap_timeout < 60:
+        raise ConfigError("WSTG_ZAP_TIMEOUT must be at least 60 seconds")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]{64})?", cfg.zap_image) \
+            or (":" not in cfg.zap_image.rsplit("/", 1)[-1] and "@" not in cfg.zap_image) \
+            or cfg.zap_image.endswith((":latest", ":stable", ":weekly")):
+        raise ConfigError("WSTG_ZAP_IMAGE must be pinned to a version tag or a digest "
+                          "(e.g. zaproxy/zap-stable:2.17.1), not latest/stable/weekly")
     if check_repo:
         check_outside_repo(cfg)
     return cfg

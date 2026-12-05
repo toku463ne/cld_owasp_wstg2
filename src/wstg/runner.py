@@ -58,7 +58,7 @@ from . import tags as tagmod
 from . import targets as tmod
 from .config import Config
 
-MODES = ("light", "full", "active")
+MODES = ("light", "full", "active")         # plus "zap": a ZAP run (zap_run.py), queued on its own
 ACTIVE = ("queued", "running", "cancelling")
 POLL_SECONDS = 1.0
 MAX_STDOUT_BYTES = 200 * 1024 * 1024
@@ -683,6 +683,9 @@ class Runner:
 
     def run_job(self, job_id: int) -> str:
         job = self.db.one("SELECT * FROM jobs WHERE id = ?", (job_id,))
+        if job["mode"] == "zap":                    # the approved ZAP plan, in docker
+            from . import zap_run
+            return zap_run.run_job(self, job_id)
         target = tmod.get(self.db, self.db.one("SELECT name FROM targets WHERE id = ?", (job["target_id"],))["name"])
         final = "done"
         fresh: set[str] = set()        # evidence that got a new complete version in this job
@@ -776,6 +779,8 @@ class Runner:
                     conn.execute("UPDATE jobs SET status = 'interrupted', finished_at = ? WHERE id = ?",
                                  (dbmod.utcnow(), i))
                     self.db.audit(conn, "worker", "job.interrupted", job=i)
+            from . import zap_run
+            zap_run.recover_containers(self.db, ids)    # a ZAP container outlives its worker otherwise
         # Temp folders of interrupted collections are never evidence. Keep the one
         # a live job is writing, and young ones (a manual edit being saved).
         busy = {(r["name"], r["evidence_id"]) for r in self.db.query(

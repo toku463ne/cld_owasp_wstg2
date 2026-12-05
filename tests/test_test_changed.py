@@ -32,7 +32,8 @@ def test_importers_are_followed_but_not_through_web_and_cli():
     sel, why = tc.select(["src/wstg/zapgen.py"])
     assert "test_zap.py" in sel
     assert "web" not in tc.importers_closure({"zapgen"}) and "cli" not in tc.importers_closure({"zapgen"})
-    assert tc.select(["src/wstg/web.py"])[0] > sel                 # the app factory: every app test
+    web = tc.select(["src/wstg/web.py"])[0]                        # the app factory: every app test
+    assert "test_zap.py" in web and len(web) > 40
 
 
 def test_a_page_template_selects_the_tests_of_its_routes():

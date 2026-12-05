@@ -13,12 +13,14 @@ from . import db as dbmod
 from . import evidence as evmod
 from . import tags as tagmod
 from . import targets as tmod
-from . import zap_ai, zap_report, zapgen
+from . import runner as rmod
+from . import zap_ai, zap_report, zap_run, zapgen
 from .config import Config
 from .web import admin_required, login_required
 
 MAX_REPORT_BYTES = 45 * 1024 * 1024
-_ERRORS = (zapgen.ZapError, zap_report.ZapReportError, zap_ai.ZapAiError, evmod.EvidenceError, tmod.TargetError)
+_ERRORS = (zapgen.ZapError, zap_report.ZapReportError, zap_ai.ZapAiError, zap_run.ZapRunError,
+           evmod.EvidenceError, tmod.TargetError)
 
 
 def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store) -> None:
@@ -66,8 +68,17 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         alerts_prompt = ""
         if rep and request.args.get("prompt") == "alerts":
             alerts_prompt = zap_ai.alerts_prompt(db, t)
+        run_job = zap_run.active(db, t)
+        running = bool(run_job and run_job["status"] in rmod.ACTIVE)
+        run_item = rmod.job_items(db, run_job["id"])[0] if run_job else None
         return render_template(
             "tool_zap.html", tab="tools", problem=problem, proposed=proposed, approved=approved,
+            run_job=run_job, run_item=run_item, running=running,
+            run_log=zap_run.log_tail(cfg, t, run_job["id"]) if run_job else "",
+            run_checks=[] if (problem or running) else zap_run.preconditions(cfg, db, t),
+            run_needs_creds=bool(approved and zap_run.needs_credentials(approved)),
+            other_job=None if running else rmod.active_job(db, t),
+            zap_image=cfg.zap_image, zap_timeout=cfg.zap_timeout, zap_memory=cfg.zap_memory,
             diff_lines=diff_lines, diff_label=diff_label, prompt=prompt, prompt_error=prompt_error,
             plan_answer=zap_ai.load_plan_answer(cfg, t), report=rep, alerts=alerts,
             alerts_prompt=alerts_prompt, filters=zap_report.filters(db, t),
@@ -202,3 +213,26 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         except zap_report.ZapReportError as e:
             flash(str(e))
         return back(t, "filters")
+
+    @app.post("/t/<name>/tools/zap/run")
+    @admin_required
+    def tool_zap_run(name: str):
+        t = load_target(name)
+        f = request.form
+        try:
+            job_id = zap_run.enqueue(cfg, db, cat, t, g.user["username"], agree=f.get("agree") == "1",
+                                     user=f.get("zap_user", ""), password=f.get("zap_pass", ""))
+            flash(f"ZAP run queued as job {job_id}; the worker starts it. This page shows the log while it runs.")
+        except _ERRORS as e:
+            flash(f"Not started: {e}")
+        return back(t, "run")
+
+    @app.post("/t/<name>/tools/zap/run/<int:job_id>/stop")
+    @admin_required
+    def tool_zap_stop(name: str, job_id: int):
+        t = load_target(name)
+        if not db.one("SELECT 1 FROM jobs WHERE id = ? AND target_id = ? AND mode = 'zap'", (job_id, t.id)):
+            abort(404)
+        zap_run.cancel(db, job_id, g.user["username"])
+        flash(f"Job {job_id}: stop requested; the container is stopped (docker stop) within a minute.")
+        return back(t, "run")

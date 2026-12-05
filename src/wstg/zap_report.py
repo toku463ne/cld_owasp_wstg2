@@ -156,7 +156,18 @@ def _markers(db: dbmod.Database, t: tmod.Target) -> dict:
 
 def import_report(db: dbmod.Database, store: evmod.Store, cat: catmod.Catalog, t: tmod.Target,
                   data: bytes, filename: str, actor: str) -> dict:
-    rep = parse(data)
+    """A report uploaded by hand: stored as a new version of zap-report, then indexed."""
+    rep = parse(data)                              # refuse a file that is not a report before storing it
+    v = store.add_file(t, EVIDENCE_ID, data, filename or "zap-report.json",
+                       f"ZAP report {rep['program']} {rep['generated']}".strip(), actor)
+    return index_report(db, cat, t, data, filename, v.version, actor, parsed=rep)
+
+
+def index_report(db: dbmod.Database, cat: catmod.Catalog, t: tmod.Target, data: bytes, filename: str,
+                 version: int, actor: str, *, parsed: dict | None = None, job: int | None = None) -> dict:
+    """Index a report already stored as zap-report `version`: alerts, WSTG links, the
+    login-state check. Used by the upload and by a ZAP run of the worker (zap_run.py)."""
+    rep = parsed or parse(data)
     known = set(cat.tests)
     for i in rep["instances"]:
         i["wstg"] = [x for x in i["wstg"] if x in known]
@@ -178,15 +189,13 @@ def import_report(db: dbmod.Database, store: evmod.Store, cat: catmod.Catalog, t
                             "markers and the session handling, then run it again")
         elif not checked:
             warnings.append("no response could be checked against the login markers")
-    v = store.add_file(t, EVIDENCE_ID, data, filename or "zap-report.json",
-                       f"ZAP report {rep['program']} {rep['generated']}".strip(), actor)
     tag_id = tagmod.selected_id(db, t)
     now = dbmod.utcnow()
     with db.tx() as conn:
         cur = conn.execute(
             "INSERT INTO zap_reports (target_id, tag_id, evidence_ver, file_name, generated, instances, checked, "
             "logged_out, warnings, imported_at, imported_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            (t.id, tag_id, v.version, evmod.safe_name(filename or "zap-report.json"), rep["generated"],
+            (t.id, tag_id, version, evmod.safe_name(filename or "zap-report.json"), rep["generated"],
              len(rep["instances"]), checked, bad, json.dumps(warnings), now, actor))
         rid = cur.lastrowid
         conn.executemany(
@@ -196,7 +205,7 @@ def import_report(db: dbmod.Database, store: evmod.Store, cat: catmod.Catalog, t
               i["param"], i["attack"], i["evidence"], " ".join(i["wstg"]), int(i.get("logged_out", False)))
              for i in rep["instances"]])
         db.audit(conn, actor, "zap.report.import", target=t.name, report=rid, instances=len(rep["instances"]),
-                 evidence_version=v.version)
+                 evidence_version=version, job=job)
     return report(db, t, rid)
 
 

@@ -139,6 +139,9 @@ tools:
   - {name: perl, install: none}
   - name: gitleaks
     note: secret scanner for collected pages and scripts (WSTG-INFO-05); runs on local files only
+  - name: docker
+    install: none
+    note: runs the ZAP image for `wstg zap-run` (WSTG_ZAP_IMAGE); expected to be installed already; setup-kali.sh pulls the image
   - name: retire
     install: npm
     note: retire.js (JavaScript library check); installed with npm into ~/.local

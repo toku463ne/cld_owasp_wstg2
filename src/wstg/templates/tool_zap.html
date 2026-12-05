@@ -1,4 +1,5 @@
 {% extends "target_base.html" %}
+{% block head_extra %}{% if running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block content %}
 <h3><a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> › ZAP plan</h3>
 <p class="muted">Builds an OWASP ZAP Automation Framework plan from the evidence already collected, for the selected
@@ -163,4 +164,39 @@
   <tr><td colspan="8" class="muted">No filter yet.</td></tr>
   {% endfor %}
 </table>
+<h4 id="run">5. Run ZAP</h4>
+<p class="muted small">Runs the <b>approved</b> plan of this tag in docker (<code>{{ zap_image }}</code>, memory
+  {{ zap_memory }}, stopped after {{ zap_timeout // 3600 }} h {{ (zap_timeout % 3600) // 60 }} min) as a worker job.
+  Its JSON report becomes a new version of zap-report and is imported as in section 3. The scan user's password is
+  passed to the container as an environment variable for this run only: it is not stored in the plan, the log, the
+  database or the evidence.</p>
+{% if run_job %}
+<div class="{{ 'okbox' if running else 'muted' }}">Job {{ run_job.id }} · <b>{{ run_job.status }}</b> · queued {{ run_job.created_at }}
+  by {{ run_job.created_by }}{% if run_job.started_at %} · started {{ run_job.started_at }}{% endif %}
+  {% if run_item %} · item: {{ run_item.status }}{% if run_item.message %} ({{ run_item.message }}){% endif %}{% endif %}
+  {% if running %} · this page refreshes every 5 s{% endif %}</div>
+{% if running and can_write %}
+<form method="post" class="inline" action="{{ url_for('tool_zap_stop', name=target.name, job_id=run_job.id) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button data-confirm="Stop the ZAP run? The container is stopped; the run is stored as failed.">Stop</button></form>
+{% endif %}
+{% if run_log %}<pre class="small" style="max-height: 24em; overflow: auto">{{ run_log }}</pre>{% endif %}
+{% endif %}
+{% if not running and not problem %}
+{% if other_job %}<div class="warnbox">Job {{ other_job.id }} of this target is {{ other_job.status }}; a ZAP run can be queued after it ends.</div>{% endif %}
+<ul class="small">{% for c in run_checks %}<li><span class="status s-{{ 'pass' if c.ok else 'fail' }}">{{ 'ok' if c.ok else 'no' }}</span>
+  {{ c.label }}: {{ c.detail }}</li>{% endfor %}</ul>
+{% if can_write and run_checks and run_checks | rejectattr('ok') | list | length == 0 %}
+<form method="post" class="stack" action="{{ url_for('tool_zap_run', name=target.name) }}" autocomplete="off">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if run_needs_creds %}
+  <label>Scan user (ZAP_USER) <input name="zap_user" autocomplete="off" required></label>
+  <label>Password (ZAP_PASS) <input type="password" name="zap_pass" autocomplete="new-password" required></label>
+  {% endif %}
+  <label><input type="checkbox" name="agree" value="1" required> The owner agreed to this active scan, at this time
+    (it sends attack traffic to {{ target.name }}).</label>
+  <p><button>Run the approved plan</button></p>
+</form>
+{% endif %}
+{% endif %}
 {% endblock %}

@@ -173,6 +173,14 @@ def cmd_tools_check(args) -> int:
         if t.note and not found:
             line += f"  [{t.note}]"
         print(line)
+    if shutil.which("docker", path=path):
+        from . import zap_run
+        try:
+            cfg = config.load()
+        except config.ConfigError:
+            cfg = config.Config(evidence_root=Path("/nonexistent"), db_path=Path("/nonexistent"))
+        ok, detail = zap_run.image_present(cfg)
+        print(f"{'ok     ' if ok else 'MISSING'} {'zap image':<14} {detail}")
     if missing:
         print(f"{len(missing)} missing; install with scripts/setup-kali.sh (without --no-packages)")
         return 1 if args.strict else 0
@@ -575,9 +583,37 @@ def _zap(args):
 
 
 def _zap_errors():
-    from . import zap_ai, zap_report, zapgen
+    from . import zap_ai, zap_report, zap_run, zapgen
     from . import evidence as evmod, targets as tmod
-    return (zapgen.ZapError, zap_report.ZapReportError, zap_ai.ZapAiError, evmod.EvidenceError, tmod.TargetError)
+    return (zapgen.ZapError, zap_report.ZapReportError, zap_ai.ZapAiError, zap_run.ZapRunError,
+            evmod.EvidenceError, tmod.TargetError)
+
+
+def cmd_zap_run(args) -> int:
+    """Queue (and with --run, run now) the approved ZAP plan of the selected tag in docker."""
+    from . import zap_run
+    r, t = _zap(args)
+    user = password = ""
+    try:
+        ok = zap_run.check(r.cfg, r.db, t)
+        if zap_run.needs_credentials(ok["plan"]):
+            user = os.environ.get("ZAP_USER") or input("Scan user (ZAP_USER): ").strip()
+            password = os.environ.get("ZAP_PASS") or getpass.getpass("Password (ZAP_PASS): ")
+        job = zap_run.enqueue(r.cfg, r.db, r.cat, t, args.actor, agree=args.agree, user=user, password=password)
+    except _zap_errors() as e:
+        raise config.ConfigError(str(e)) from None
+    print(f"{t.name}: ZAP run queued as job {job} ({r.cfg.zap_image})")
+    if not args.run:
+        print("the worker starts it (`uv run wstg worker`); the Tools tab > ZAP plan shows its log")
+        return 0
+    if r.claim(job) is None:
+        print(f"job {job} was taken by the worker")
+        return 0
+    final = r.run_job(job)
+    item = r.db.one("SELECT status, message, version FROM job_items WHERE job_id = ?", (job,))
+    print(f"job {job}: {final}; {item['status']}" + (f" (zap-report v{item['version']})" if item["version"] else "")
+          + (f": {item['message']}" if item["message"] else ""))
+    return 0 if item["status"] == "complete" else 1
 
 
 def cmd_zap_gen(args) -> int:
@@ -1037,6 +1073,15 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--tag", help="select this tag of the target first")
     s.add_argument("--actor", default="cli")
     s.set_defaults(func=cmd_zap_ai_import)
+
+    s = sub.add_parser("zap-run", help="run the approved ZAP plan in docker as a worker job (needs --agree; the "
+                       "credentials are asked for, or taken from ZAP_USER/ZAP_PASS, and never stored)")
+    s.add_argument("target")
+    s.add_argument("--agree", action="store_true", help="confirm the owner agreed to this active scan")
+    s.add_argument("--run", action="store_true", help="run it now in this process instead of the worker")
+    s.add_argument("--tag", help="select this tag of the target first")
+    s.add_argument("--actor", default="cli")
+    s.set_defaults(func=cmd_zap_run)
 
     s = sub.add_parser("zap-import-report", help="import a ZAP JSON report (traditional-json-plus) into zap-report")
     s.add_argument("target")

@@ -24,7 +24,43 @@ Last updated: 2026-12-06
 | T3b | Compare across two host names | **Done** | two different same-type targets as the two sides (reuse a CDN-less host's evidence); findings matched by kind+subject |
 | T4 | Probes reading another tag's recon; run conditions | **Done** | `--inputs-from TAG`, `tags.conditions` |
 | T4b | Origin-direct run (around the WAF/CDN) | **Done** | `resolve.py` seam (`WSTG_RESOLVE`), `tags.origin` + scope `origin_ips`, `wstg tag-origin`, shown on the Tags page and in Compare |
-| Z1 | ZAP alongside the tool: plan from evidence, approval, report import | **Done** (stages a-c; ZAP run itself stays manual) | `zapgen.py`, `zap_ai.py`, `zap_report.py`, Tools > ZAP plan, `wstg zap-*`, migration 0022 |
+| Z1 | ZAP alongside the tool: plan from evidence, approval, report import | **Done** (stages a-c) | `zapgen.py`, `zap_ai.py`, `zap_report.py`, Tools > ZAP plan, `wstg zap-*`, migration 0022 |
+| Z2 | ZAP run from the tool (docker, worker job) | **Done** (to be checked on Kali with the real image) | `zap_run.py`, `wstg zap-run`, Run section, migration 0023, setup pulls the image |
+
+### ZAP run from the tool (owner request, 2026-12-06): Z2 delivered
+Stage (d) of the ZAP work: the approved plan runs as a worker job in docker.
+
+Decisions (owner, 2026-12-06): credentials typed at each run (option A: one-time hand-over
+file in a RAM-backed folder, never stored); the image pinned by default to
+`zaproxy/zap-stable:2.17.1` (the newest stable tag on Docker Hub on 2026-12-06), 6 h time limit,
+4 GB memory. docker is assumed installed; setup pulls the image.
+
+Delivered:
+- `zap_run.py`: preconditions (approved, sha256, agreement, scope: valid, base URL allowed, plan
+  scope equal to the scope record's, origin IP authorized) at queue time and again in the
+  worker; `docker run --rm --memory/--memory-swap --user uid:gid -v <temp version>:/zap/wrk
+  -e HOME=/zap/wrk/.home -e ZAP_USER -e ZAP_PASS [--add-host fqdn:origin] <image> zap.sh -cmd
+  -autorun /zap/wrk/plan.yaml [-config network.connection.httpProxy.*]`; JVM heap 75 % of the
+  limit via `.ZAP_JVM.properties`; a loopback proxy is reached through `host.docker.internal`; a
+  proxy URL with credentials is refused. Log streamed (credentials masked) to
+  `_zap-run/job-N.log`, tail on the page; Stop/cancel -> `docker stop` then `docker kill`; timeout
+  `WSTG_ZAP_TIMEOUT`. Result: zap-report version with zap.log, plan.yaml and the reports;
+  complete only with a readable JSON report, then indexed through `zap_report.index_report`.
+- Migration 0023: `jobs.mode` 'zap', `jobs.zap_config`. `runner.run_job` dispatches;
+  `recover` stops orphaned containers.
+- Web: section "5. Run ZAP" (checks, credentials, agreement, log tail, Stop); CLI `wstg zap-run`.
+- Config `WSTG_ZAP_IMAGE` (must be a version tag or digest), `WSTG_ZAP_TIMEOUT`,
+  `WSTG_ZAP_MEMORY`; `setup-kali.sh` step "ZAP (docker image)" (`--no-zap`), docker group hint;
+  `tools-check` shows whether the image is pulled.
+- Tests: `tests/test_zap_run.py` with a fake docker (no container is started).
+
+Open items (check on Kali with the real image):
+- File ownership with `--user uid:gid` on the mounted folder, and ZAP honouring
+  `HOME=/zap/wrk/.home` (its home and `.ZAP_JVM.properties`).
+- The `network.connection.httpProxy.*` option names for ZAP 2.17.
+- `--add-host` for an IPv6 origin.
+- While a container runs, `docker inspect` shows its environment (the credentials) to any user
+  who may use docker; that group is root-equivalent on the host.
 
 ### Faster test runs (owner request, 2026-12-06): delivered
 The suite had grown to 1107 tests and 9.5 minutes. Measured with `--durations`: about 1 s of
@@ -80,7 +116,7 @@ Delivered:
   `exclude.yaml`): they are input the program reads, like the rest of `catalog/`.
 
 Open items:
-- ZAP run as a job (worker, scope check, agreement) - owner decision 1, later.
+- ZAP run as a job: delivered as Z2 (below).
 - The first diff against the template is large: PyYAML drops the template's comments and
   re-indents. Later diffs (against the approved plan) are small.
 - "ZAP" on a WSTG test means alerts carried that test's tag; a test without alerts is not shown

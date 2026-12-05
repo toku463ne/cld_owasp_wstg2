@@ -12,6 +12,7 @@
 #   --no-nginx        skip the nginx site (port 8083)
 #   --no-systemd      skip the systemd user services (run `uv run wstg serve` / `worker` yourself)
 #   --backup-timer    also install a daily database backup (wstg backup, keeps 14)
+#   --no-zap          skip pulling the ZAP docker image (WSTG_ZAP_IMAGE; docker must be installed)
 #   --dry-run         print what would be done, change nothing
 #   -h, --help        show this help
 #
@@ -29,6 +30,7 @@ PACKAGES=1
 NGINX=1
 SYSTEMD=1
 BACKUP_TIMER=0
+ZAP=1
 DRY=0
 
 while [ $# -gt 0 ]; do
@@ -40,8 +42,9 @@ while [ $# -gt 0 ]; do
     --no-nginx) NGINX=0; shift;;
     --no-systemd) SYSTEMD=0; shift;;
     --backup-timer) BACKUP_TIMER=1; shift;;
+    --no-zap) ZAP=0; shift;;
     --dry-run) DRY=1; shift;;
-    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
+    -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2;;
   esac
 done
@@ -146,6 +149,11 @@ WSTG_WEB_PORT=8083
 
 # Client networks allowed (nginx and the app both enforce this list)
 WSTG_ALLOWED_NETWORKS=192.168.0.0/16,127.0.0.0/8
+
+# ZAP runs (Tools > ZAP plan > Run): docker image pinned to a version, time limit, memory
+WSTG_ZAP_IMAGE=zaproxy/zap-stable:2.17.1
+WSTG_ZAP_TIMEOUT=21600
+WSTG_ZAP_MEMORY=4g
 EOF
     )
     echo "wrote $CONFIG"
@@ -231,6 +239,35 @@ fi
 if [ -n "$(env_get "$CONFIG" WSTG_DIRECT_SSH)" ] && [ "$DRY" = 0 ]; then
   echo "jump host for whois, traceroute, nmap, sslscan (WSTG_DIRECT_SSH):"
   wstg tools-check --remote || echo "warning: fix the jump host (see README.md, Jump host)"
+fi
+
+step "ZAP (docker image)"
+# `wstg zap-run` runs the approved ZAP plan in this image. docker itself is expected to be
+# installed already; the user running the worker must be allowed to use it.
+ZAP_IMAGE="$(env_get "$CONFIG" WSTG_ZAP_IMAGE)"; ZAP_IMAGE="${ZAP_IMAGE:-zaproxy/zap-stable:2.17.1}"
+if [ "$ZAP" = 0 ]; then
+  echo "skipping (--no-zap)"
+elif ! command -v docker >/dev/null 2>&1; then
+  echo "warning: docker is not installed; ZAP runs are unavailable (install docker, then run this again)"
+elif [ "$DRY" = 1 ]; then
+  echo "  [dry-run] would pull $ZAP_IMAGE"
+else
+  if ! id -nG | tr ' ' '\n' | grep -qx docker && ! docker info >/dev/null 2>&1; then
+    echo "warning: $(id -un) may not use docker. Add it to the docker group:"
+    echo "  sudo usermod -aG docker $(id -un)"
+    echo "then log in again (and restart the user services, or reboot) so the worker gets the group."
+    echo "Note: the docker group is root-equivalent on this host."
+  fi
+  if [ -n "$(env_get "$CONFIG" WSTG_HTTP_PROXY)" ]; then
+    echo "note: docker pull uses the docker daemon's own proxy settings, not WSTG_HTTP_PROXY"
+  fi
+  if docker image inspect "$ZAP_IMAGE" >/dev/null 2>&1; then
+    echo "image $ZAP_IMAGE is present"
+  elif docker pull "$ZAP_IMAGE"; then
+    echo "pulled $ZAP_IMAGE"
+  else
+    echo "warning: could not pull $ZAP_IMAGE; ZAP runs are unavailable until it is pulled"
+  fi
 fi
 
 step "Database migrations"
