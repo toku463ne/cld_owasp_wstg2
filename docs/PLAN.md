@@ -54,6 +54,13 @@ Delivered:
   `tools-check` shows whether the image is pulled.
 - Tests: `tests/test_zap_run.py` with a fake docker (no container is started).
 
+Follow-up (owner, 2026-12-06): the plan is a **Jinja template** (`catalog/zap/full-auth.yaml.j2`,
+delimiters `<< >>` / `<% %>` / `<# #>` so ZAP's own `{{...}}` and `{%username%}` pass through);
+`zapgen.render` fills it from the draft and refuses a result that is not YAML or whose
+urls/includePaths differ from the scope record's. The page shows the whole rendered plan; a
+diff appears only against an approved plan it would replace (the old diff against the raw
+template showed the template's example host and read as if it were the target).
+
 Open items (check on Kali with the real image):
 - File ownership with `--user uid:gid` on the mounted folder, and ZAP honouring
   `HOME=/zap/wrk/.home` (its home and `.ZAP_JVM.properties`).
@@ -112,7 +119,7 @@ Delivered:
   false-positive alert, checked by `check_filter`, with hits on the latest report and a review
   date (default 90 days, at most 365; overdue filters leave the plan). CLI: `zap-import-report`.
 - Tests: `tests/test_zap.py` (synthetic evidence and report only).
-- The template and the two tables live together in `catalog/zap/` (`full-auth.yaml`, `tech.yaml`,
+- The template and the two tables live together in `catalog/zap/` (`full-auth.yaml.j2`, `tech.yaml`,
   `exclude.yaml`): they are input the program reads, like the rest of `catalog/`.
 
 Open items:

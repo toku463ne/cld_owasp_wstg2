@@ -1,7 +1,7 @@
 """ZAP Automation Framework plan built from the collected evidence.
 
 `wstg zap-gen TARGET` (or Tools tab > ZAP plan) fills a ZAP Automation Framework template
-(WSTG_ZAP_TEMPLATE, default catalog/zap/full-auth.yaml) from what the tool already
+(WSTG_ZAP_TEMPLATE, default catalog/zap/full-auth.yaml.j2, a Jinja template) from what the tool already
 knows about the target, for the selected tag:
 
   urls / includePaths   from the scope record only (Settings and scope); every include
@@ -28,7 +28,6 @@ contacts the target.
 """
 from __future__ import annotations
 
-import copy
 import difflib
 import hashlib
 import json
@@ -49,7 +48,7 @@ from . import targets as tmod
 from .config import Config
 
 ZAP_DIR = catmod.CATALOG_DIR / "zap"
-DEFAULT_TEMPLATE = ZAP_DIR / "full-auth.yaml"
+DEFAULT_TEMPLATE = ZAP_DIR / "full-auth.yaml.j2"
 MAX_URLS = 20_000              # URLs read from the crawl and the HAR
 MAX_EXCLUDES = 200             # excludePaths proposed from the evidence
 MAX_FINGERPRINTS = 400
@@ -696,85 +695,67 @@ def _q(marker: str) -> str:
     return "\\Q" + marker + "\\E"
 
 
-def _drop_user(jobs: list) -> None:
-    for j in jobs or []:
-        params = j.get("parameters") if isinstance(j, dict) else None
-        if isinstance(params, dict):
-            params.pop("user", None)
+_JINJA = None
+
+
+def _jinja():
+    """A Jinja environment whose delimiters do not clash with ZAP's own {{...}} / {%...%}."""
+    global _JINJA
+    if _JINJA is None:
+        import jinja2
+        env = jinja2.Environment(block_start_string="<%", block_end_string="%>", variable_start_string="<<",
+                                 variable_end_string=">>", comment_start_string="<#", comment_end_string="#>",
+                                 trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True,
+                                 undefined=jinja2.StrictUndefined, autoescape=False)
+        env.filters["q"] = lambda v: json.dumps("" if v is None else str(v), ensure_ascii=False)
+        _JINJA = env
+    return _JINJA
+
+
+def template_vars(draft: dict, now: str | None = None) -> dict:
+    """What the template sees: the draft, flattened to plain values."""
+    auth = draft["auth"]
+    a = None
+    if auth["method"] != "none":
+        marker = auth.get("logged_in_marker")
+        a = {"method": auth["method"], "loginPageUrl": auth.get("loginPageUrl", ""),
+             "loginRequestUrl": auth.get("loginRequestUrl", ""), "loginRequestBody": auth.get("loginRequestBody", ""),
+             "verification": "response" if marker else "autodetect",
+             "loggedInRegex": _q(marker) if marker else "",
+             "loggedOutRegex": _q(auth["logged_out_marker"]) if marker and auth.get("logged_out_marker") else ""}
+    return {
+        "target": draft["target"], "tag": draft.get("tag") or "",
+        "generated": now or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "inputs": ", ".join(f"{k} v{v}" for k, v in sorted(draft["inputs"].items())) or "no evidence",
+        "ai_summary": (draft.get("ai") or {}).get("summary", ""),
+        "warnings": list(auth.get("warnings") or []),
+        "urls": list(draft["urls"]), "include": list(draft["include"]),
+        "exclude": [x["pattern"] for x in draft["exclude"]],
+        "tech_exclude": sorted(draft["tech"]["exclude"]),
+        "auth": a, "user": "scanuser" if a else "",
+        "filters": [{"ruleId": int(f["rule_id"]), "url": f["url_regex"], "parameter": f["param"] or ""}
+                    for f in draft.get("filters") or []],
+    }
 
 
 def render(draft: dict, template_text: str, now: str | None = None) -> str:
-    doc = yaml.safe_load(template_text)
-    if not isinstance(doc, dict) or not (doc.get("env") or {}).get("contexts"):
-        raise ZapError("the template has no env.contexts")
-    doc = copy.deepcopy(doc)
-    ctx = doc["env"]["contexts"][0]
-    ctx["urls"] = list(draft["urls"])
-    ctx["includePaths"] = list(draft["include"])
-    excl = [x for x in ctx.get("excludePaths") or []]
-    for x in draft["exclude"]:
-        if x["pattern"] not in excl:
-            excl.append(x["pattern"])
-    ctx["excludePaths"] = excl
-    ctx["technology"] = {"exclude": sorted(draft["tech"]["exclude"])}
-
-    auth = draft["auth"]
-    tmpl_auth = ctx.get("authentication") or {}
-    if auth["method"] == "none":
-        for k in ("authentication", "sessionManagement", "users"):
-            ctx.pop(k, None)
-        _drop_user(doc.get("jobs"))
-    else:
-        params = {"loginPageUrl": auth.get("loginPageUrl", "")}
-        if auth["method"] in ("form", "json"):
-            params["loginRequestUrl"] = auth.get("loginRequestUrl", "")
-            params["loginRequestBody"] = auth.get("loginRequestBody", "")
-        ver = dict(tmpl_auth.get("verification") or {})
-        if auth.get("logged_in_marker"):
-            ver["method"] = ver.get("method") if ver.get("method") in ("response", "both") else "response"
-            ver["loggedInRegex"] = _q(auth["logged_in_marker"])
-            if auth.get("logged_out_marker"):
-                ver["loggedOutRegex"] = _q(auth["logged_out_marker"])
-            else:
-                ver.pop("loggedOutRegex", None)
-        else:
-            ver = {"method": "autodetect"}
-        ctx["authentication"] = {"method": auth["method"], "parameters": params, "verification": ver}
-
-    jobs = doc.get("jobs") or []
-    flt = [{"ruleId": int(f["rule_id"]), "newRisk": "False Positive", "url": f["url_regex"], "urlRegex": True,
-            **({"parameter": f["param"]} if f["param"] else {})} for f in draft.get("filters") or []]
-    for j in list(jobs):
-        if isinstance(j, dict) and j.get("type") == "alertFilter":
-            if flt:
-                j["alertFilters"] = flt
-            else:
-                jobs.remove(j)
-            break
-    else:
-        if flt:
-            jobs.insert(max(0, len(jobs) - sum(1 for j in jobs if isinstance(j, dict) and j.get("type") == "report")),
-                        {"type": "alertFilter", "alertFilters": flt})
-
-    head = []
-    for line in template_text.splitlines():
-        if line.startswith("#") or not line.strip():
-            head.append(line)
-        else:
-            break
-    while head and not head[-1].strip():
-        head.pop()
-    now = now or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    gen = [f"# Generated by wstg zap-gen for {draft['target']}"
-           + (f" (tag {draft['tag']})" if draft.get("tag") else " (no tag)") + f" at {now}.",
-           "# Read from: " + (", ".join(f"{k} v{v}" for k, v in sorted(draft["inputs"].items())) or "no evidence")
-           + "."]
-    if draft.get("ai"):
-        gen.append(f"# AI answer merged: {draft['ai'].get('summary', '')}")
-    for w in draft["auth"].get("warnings") or []:
-        gen.append(f"# WARNING: {w}")
-    body = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=4096, default_flow_style=False)
-    return "\n".join([*head, *([""] if head else []), *gen, "", body.rstrip(), ""])
+    """Fill the Jinja template; the result must be YAML whose scope is exactly the draft's."""
+    import jinja2
+    try:
+        text = _jinja().from_string(template_text).render(**template_vars(draft, now))
+    except jinja2.TemplateError as e:
+        raise ZapError(f"the ZAP template cannot be rendered: {e}") from None
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError as e:
+        raise ZapError(f"the rendered plan is not valid YAML: {e}") from None
+    ctxs = (doc.get("env") or {}).get("contexts") if isinstance(doc, dict) else None
+    if not ctxs or not isinstance(ctxs, list):
+        raise ZapError("the rendered plan has no env.contexts")
+    for c in ctxs:
+        if c.get("urls") != draft["urls"] or c.get("includePaths") != draft["include"]:
+            raise ZapError("the template changes the scope (urls / includePaths must be exactly the ones given)")
+    return text
 
 
 def sources(draft: dict) -> list[dict]:
@@ -898,9 +879,8 @@ def diff(old: str, new: str, old_label: str, new_label: str) -> list[tuple[str, 
 
 
 def baseline(cfg: Config, db: dbmod.Database, t: tmod.Target) -> tuple[str, str]:
-    """(text, label) the proposal is compared with: the approved plan, else the template."""
+    """(text, label) of the approved plan a new proposal would replace; ("", "") when none."""
     r = current(db, t, "approved")
     if r:
         return r["yaml"], f"approved #{r['id']} ({r['approved_at']}, {r['approved_by']})"
-    tp = template_path(cfg)
-    return (tp.read_text() if tp.is_file() else ""), f"template {tp.name}"
+    return "", ""

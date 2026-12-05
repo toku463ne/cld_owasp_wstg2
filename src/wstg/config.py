@@ -56,7 +56,7 @@ repository. Explicit environment variables win over the file.
                             the SDK's code path). Unset = use the environment proxy explicitly;
                             "direct"/"none"/"off" = go direct, ignoring any environment proxy
     WSTG_ZAP_TEMPLATE       ZAP Automation Framework template that `wstg zap-gen` fills in
-                            (default catalog/zap/full-auth.yaml of the repository)
+                            (default catalog/zap/full-auth.yaml.j2 of the repository)
     WSTG_ZAP_IMAGE          docker image `wstg zap-run` starts, pinned to a tag or digest
                             (default zaproxy/zap-stable:2.17.1; setup-kali.sh pulls it)
     WSTG_ZAP_TIMEOUT        seconds a ZAP run may take before it is stopped (default 21600 = 6 h)

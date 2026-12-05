@@ -626,8 +626,11 @@ def cmd_zap_gen(args) -> int:
     for w in row["plan"]["draft"]["auth"]["warnings"] + row["plan"]["draft"]["notes"]:
         print(f"  note: {w}")
     old, label = zapgen.baseline(r.cfg, r.db, t)
-    for _, line in zapgen.diff(old, row["yaml"], label, f"proposal #{row['id']}"):
-        print(line)
+    if label and not args.full:              # replacing an approved plan: show what changes
+        for _, line in zapgen.diff(old, row["yaml"], label, f"proposal #{row['id']}"):
+            print(line)
+    else:
+        print(row["yaml"], end="")
     print(f"{t.name}: proposal #{row['id']} saved (sha256 {row['sha256'][:12]}); approve it with "
           f"`wstg zap-approve {t.name} {row['id']} {row['sha256'][:12]}` or on the Tools tab")
     return 0
@@ -1040,10 +1043,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_ai_import)
 
     s = sub.add_parser("zap-gen", help="build a ZAP Automation Framework plan from the evidence (a proposal: "
-                       "shown as a diff, approved before it can be downloaded)")
+                       "printed whole, or as the change from the approved plan; approved before it can be used)")
     s.add_argument("target")
     s.add_argument("--tag", help="select this tag of the target first")
     s.add_argument("--actor", default="cli")
+    s.add_argument("--full", action="store_true", help="print the whole plan even when an approved one exists")
     s.set_defaults(func=cmd_zap_gen)
 
     s = sub.add_parser("zap-approve", help="approve the current ZAP plan proposal (id and sha256 from zap-gen)")

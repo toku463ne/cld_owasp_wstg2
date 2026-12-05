@@ -57,7 +57,8 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         diff_lines, diff_label = [], ""
         if proposed:
             old, diff_label = zapgen.baseline(cfg, db, t)
-            diff_lines = zapgen.diff(old, proposed["yaml"], diff_label, f"proposal #{proposed['id']}")
+            if diff_label:
+                diff_lines = zapgen.diff(old, proposed["yaml"], diff_label, f"proposal #{proposed['id']}")
         if not problem and request.args.get("prompt") == "plan":
             try:
                 prompt = zap_ai.plan_prompt(zapgen.build_draft(cfg, db, store, t))

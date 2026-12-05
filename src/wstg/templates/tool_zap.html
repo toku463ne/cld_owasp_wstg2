@@ -5,7 +5,7 @@
 <p class="muted">Builds an OWASP ZAP Automation Framework plan from the evidence already collected, for the selected
   tag (<b>{{ tag or 'no tag' }}</b>). The scope comes from <a href="{{ url_for('target_settings', name=target.name) }}">Settings
   and scope</a> only; technologies, exclusions and the login come from the evidence; the AI only answers questions in
-  JSON and never writes the YAML. The plan is a <b>proposal</b> until an admin approves it after reading the diff, and
+  JSON and never writes the YAML. The plan is a <b>proposal</b> until an admin approves it after reading it, and
   only the approved plan can be downloaded. ZAP's active scan sends attack traffic: run it only by agreement, at an agreed
   time. Template: <code>{{ template }}</code>.</p>
 
@@ -29,14 +29,19 @@
 {% if proposed %}
 {% set d = proposed.plan.draft %}
 <p>Proposal #{{ proposed.id }} · {{ proposed.created_at }} by {{ proposed.created_by }} · sha256
-  <code>{{ proposed.sha256[:12] }}</code> · compared with {{ diff_label }}</p>
+  <code>{{ proposed.sha256[:12] }}</code></p>
 {% for w in d.auth.warnings %}<div class="warnbox">Login: {{ w }}</div>{% endfor %}
 {% if d.notes %}<p class="muted small">Not used: {{ d.notes | join('; ') }}.</p>{% endif %}
 
-<details open><summary>Diff ({{ diff_lines | length }} lines)</summary>
+<h5>The plan to approve</h5>
+<pre class="small" style="max-height: 40em; overflow: auto">{{ proposed.yaml }}</pre>
+
+{% if diff_label %}
+<details><summary>Changes from the plan it replaces ({{ diff_label }}; {{ diff_lines | length }} lines)</summary>
 <pre class="diff">{% for kind, line in diff_lines %}<span class="d-{{ kind }}">{{ line }}</span>
 {% endfor %}{% if not diff_lines %}(no change){% endif %}</pre>
 </details>
+{% endif %}
 
 <details><summary>Where each part comes from</summary>
 <table class="small">
@@ -58,7 +63,7 @@
 <h4 id="ai">2. AI decisions (optional)</h4>
 <p class="muted small">The AI chooses, among what the evidence offered, more URLs to exclude, the logged-in / logged-out
   markers, and the technologies the evidence did not settle. Every value is checked against the offer; the answer is
-  merged into the next proposal, where the diff shows it. The prompt carries URLs and page texts of the target: give it
+  merged into the next proposal. The prompt carries URLs and page texts of the target: give it
   only to an AI the engagement allows.</p>
 {% if not problem %}<p><a href="{{ url_for('tool_zap', name=target.name, prompt='plan') }}#ai">Show the plan prompt</a></p>{% endif %}
 {% if prompt_error %}<div class="warnbox">{{ prompt_error }}</div>{% endif %}
