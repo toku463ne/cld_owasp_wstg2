@@ -76,12 +76,13 @@
   <label>Start URL <input name="url" size="60" placeholder="{{ base_url }}"></label>
   <p class="muted small">Another role name (for example <code>manager</code>) is stored in har-browse: start from the
     command line for it, or use the closest role above. One capture per role of the main walk.</p>
+  <p class="muted small">This opens an <b>ordinary Chrome</b> (no automation flags, with a per-target profile kept
+    between captures) and records it, so logins behind reCAPTCHA / bot checks go through. If no Chrome is installed
+    on the tool's host it falls back to the built-in browser.</p>
   <details class="small">
-    <summary>Having trouble logging in? (reCAPTCHA / strict bot checks)</summary>
-    <p class="muted">The browser launched above is marked as automated, which bot checks such as reCAPTCHA refuse.
-      Tick this to open an <b>ordinary Chrome</b> instead (launched without automation flags, with a profile kept
-      between captures), which the capture then attaches to &mdash; the login sees a normal browser.</p>
-    <label><input type="checkbox" name="launch_chrome" value="1"> Open a real Chrome for me (recommended for reCAPTCHA)</label>
+    <summary>Browser options</summary>
+    <label><input type="checkbox" name="builtin" value="1"> Use the built-in browser instead (a clean, isolated
+      browser; strict bot checks may refuse the login)</label>
   </details>
   <div><button>Start capture</button></div>
 </form>

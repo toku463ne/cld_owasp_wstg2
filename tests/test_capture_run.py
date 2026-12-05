@@ -33,8 +33,8 @@ def sleeper(monkeypatch):
     """crun.start runs `sleep` instead of wstg capture; records the real command."""
     seen = []
 
-    def command(t, role, url, stop, actor="web", cdp="", launch_chrome=False):
-        seen.append(REAL_COMMAND(t, role, url, stop, actor, cdp, launch_chrome))
+    def command(t, role, url, stop, actor="web", cdp="", builtin=False):
+        seen.append(REAL_COMMAND(t, role, url, stop, actor, cdp, builtin))
         return ["sleep", "30"]
     monkeypatch.setattr(crun, "command", command)
     return seen
@@ -92,7 +92,8 @@ def test_cli_capture_with_stop_file(cfg, db, site, monkeypatch, tmp_path, how):
     monkeypatch.setattr(cap, "_drive", _fake_drive)
     stop = tmp_path / "stop"
     threading.Timer(0.3, lambda: stop.write_text(how)).start()
-    rc = cli.main(["capture", "www.example.com", "--role", "logout", "--stop-file", str(stop), "--actor", "alice"])
+    rc = cli.main(["capture", "www.example.com", "--role", "logout", "--no-launch-chrome",
+                   "--stop-file", str(stop), "--actor", "alice"])
     ver = evmod.Store(cfg, db).load("www.example.com", "har-logout")
     if how == "save":
         assert rc == 0 and ver and ver.items[0].file.endswith(".har")
@@ -158,16 +159,19 @@ def test_web_capture_start_rejects_a_bad_cdp_url(admin_client, cfg, site, monkey
     assert not called                       # the invalid attach URL is refused before starting
 
 
-def test_command_includes_launch_chrome(site, tmp_path):
-    argv = crun.command(site, "user", "", tmp_path / "stop", "web", "", launch_chrome=True)
-    assert "--launch-chrome" in argv
-    # an explicit attach URL takes precedence over the launch flag
+def test_command_defaults_to_real_chrome_and_can_opt_out(site, tmp_path):
+    # default: real Chrome (no flag - the CLI launches it unless told not to)
+    argv = crun.command(site, "user", "", tmp_path / "stop", "web")
+    assert "--no-launch-chrome" not in argv and "--cdp" not in argv
+    # opt out to the built-in browser
+    assert "--no-launch-chrome" in crun.command(site, "user", "", tmp_path / "stop", "web", "", builtin=True)
+    # an explicit attach URL takes precedence over the opt-out
     argv2 = crun.command(site, "user", "", tmp_path / "stop", "web", "http://127.0.0.1:9222", True)
-    assert "--cdp" in argv2 and "--launch-chrome" not in argv2
+    assert "--cdp" in argv2 and "--no-launch-chrome" not in argv2
 
 
-def test_web_capture_start_passes_launch_chrome(admin_client, cfg, site, monkeypatch):
+def test_web_capture_start_passes_builtin_opt_out(admin_client, cfg, site, monkeypatch):
     seen = {}
     monkeypatch.setattr(crun, "start", lambda cfg, t, **kw: seen.update(kw) or {"pid": 1})
-    post(admin_client, "/t/www.example.com/tools/capture/start", role="user", launch_chrome="1")
-    assert seen.get("launch_chrome") is True and not seen.get("cdp")
+    post(admin_client, "/t/www.example.com/tools/capture/start", role="user", builtin="1")
+    assert seen.get("builtin") is True and not seen.get("cdp")

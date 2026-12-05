@@ -416,12 +416,15 @@ def cmd_capture(args) -> int:
     r = _runner(_cfg())
     t = _target(r, args.target)
     import functools
-    base_drive = capmod._drive
     if args.cdp:
         base_drive = functools.partial(capmod._drive_cdp, cdp_url=args.cdp)
-    elif args.launch_chrome:
-        base_drive = functools.partial(capmod._launch_chrome_and_attach,
-                                       chrome=r.cfg.chrome, profile=r.cfg.chrome_profile)
+    elif args.no_launch_chrome:
+        base_drive = capmod._drive          # the built-in automated browser (opt-out)
+    else:
+        # Default: launch a real Chrome and attach (past reCAPTCHA), per-target+role profile,
+        # falling back to the built-in browser when no Chrome is installed.
+        base_drive = functools.partial(capmod._launch_or_fallback, chrome=r.cfg.chrome,
+                                       profile=capmod.profile_for(r.cfg, t, args.role or ""))
     drive = base_drive
     actor = "cli"
     if args.stop_file:
@@ -819,9 +822,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="attach to a Chrome the tester started with --remote-debugging-port instead of "
                         "launching one (so bot checks see an ordinary browser), e.g. http://127.0.0.1:9222")
     s.add_argument("--launch-chrome", action="store_true",
-                   help="launch an ordinary Chrome (not through Playwright, so no automation flags) with a "
-                        "debugging port and a persistent profile, then attach to it; gets past reCAPTCHA "
-                        "without the tester starting Chrome by hand (WSTG_CHROME, WSTG_CHROME_PROFILE)")
+                   help="the default: launch an ordinary Chrome (not through Playwright, so no automation "
+                        "flags) with a debugging port and a per-target+role persistent profile, then attach "
+                        "to it; gets past reCAPTCHA (WSTG_CHROME, WSTG_CHROME_PROFILE). Kept for compatibility")
+    s.add_argument("--no-launch-chrome", action="store_true",
+                   help="use Playwright's built-in automated browser instead of a real Chrome (a clean, "
+                        "isolated browser; strict bot checks such as reCAPTCHA may refuse the login)")
     s.add_argument("--stop-file", default=None,
                    help="finish when this file appears (instead of Enter); content 'discard' stores nothing")
     s.add_argument("--actor", default="", help=argparse.SUPPRESS)

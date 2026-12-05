@@ -334,11 +334,12 @@ uv run wstg tag-list TARGET                              # tags of a target (* =
 uv run wstg tag-add TARGET NAME [--note TEXT] [--latest] [--select]   # --latest: label what is already collected
 uv run wstg tag-select TARGET NAME|--none                # the tag new evidence gets and collected evidence is read from
 uv run wstg tag-set TARGET NAME --evidence ID [--version N] [--remove] | --latest   # tag / untag versions
-uv run wstg capture TARGET [--role NAME] [--url URL]     # record a browsing session as a HAR + the pages after JavaScript (opens a Chromium window on this host)
-                                                         # or from the web: Tools tab > Browser capture (WSTG_CAPTURE_DISPLAY, default :0)
-uv run wstg capture TARGET --launch-chrome               # open an ordinary Chrome for you (no automation flags) and attach to it, so reCAPTCHA / bot checks see a normal browser
-                                                         #   and the login goes through (WSTG_CHROME / WSTG_CHROME_PROFILE); from the web: Browser capture > "Having trouble logging in?" > Open a real Chrome for me
-uv run wstg capture TARGET --cdp http://127.0.0.1:9222   # or attach to a Chrome you started yourself (chrome --remote-debugging-port=9222 --user-data-dir=DIR); records the HAR/DOM/storage from that browser
+uv run wstg capture TARGET [--role NAME] [--url URL]     # record a browsing session as a HAR + the pages after JavaScript
+                                                         #   by default opens an ordinary Chrome (no automation flags, a per-target profile) and attaches, so reCAPTCHA / bot
+                                                         #   checks see a normal browser (WSTG_CHROME / WSTG_CHROME_PROFILE); falls back to the built-in browser if no Chrome is installed
+                                                         #   from the web: Tools tab > Browser capture (WSTG_CAPTURE_DISPLAY, default :0)
+uv run wstg capture TARGET --no-launch-chrome            # use the built-in automated browser instead (clean and isolated; strict bot checks may refuse the login)
+uv run wstg capture TARGET --cdp http://127.0.0.1:9222   # or attach to a Chrome you started yourself (chrome --remote-debugging-port=9222 --user-data-dir=DIR), e.g. on another host
 uv run wstg-replay request.txt [-p name=value] [-H 'Name: value'] [--curl|--python]   # replay a request copied from Burp (also on the Tools tab)
 uv run wstg backup [--dest DIR] [--keep 14]              # copy the database; rsync the evidence folder yourself
 ```

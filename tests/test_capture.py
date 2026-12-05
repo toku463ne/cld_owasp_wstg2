@@ -336,3 +336,38 @@ def test_launch_chrome_and_attach_launches_waits_attaches_and_closes(tmp_path, m
     assert "--enable-automation" not in launched["args"]       # ordinary browser, no automation flag
     assert seen["cdp_url"] == "http://127.0.0.1:51777"          # attached to the port Chrome chose
     assert launched.get("terminated")                          # we started it, so we close it
+
+
+def test_profile_for_is_per_target_and_role(cfg, db, site):
+    import dataclasses
+    c = dataclasses.replace(cfg, chrome_profile="/tmp/wstgprof")
+    assert cap.profile_for(c, site, "") == "/tmp/wstgprof/www.example.com"
+    assert cap.profile_for(c, site, "admin") == "/tmp/wstgprof/www.example.com-admin"
+    # anon and admin get different profiles, so a warm login never bleeds across roles
+    assert cap.profile_for(c, site, "anon") != cap.profile_for(c, site, "admin")
+
+
+def test_launch_or_fallback_uses_builtin_when_no_chrome(tmp_path, monkeypatch):
+    """With no Chrome installed, the default driver falls back to the built-in browser so a
+    capture still runs rather than failing."""
+    def no_chrome(explicit=""):
+        raise cap.CaptureError("no Chrome/Chromium found on PATH; install it or set WSTG_CHROME")
+    monkeypatch.setattr(cap, "find_chrome", no_chrome)
+    used = {}
+    monkeypatch.setattr(cap, "_drive", lambda *a, **k: used.setdefault("builtin", True))
+    monkeypatch.setattr(cap, "_launch_chrome_and_attach",
+                        lambda *a, **k: used.setdefault("launched", True))
+    cap._launch_or_fallback("https://www.example.com/", tmp_path / "s.har", tmp_path / "st.json",
+                            on_request=lambda u: None, wait=lambda: None)
+    assert used == {"builtin": True}
+
+
+def test_launch_or_fallback_launches_chrome_when_present(tmp_path, monkeypatch):
+    monkeypatch.setattr(cap, "find_chrome", lambda explicit="": "/usr/bin/chromium")
+    used = {}
+    monkeypatch.setattr(cap, "_drive", lambda *a, **k: used.setdefault("builtin", True))
+    monkeypatch.setattr(cap, "_launch_chrome_and_attach",
+                        lambda *a, **k: used.setdefault("launched", True))
+    cap._launch_or_fallback("https://www.example.com/", tmp_path / "s.har", tmp_path / "st.json",
+                            on_request=lambda u: None, wait=lambda: None, profile=str(tmp_path / "p"))
+    assert used == {"launched": True}

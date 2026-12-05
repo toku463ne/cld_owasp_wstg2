@@ -423,6 +423,36 @@ def _wait_devtools_port(active: Path, proc, timeout: float = 30.0) -> int:
     raise CaptureError("Chrome did not open a debugging port within 30 s")
 
 
+def profile_for(cfg, target: "tmod.Target", role: str = "") -> str:
+    """The persistent Chrome profile for a target (and role), under WSTG_CHROME_PROFILE (default
+    $HOME/.wstg-chrome). One profile per target+role so a warm login never bleeds from one target
+    or role into another (e.g. an admin login into an anon walk), and two targets never collide on
+    one user-data-dir."""
+    base = Path(cfg.chrome_profile) if cfg.chrome_profile else (Path.home() / ".wstg-chrome")
+    label = evmod.safe_name(target.name) or "target"
+    if role:
+        label += "-" + evmod.safe_name(role)
+    return str(base / label)
+
+
+def _launch_or_fallback(start_url: str, har_path: Path, state_path: Path, *, headless: bool = False,
+                        on_request, wait=_wait_for_finish, proxy: str = "",
+                        chrome: str = "", profile: str = "") -> None:
+    """The default driver: launch a real Chrome and attach to it (past reCAPTCHA), but when no
+    Chrome/Chromium is installed fall back to Playwright's built-in browser so a capture still
+    runs (that browser is marked automated, so strict bot checks may refuse the login)."""
+    try:
+        find_chrome(chrome)
+    except CaptureError as e:
+        print(f"  ({e}; using the built-in browser instead)", flush=True)
+        _drive(start_url, har_path, state_path, headless=headless, on_request=on_request,
+               wait=wait, proxy=proxy)
+        return
+    _launch_chrome_and_attach(start_url, har_path, state_path, headless=headless,
+                              on_request=on_request, wait=wait, proxy=proxy,
+                              chrome=chrome, profile=profile)
+
+
 def _launch_chrome_and_attach(start_url: str, har_path: Path, state_path: Path, *,
                               headless: bool = False, on_request, wait=_wait_for_finish,
                               proxy: str = "", chrome: str = "", profile: str = "") -> None:

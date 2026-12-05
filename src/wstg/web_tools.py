@@ -316,7 +316,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         role = request.form.get("role", "").strip()
         url = request.form.get("url", "").strip()
         cdp = request.form.get("cdp", "").strip()
-        launch_chrome = request.form.get("launch_chrome") == "1"
+        builtin = request.form.get("builtin") == "1"
         try:
             if role and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}", role):
                 raise crun.CaptureRunError("a role is letters, digits, '-' and '_' (for example user, admin, logout)")
@@ -329,18 +329,19 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             if probs:
                 raise crun.CaptureRunError("the scope record does not allow it: " + "; ".join(probs))
             capmod._start_url(t, scope, url or None)
-            crun.start(cfg, t, role=role, url=url, cdp=cdp, launch_chrome=launch_chrome, actor=g.user["username"])
+            crun.start(cfg, t, role=role, url=url, cdp=cdp, builtin=builtin, actor=g.user["username"])
             with db.tx() as conn:
                 db.audit(conn, g.user["username"], "tool.capture.start", target=t.name, role=role,
-                         url=url or None, cdp=cdp or None, launch_chrome=launch_chrome or None)
+                         url=url or None, cdp=cdp or None, builtin=builtin or None)
             if cdp:
                 flash("Capture started (attach): recording your Chrome at " + cdp
                       + ". Walk the target there, then press Stop and save.")
-            elif launch_chrome:
+            elif builtin:
+                flash("Capture started: the built-in browser opens on the tool's host. "
+                      "Walk the target, then press Stop and save.")
+            else:
                 flash("Capture started: a real Chrome opens on the tool's host (past reCAPTCHA). "
                       "Log in and walk the target, then press Stop and save.")
-            else:
-                flash("Capture started: the browser opens on the tool's host. Walk the target, then press Stop and save.")
         except (crun.CaptureRunError, capmod.CaptureError, tmod.TargetError, tmod.ScopeError, OSError) as e:
             flash(f"Not started: {e}")
         return redirect(url_for("tool_capture", name=t.name))
