@@ -56,7 +56,7 @@ repository. Explicit environment variables win over the file.
                             the SDK's code path). Unset = use the environment proxy explicitly;
                             "direct"/"none"/"off" = go direct, ignoring any environment proxy
     WSTG_ZAP_TEMPLATE       ZAP Automation Framework template that `wstg zap-gen` fills in
-                            (default docs/examples/zap-full-auth.yaml of the repository)
+                            (default catalog/zap/full-auth.yaml of the repository)
     WSTG_VERTEX_TIMEOUT     seconds to wait for one Vertex request before giving up, so a stalled
                             upload fails instead of hanging (default 180)
 """

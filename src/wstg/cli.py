@@ -102,7 +102,7 @@ def cmd_catalog_check(args) -> int:
     for p in probs:
         print(f"  {p}")
     if probs:
-        print(f"{len(probs)} problem(s) in catalog/zap_*.yaml")
+        print(f"{len(probs)} problem(s) in catalog/zap/")
         return 1
     print("OK")
     return 0

@@ -1,7 +1,7 @@
 """ZAP Automation Framework plan built from the collected evidence.
 
 `wstg zap-gen TARGET` (or Tools tab > ZAP plan) fills a ZAP Automation Framework template
-(WSTG_ZAP_TEMPLATE, default docs/examples/zap-full-auth.yaml) from what the tool already
+(WSTG_ZAP_TEMPLATE, default catalog/zap/full-auth.yaml) from what the tool already
 knows about the target, for the selected tag:
 
   urls / includePaths   from the scope record only (Settings and scope); every include
@@ -9,9 +9,9 @@ knows about the target, for the selected tag:
                         host name (www.example.com.attacker.test) never matches
   technology.exclude    from whatweb, the Server/X-Powered-By headers of http-root-https,
                         nmap-external-allports and retire.js results (when a retire*.json
-                        is in the evidence), through catalog/zap_tech.yaml
+                        is in the evidence), through catalog/zap/tech.yaml
   excludePaths          the template's own entries plus katana-crawl and har-browse URLs
-                        that match catalog/zap_exclude.yaml (logout, delete, ...)
+                        that match catalog/zap/exclude.yaml (logout, delete, ...)
   authentication        the login request of a logged-in har-browse capture, with the
                         credential values replaced by {%username%}/{%password%}; a CSRF-like
                         field, an MFA field or a CAPTCHA makes it the browser method
@@ -48,7 +48,8 @@ from . import tags as tagmod
 from . import targets as tmod
 from .config import Config
 
-DEFAULT_TEMPLATE = catmod.CATALOG_DIR.parent / "docs" / "examples" / "zap-full-auth.yaml"
+ZAP_DIR = catmod.CATALOG_DIR / "zap"
+DEFAULT_TEMPLATE = ZAP_DIR / "full-auth.yaml"
 MAX_URLS = 20_000              # URLs read from the crawl and the HAR
 MAX_EXCLUDES = 200             # excludePaths proposed from the evidence
 MAX_FINGERPRINTS = 400
@@ -75,9 +76,9 @@ class ZapError(Exception):
 # ---- tables ----------------------------------------------------------------------------
 
 def load_tables(directory: Path | None = None) -> dict:
-    d = directory or catmod.CATALOG_DIR
-    tech = yaml.safe_load((d / "zap_tech.yaml").read_text())
-    excl = yaml.safe_load((d / "zap_exclude.yaml").read_text())
+    d = directory or ZAP_DIR
+    tech = yaml.safe_load((d / "tech.yaml").read_text())
+    excl = yaml.safe_load((d / "exclude.yaml").read_text())
     return {"tech": tech, "exclude": excl}
 
 
@@ -91,24 +92,24 @@ def check_tables(tables: dict) -> list[str]:
         name = str(t.get("zap", ""))
         names.add(name)
         if name.split(".", 1)[0] not in cats:
-            probs.append(f"zap_tech: {name}: unknown category")
+            probs.append(f"zap/tech: {name}: unknown category")
         for rx in t.get("match") or []:
             try:
                 re.compile(rx)
             except re.error as e:
-                probs.append(f"zap_tech: {name}: bad regex {rx!r}: {e}")
+                probs.append(f"zap/tech: {name}: bad regex {rx!r}: {e}")
     for t in tech.get("technologies") or []:
         for r in t.get("requires") or []:
             if r not in names:
-                probs.append(f"zap_tech: {t.get('zap')}: requires unknown {r}")
+                probs.append(f"zap/tech: {t.get('zap')}: requires unknown {r}")
     for n in tech.get("never_exclude") or []:
         if n not in names:
-            probs.append(f"zap_tech: never_exclude: unknown {n}")
+            probs.append(f"zap/tech: never_exclude: unknown {n}")
     for p in (tables.get("exclude") or {}).get("patterns") or []:
         try:
             re.compile(p.get("match", ""))
         except re.error as e:
-            probs.append(f"zap_exclude: {p.get('name')}: bad regex: {e}")
+            probs.append(f"zap/exclude: {p.get('name')}: bad regex: {e}")
     return probs
 
 
@@ -782,7 +783,7 @@ def sources(draft: dict) -> list[dict]:
     for x in draft["exclude"]:
         out.append({"part": "excludePaths", "from": x.get("source", ""), "value": f"{x['pattern']}  ({x['reason']})"})
     for name, why in sorted(draft["tech"]["exclude"].items()):
-        out.append({"part": "technology.exclude", "from": "AI" if why.startswith("AI:") else "zap_tech.yaml rule",
+        out.append({"part": "technology.exclude", "from": "AI" if why.startswith("AI:") else "zap/tech.yaml rule",
                     "value": f"{name}: {why}"})
     for name, lines in draft["tech"]["detected"].items():
         out.append({"part": "technology (kept, detected)", "from": "; ".join(lines[:3]), "value": name})

@@ -42,7 +42,7 @@ hashes), and a few tests that wait on purpose.
 
 ### ZAP alongside the tool instead of re-implementing it (owner request, 2026-12-06): Z1 delivered
 The owner chose to use OWASP ZAP next to this tool rather than port its insertion points
-(`docs/zap-gap-plan.md` is not being implemented). This tool prepares ZAP's Automation
+(that earlier design, unifying the probes' insertion points, was dropped). This tool prepares ZAP's Automation
 Framework plan from the evidence it already has and reads ZAP's report back.
 
 Decisions (owner, 2026-12-06):
@@ -58,9 +58,9 @@ the removed count and a review date; warn when many report responses look logged
 
 Delivered:
 - (a) `zapgen.py`: scope from Settings and scope only; `technology.exclude` through
-  `catalog/zap_tech.yaml` (detected = kept; excluded only by an exclusive category or a
+  `catalog/zap/tech.yaml` (detected = kept; excluded only by an exclusive category or a
   `requires` rule; the rest "unknown", kept unless the AI decides); `excludePaths` from
-  katana-crawl + har-browse through `catalog/zap_exclude.yaml`; login from the logged-in
+  katana-crawl + har-browse through `catalog/zap/exclude.yaml`; login from the logged-in
   har-browse capture (credential values replaced by `{%username%}`/`{%password%}`, token-like
   values emptied). Each generation is a proposal (`zap_configs`, per tag) shown as a diff against
   the approved plan or the template; approval records the sha256 the admin saw; download checks
@@ -76,6 +76,8 @@ Delivered:
   false-positive alert, checked by `check_filter`, with hits on the latest report and a review
   date (default 90 days, at most 365; overdue filters leave the plan). CLI: `zap-import-report`.
 - Tests: `tests/test_zap.py` (synthetic evidence and report only).
+- The template and the two tables live together in `catalog/zap/` (`full-auth.yaml`, `tech.yaml`,
+  `exclude.yaml`): they are input the program reads, like the rest of `catalog/`.
 
 Open items:
 - ZAP run as a job (worker, scope check, agreement) - owner decision 1, later.

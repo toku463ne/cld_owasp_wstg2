@@ -43,7 +43,7 @@ def test_a_page_template_selects_the_tests_of_its_routes():
 
 
 def test_catalog_change_selects_catalog_tests():
-    assert "test_catalog.py" in tc.select(["catalog/zap_tech.yaml"])[0]
+    assert "test_catalog.py" in tc.select(["catalog/zap/tech.yaml"])[0]
 
 
 def test_route_marks_drop_section_prefixes():
