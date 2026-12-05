@@ -77,12 +77,14 @@
   <p class="muted small">Another role name (for example <code>manager</code>) is stored in har-browse: start from the
     command line for it, or use the closest role above. One capture per role of the main walk.</p>
   <details class="small">
-    <summary>Attach to your own Chrome (for reCAPTCHA / strict bot checks)</summary>
-    <p class="muted">The launched browser is marked as automated, which bot checks such as reCAPTCHA refuse.
-      Instead start a normal Chrome <b>on the tool's host desktop</b> yourself and let the capture attach to it &mdash;
-      the login then sees an ordinary browser. On that desktop run, for example:</p>
-    <pre class="small">google-chrome --remote-debugging-port=9222 --user-data-dir=$HOME/.wstg-chrome</pre>
-    <p class="muted">then fill in the attach URL below. Leave it empty to launch a browser as usual.</p>
+    <summary>Having trouble logging in? (reCAPTCHA / strict bot checks)</summary>
+    <p class="muted">The browser launched above is marked as automated, which bot checks such as reCAPTCHA refuse.
+      Tick this to open an <b>ordinary Chrome</b> instead (launched without automation flags, with a profile kept
+      between captures), which the capture then attaches to &mdash; the login sees a normal browser.</p>
+    <label><input type="checkbox" name="launch_chrome" value="1"> Open a real Chrome for me (recommended for reCAPTCHA)</label>
+    <p class="muted" style="margin-top:.6em">Advanced: attach to a Chrome you started yourself on the tool's host desktop
+      (<code>google-chrome --remote-debugging-port=9222 --user-data-dir=$HOME/.wstg-chrome</code>) by giving its URL
+      (this takes precedence over the checkbox):</p>
     <label>Attach URL <input name="cdp" size="30" placeholder="http://127.0.0.1:9222"></label>
   </details>
   <div><button>Start capture</button></div>

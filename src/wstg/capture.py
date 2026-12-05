@@ -22,7 +22,6 @@ prints no values).
 
 from __future__ import annotations
 
-import base64
 import json
 import re
 import tempfile
@@ -201,8 +200,9 @@ def _drive(start_url: str, har_path: Path, state_path: Path, *, headless: bool,
 # cannot be bolted onto the tester's already-open context, so the HAR is assembled here from
 # the network events; the DOM snapshots and the storage state are taken the same way as above.
 
-_BODY_TEXT_CAP = 10_000_000     # bytes of a text body kept whole in the HAR
-_BODY_BIN_CAP = 2_000_000       # bytes of a non-text body kept (base64), then cut
+_BODY_TEXT_CAP = 10_000_000       # bytes of one text body kept in the HAR
+HAR_BODY_BUDGET = 20_000_000      # bytes of response text kept across the whole HAR (JSON escaping
+#                                   inflates it, headers add more, and the evidence limit is 45 MB)
 _TEXTY_RE = re.compile(r"(html|json|xml|javascript|ecmascript|css|text/|urlencoded|svg)", re.I)
 
 
@@ -230,10 +230,12 @@ def _headers_array(obj) -> list[dict]:
             return []
 
 
-def _har_entry(response) -> dict:
-    """One HAR 1.2 entry built from a Playwright Response (and its Request). Response bodies
-    are kept as text for the types the analysis reads, else base64 (encoding "base64", which
-    wstg-har decodes), so the stored HAR is what the launch path's recorder would have made."""
+def _har_entry(response, body_budget: dict | None = None) -> dict:
+    """One HAR 1.2 entry built from a Playwright Response (and its Request). Only the response
+    bodies the analysis reads (HTML, JSON, XML, JavaScript, CSS, text) are kept, as text and
+    within `body_budget` (a `{"left": bytes}` the caller shares across the HAR); binary bodies
+    (images, fonts, media) are recorded by size only, so the stored HAR stays under the 45 MB
+    evidence limit while keeping everything wstg-har actually searches."""
     req = response.request
     url = req.url
     req_headers = _headers_array(req)
@@ -262,18 +264,24 @@ def _har_entry(response) -> dict:
     except Exception:   # noqa: BLE001 - redirects and cached/empty responses have no body
         body = b""
     if body:
+        mime = content["mimeType"]
         content["size"] = len(body)
-        if _TEXTY_RE.search(content["mimeType"]) and len(body) <= _BODY_TEXT_CAP:
+        if _TEXTY_RE.search(mime):
             try:
-                content["text"] = body.decode("utf-8")
+                text = body[:_BODY_TEXT_CAP].decode("utf-8")
             except UnicodeDecodeError:
-                content["text"] = base64.b64encode(body).decode("ascii")
-                content["encoding"] = "base64"
+                text = ""
+            left = body_budget["left"] if body_budget is not None else len(text)
+            if text and len(text) <= left:
+                content["text"] = text
+                if body_budget is not None:
+                    body_budget["left"] -= len(text)
+                if len(body) > _BODY_TEXT_CAP:
+                    content["comment"] = f"body cut: first {_BODY_TEXT_CAP} of {len(body)} bytes"
+            elif text:
+                content["comment"] = f"body not included (over the HAR size budget; {len(body)} bytes, {mime})"
         else:
-            content["text"] = base64.b64encode(body[:_BODY_BIN_CAP]).decode("ascii")
-            content["encoding"] = "base64"
-            if len(body) > _BODY_BIN_CAP:
-                content["comment"] = f"body cut: first {_BODY_BIN_CAP} of {len(body)} bytes"
+            content["comment"] = f"body not included ({len(body)} bytes, {mime or 'no type'})"
     return {
         "startedDateTime": dbmod.utcnow(),
         "time": -1,
@@ -297,12 +305,13 @@ def _har_entry(response) -> dict:
 class HarBuilder:
     """Collects a HAR 1.2 log from Playwright network events (the attach path)."""
 
-    def __init__(self):
+    def __init__(self, body_budget: int = HAR_BODY_BUDGET):
         self.entries: list[dict] = []
+        self._budget = {"left": body_budget}
 
     def on_response(self, response) -> None:
         try:
-            self.entries.append(_har_entry(response))
+            self.entries.append(_har_entry(response, self._budget))
         except Exception:   # noqa: BLE001 - one bad response must not stop the recording
             pass
 
@@ -380,6 +389,76 @@ def _drive_cdp(start_url: str, har_path: Path, state_path: Path, *, headless: bo
                 pass
 
 
+CHROME_BINARIES = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome")
+
+
+def find_chrome(explicit: str = "") -> str:
+    """The Chrome/Chromium binary to launch for the attach path, or raise with a clear hint."""
+    import shutil
+    if explicit:
+        p = shutil.which(explicit) or (explicit if Path(explicit).is_file() else "")
+        if not p:
+            raise CaptureError(f"WSTG_CHROME is set to {explicit!r}, which was not found")
+        return p
+    for name in CHROME_BINARIES:
+        p = shutil.which(name)
+        if p:
+            return p
+    raise CaptureError("no Chrome/Chromium found on PATH; install it or set WSTG_CHROME")
+
+
+def _wait_devtools_port(active: Path, proc, timeout: float = 30.0) -> int:
+    """Wait for Chrome to write its chosen debugging port to the DevToolsActivePort file."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            raise CaptureError(f"Chrome exited before it was ready (exit code {proc.returncode})")
+        try:
+            port = int(active.read_text().splitlines()[0])
+            if port > 0:
+                return port
+        except (OSError, ValueError, IndexError):
+            pass
+        time.sleep(0.2)
+    raise CaptureError("Chrome did not open a debugging port within 30 s")
+
+
+def _launch_chrome_and_attach(start_url: str, har_path: Path, state_path: Path, *,
+                              headless: bool = False, on_request, wait=_wait_for_finish,
+                              proxy: str = "", chrome: str = "", profile: str = "") -> None:
+    """Launch an ordinary Chrome ourselves (not through Playwright, so no automation flags and
+    navigator.webdriver stays false) with a debugging port and a persistent profile, wait until
+    it is listening, then attach and record as in `_drive_cdp`. We started it, so we close it on
+    the way out. The persistent profile (WSTG_CHROME_PROFILE) keeps logins between captures."""
+    import subprocess
+    binary = find_chrome(chrome)
+    profile_dir = Path(profile or (Path.home() / ".wstg-chrome"))
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    active = profile_dir / "DevToolsActivePort"
+    active.unlink(missing_ok=True)
+    args = [binary, f"--user-data-dir={profile_dir}", "--remote-debugging-port=0",
+            "--remote-allow-origins=*", "--no-first-run", "--no-default-browser-check"]
+    if proxy:
+        args.append(f"--proxy-server={proxy}")
+    if headless:
+        args.append("--headless=new")
+    print(f"  launching {binary} with a debugging port (profile {profile_dir})", flush=True)
+    proc = subprocess.Popen(args, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        port = _wait_devtools_port(active, proc)
+        print(f"  Chrome is listening on port {port}; attaching", flush=True)
+        _drive_cdp(start_url, har_path, state_path, headless=headless, on_request=on_request,
+                   wait=wait, proxy=proxy, cdp_url=f"http://127.0.0.1:{port}")
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
 def record_session(cfg: Config, db: dbmod.Database, store: evmod.Store, target: tmod.Target, *,
                    role: str = "", actor: str = "cli", headless: bool = False,
                    start_url: str | None = None, drive=_drive) -> dict:
@@ -419,8 +498,17 @@ def record_session(cfg: Config, db: dbmod.Database, store: evmod.Store, target: 
         if out_scope:
             caption += f"; {len(out_scope)} out-of-scope host(s) contacted"
         eid = evidence_for_role(role)
-        har_ver = store.add_file(target, eid, har_path.read_bytes(), har_path.name,
-                                 caption, actor)
+        har_bytes = har_path.read_bytes()
+        if len(har_bytes) > evmod.MAX_FILE_BYTES:
+            # A long walk (above all, the launch path, which embeds image/font/media bodies)
+            # can exceed the evidence limit; slim it (binary bodies dropped, text bodies cut)
+            # rather than fail. Still a loadable HAR for wstg-har.
+            from . import har as harmod
+            slim = harmod.slim(har_path)
+            if slim is not None:
+                har_bytes = slim
+                caption += "; slimmed to fit (binary bodies dropped, text bodies cut)"
+        har_ver = store.add_file(target, eid, har_bytes, har_path.name, caption, actor)
         state_ver = None
         if state_path.is_file() and state_path.stat().st_size:
             state_ver = store.add_file(target, eid, state_path.read_bytes(), state_path.name,

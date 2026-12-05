@@ -109,7 +109,7 @@ def display_env(cfg: Config) -> dict[str, str]:
 
 
 def command(t: tmod.Target, role: str, url: str, stop_file: Path, actor: str = "web",
-            cdp: str = "") -> list[str]:
+            cdp: str = "", launch_chrome: bool = False) -> list[str]:
     exe = Path(sys.executable).with_name("wstg")
     base = [str(exe)] if exe.is_file() else [sys.executable, "-m", "wstg.cli"]
     argv = base + ["capture", t.name, "--stop-file", str(stop_file), "--actor", actor]
@@ -119,11 +119,13 @@ def command(t: tmod.Target, role: str, url: str, stop_file: Path, actor: str = "
         argv += ["--url", url]
     if cdp:
         argv += ["--cdp", cdp]
+    elif launch_chrome:
+        argv += ["--launch-chrome"]
     return argv
 
 
 def start(cfg: Config, t: tmod.Target, *, role: str, url: str, actor: str, cdp: str = "",
-          popen=subprocess.Popen) -> dict:
+          launch_chrome: bool = False, popen=subprocess.Popen) -> dict:
     """Start the capture process; refuses while one runs for this target."""
     cur = status(cfg, t)
     if cur and cur["running"]:
@@ -137,9 +139,10 @@ def start(cfg: Config, t: tmod.Target, *, role: str, url: str, actor: str, cdp: 
     with open(log, "w") as fh:
         fh.write(f"# started {dbmod.utcnow()} by {actor} on display {env['DISPLAY']}\n")
         fh.flush()
-        proc = popen(command(t, role, url, stop, actor, cdp), stdin=subprocess.DEVNULL, stdout=fh,
-                     stderr=subprocess.STDOUT, env=env, start_new_session=True, close_fds=True)
-    st = {"pid": proc.pid, "role": role, "url": url, "actor": actor, "cdp": cdp, "started": dbmod.utcnow(),
+        proc = popen(command(t, role, url, stop, actor, cdp, launch_chrome), stdin=subprocess.DEVNULL,
+                     stdout=fh, stderr=subprocess.STDOUT, env=env, start_new_session=True, close_fds=True)
+    st = {"pid": proc.pid, "role": role, "url": url, "actor": actor, "cdp": cdp,
+          "launch_chrome": launch_chrome, "started": dbmod.utcnow(),
           "started_ts": time.time(), "display": env["DISPLAY"]}
     (d / "state.json").write_text(json.dumps(st))
     return st

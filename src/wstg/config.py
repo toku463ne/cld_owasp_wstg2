@@ -26,6 +26,10 @@ repository. Explicit environment variables win over the file.
     WSTG_JOB_STALE_SECONDS  a running job without a heartbeat for this long is marked
                             interrupted (default 120)
     WSTG_CAPTURE_DISPLAY    X display the browser of a capture started from the web opens
+    WSTG_CHROME             Chrome/Chromium binary for a capture that launches its own browser
+                            to attach to (default: google-chrome/chromium found on PATH)
+    WSTG_CHROME_PROFILE     user-data-dir for that browser, kept between captures so logins
+                            persist and bot checks see a warmed profile (default $HOME/.wstg-chrome)
                             on (the Kali desktop); default the app's DISPLAY, else :0
     WSTG_WEB_PORT           nginx port (default 8083); read by scripts/setup-kali.sh,
                             not by the app
@@ -140,6 +144,8 @@ class Config:
     pause: int = 0
     job_stale_seconds: int = 120
     capture_display: str = ""
+    chrome: str = ""
+    chrome_profile: str = ""
     vertex_project: str = ""
     vertex_location: str = DEFAULT_VERTEX_LOCATION
     vertex_model: str = DEFAULT_VERTEX_MODEL
@@ -251,6 +257,8 @@ def load(env: dict[str, str] | None = None, check_repo: bool = True) -> Config:
         pause=_int(env, "WSTG_PAUSE", 0),
         job_stale_seconds=_int(env, "WSTG_JOB_STALE_SECONDS", 120),
         capture_display=env.get("WSTG_CAPTURE_DISPLAY", "").strip(),
+        chrome=env.get("WSTG_CHROME", "").strip(),
+        chrome_profile=env.get("WSTG_CHROME_PROFILE", "").strip(),
         vertex_project=env.get("WSTG_VERTEX_PROJECT", "").strip(),
         vertex_location=env.get("WSTG_VERTEX_LOCATION", "").strip() or DEFAULT_VERTEX_LOCATION,
         vertex_model=env.get("WSTG_VERTEX_MODEL", "").strip() or DEFAULT_VERTEX_MODEL,

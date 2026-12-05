@@ -33,8 +33,8 @@ def sleeper(monkeypatch):
     """crun.start runs `sleep` instead of wstg capture; records the real command."""
     seen = []
 
-    def command(t, role, url, stop, actor="web", cdp=""):
-        seen.append(REAL_COMMAND(t, role, url, stop, actor, cdp))
+    def command(t, role, url, stop, actor="web", cdp="", launch_chrome=False):
+        seen.append(REAL_COMMAND(t, role, url, stop, actor, cdp, launch_chrome))
         return ["sleep", "30"]
     monkeypatch.setattr(crun, "command", command)
     return seen
@@ -156,3 +156,18 @@ def test_web_capture_start_rejects_a_bad_cdp_url(admin_client, cfg, site, monkey
     monkeypatch.setattr(crun, "start", lambda *a, **k: called.append(1) or {"pid": 1})
     post(admin_client, "/t/www.example.com/tools/capture/start", role="user", cdp="javascript:alert(1)")
     assert not called                       # the invalid attach URL is refused before starting
+
+
+def test_command_includes_launch_chrome(site, tmp_path):
+    argv = crun.command(site, "user", "", tmp_path / "stop", "web", "", launch_chrome=True)
+    assert "--launch-chrome" in argv
+    # an explicit attach URL takes precedence over the launch flag
+    argv2 = crun.command(site, "user", "", tmp_path / "stop", "web", "http://127.0.0.1:9222", True)
+    assert "--cdp" in argv2 and "--launch-chrome" not in argv2
+
+
+def test_web_capture_start_passes_launch_chrome(admin_client, cfg, site, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(crun, "start", lambda cfg, t, **kw: seen.update(kw) or {"pid": 1})
+    post(admin_client, "/t/www.example.com/tools/capture/start", role="user", launch_chrome="1")
+    assert seen.get("launch_chrome") is True and not seen.get("cdp")

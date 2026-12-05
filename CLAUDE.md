@@ -150,10 +150,12 @@ uv run wstg tag-set TARGET NAME --evidence ID [--version N] [--remove] | --lates
                                           # put a tag on a version, take it off, or tag every current latest version
 uv run wstg compare TARGET TAG1 TAG2 [--with TARGET2] [--format md|json] [--out FILE]
                                           # compare one web server under two conditions (TAG1 on TARGET = reference; a tag of '-' = no tag; --with = the other side is a second host name/target)
-uv run wstg capture TARGET [--role NAME] [--url URL] [--headless] [--cdp URL] [--stop-file F]
+uv run wstg capture TARGET [--role NAME] [--url URL] [--headless] [--launch-chrome | --cdp URL] [--stop-file F]
                                           # record a browsing session as a HAR + DOM snapshots after JavaScript (headful Chromium, Playwright)
-                                          # --cdp http://127.0.0.1:9222 attaches to a Chrome the tester started with --remote-debugging-port instead of launching one, so bot checks (reCAPTCHA) see an ordinary browser; the HAR is built from the browser's network events (Playwright's recorder cannot attach to an existing context), DOM and storage state as usual
-                                          # web: Tools tab > Browser capture starts it with --stop-file (Stop and save / Discard); the form's "Attach to your own Chrome" box sets --cdp
+                                          # --launch-chrome: open an ordinary Chrome ourselves (NOT via Playwright, so no --enable-automation and navigator.webdriver stays false) with a debug port (--remote-debugging-port=0, port read from the profile's DevToolsActivePort) and a persistent profile (WSTG_CHROME/WSTG_CHROME_PROFILE, default $HOME/.wstg-chrome), wait until it listens, then attach -- gets past reCAPTCHA without the tester starting Chrome by hand; we started it so we close it on finish
+                                          # --cdp http://127.0.0.1:9222: attach to a Chrome the tester started themselves (left running on finish); same reCAPTCHA-avoidance, for a browser we did not launch
+                                          # either attach path builds the HAR from the browser's network events (Playwright's recorder cannot attach to an existing context; only the bodies the analysis reads are kept, binary bodies by size only, within a ~20 MB budget); DOM and storage state as usual
+                                          # web: Tools tab > Browser capture starts it with --stop-file (Stop and save / Discard); the "Having trouble logging in?" box sets --launch-chrome (checkbox) or --cdp (advanced URL)
                                           # every ai-* command below takes --tag NAME: select that tag first (its evidence, verdicts and _ai folder)
 uv run wstg ai-prompts TARGET [--test WSTG-..] [--evidence complete|any|all] [--existing skip|overwrite]
                                           # save AI prompts to <evidence>/TARGET/_ai/prompts

@@ -419,6 +419,9 @@ def cmd_capture(args) -> int:
     base_drive = capmod._drive
     if args.cdp:
         base_drive = functools.partial(capmod._drive_cdp, cdp_url=args.cdp)
+    elif args.launch_chrome:
+        base_drive = functools.partial(capmod._launch_chrome_and_attach,
+                                       chrome=r.cfg.chrome, profile=r.cfg.chrome_profile)
     drive = base_drive
     actor = "cli"
     if args.stop_file:
@@ -815,6 +818,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--cdp", default="",
                    help="attach to a Chrome the tester started with --remote-debugging-port instead of "
                         "launching one (so bot checks see an ordinary browser), e.g. http://127.0.0.1:9222")
+    s.add_argument("--launch-chrome", action="store_true",
+                   help="launch an ordinary Chrome (not through Playwright, so no automation flags) with a "
+                        "debugging port and a persistent profile, then attach to it; gets past reCAPTCHA "
+                        "without the tester starting Chrome by hand (WSTG_CHROME, WSTG_CHROME_PROFILE)")
     s.add_argument("--stop-file", default=None,
                    help="finish when this file appears (instead of Enter); content 'discard' stores nothing")
     s.add_argument("--actor", default="", help=argparse.SUPPRESS)

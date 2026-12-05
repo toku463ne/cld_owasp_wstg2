@@ -175,7 +175,7 @@ def test_har_builder_makes_a_loadable_har(tmp_path):
     b.on_response(_FakeResp(req, 200,
                             [("Content-Type", "text/html"), ("Set-Cookie", "SID=new; HttpOnly")],
                             body=b"<html>hi</html>"))
-    # a binary response is kept base64 (encoding the analysis decodes)
+    # a binary response is recorded by size only (no body stored, to keep the HAR small)
     img = _FakeReq("GET", "https://www.example.com/a.png", [])
     b.on_response(_FakeResp(img, 200, [("Content-Type", "image/png")], body=b"\x89PNG\x00\x01"))
     # a redirect, whose body is unavailable, must not break recording
@@ -192,14 +192,52 @@ def test_har_builder_makes_a_loadable_har(tmp_path):
     assert e0["request"]["postData"]["text"] == "user=alice&pw=x"
     assert harmod._body_text(e0["response"]) == "<html>hi</html>"      # text kept, searchable
     assert harmod._set_cookies(e0) == [("SID", ["httponly"])]          # Set-Cookie survives
-    assert entries[1]["response"]["content"]["encoding"] == "base64"   # binary kept base64
+    png = entries[1]["response"]["content"]
+    assert "text" not in png and png["size"] == 6 and "body not included" in png["comment"]
     assert entries[2]["response"]["redirectURL"] == "https://www.example.com/new"
+
+
+def test_har_builder_keeps_the_har_under_its_body_budget(tmp_path):
+    """Text bodies are kept only up to the shared budget; the rest are recorded by size, so a
+    long logged-in walk cannot push the HAR past the evidence limit."""
+    from wstg import har as harmod
+    b = cap.HarBuilder(body_budget=5)                 # tiny budget for the test
+    req = _FakeReq("GET", "https://www.example.com/a.js", [])
+    b.on_response(_FakeResp(req, 200, [("Content-Type", "application/javascript")], body=b"abc"))
+    b.on_response(_FakeResp(req, 200, [("Content-Type", "application/javascript")], body=b"defghij"))
+    har = tmp_path / "s.har"
+    b.write(har)
+    e = harmod._load(har)
+    assert harmod._body_text(e[0]["response"]) == "abc"           # within budget: kept
+    assert "text" not in e[1]["response"]["content"]              # over budget: dropped
+    assert "over the HAR size budget" in e[1]["response"]["content"]["comment"]
 
 
 def test_har_builder_writes_nothing_when_no_traffic(tmp_path):
     har = tmp_path / "s.har"
     assert cap.HarBuilder().write(har) is False
     assert not har.exists()
+
+
+def test_capture_slims_a_har_that_is_over_the_evidence_limit(cfg, db, store, site, monkeypatch):
+    """A HAR above the evidence limit (e.g. a launch capture full of image bodies) is slimmed
+    to fit rather than failing to store; it stays a loadable HAR."""
+    from wstg import har as harmod
+    monkeypatch.setattr(evmod, "MAX_FILE_BYTES", 4000)
+    big = "A" * 6000                                   # a base64 image body, dropped by slim
+
+    def drive(url, har_path, state_path, *, headless, on_request, proxy=""):
+        on_request(url)
+        har_path.write_text(json.dumps(_har([
+            {"request": {"method": "GET", "url": url + "a.png", "headers": []},
+             "response": {"status": 200, "headers": [{"name": "Content-Type", "value": "image/png"}],
+                          "content": {"size": 4500, "mimeType": "image/png", "text": big, "encoding": "base64"}}},
+        ])))
+    res = cap.record_session(cfg, db, store, site, role="user", drive=drive)
+    ver = store.load("www.example.com", "har-browse")
+    har_item = next(i for i in ver.items if i.file.endswith(".har"))
+    assert har_item.size <= 4000                        # stored within the limit
+    assert harmod._load(ver.path / har_item.file) is not None   # still a loadable HAR
 
 
 def test_cli_capture_cdp_attaches_instead_of_launching(cfg, db, site, monkeypatch):
@@ -221,3 +259,80 @@ def test_cli_capture_cdp_attaches_instead_of_launching(cfg, db, site, monkeypatc
     assert rc == 0
     assert seen["cdp_url"] == "http://127.0.0.1:9222"
     assert evmod.Store(cfg, db).load("www.example.com", "har-browse") is not None
+
+
+# ---- launch-and-attach: the tool opens an ordinary Chrome itself, then attaches ------
+
+def test_find_chrome_picks_a_binary_or_explains(monkeypatch):
+    import shutil
+    monkeypatch.setattr(shutil, "which", lambda n: "/usr/bin/" + n if n == "google-chrome" else None)
+    assert cap.find_chrome() == "/usr/bin/google-chrome"
+    monkeypatch.setattr(shutil, "which", lambda n: None)
+    with pytest.raises(cap.CaptureError, match="no Chrome"):
+        cap.find_chrome()
+    with pytest.raises(cap.CaptureError, match="WSTG_CHROME"):
+        cap.find_chrome("/no/such/chrome")
+
+
+def test_wait_devtools_port_reads_the_chosen_port(tmp_path):
+    active = tmp_path / "DevToolsActivePort"
+    active.write_text("45123\n/devtools/browser/abc\n")
+
+    class Proc:
+        def poll(self):
+            return None
+    assert cap._wait_devtools_port(active, Proc(), timeout=1) == 45123
+
+
+def test_wait_devtools_port_fails_if_chrome_exits(tmp_path):
+    class Proc:
+        returncode = 3
+
+        def poll(self):
+            return 3
+    with pytest.raises(cap.CaptureError, match="exited before"):
+        cap._wait_devtools_port(tmp_path / "none", Proc(), timeout=1)
+
+
+def test_launch_chrome_and_attach_launches_waits_attaches_and_closes(tmp_path, monkeypatch):
+    """The driver finds Chrome, launches it with a debug port + persistent profile, waits for
+    the DevToolsActivePort, attaches to that port, and terminates the Chrome it started."""
+    import subprocess
+    monkeypatch.setattr(cap, "find_chrome", lambda explicit="": "/usr/bin/chromium")
+    profile = tmp_path / "prof"
+    launched = {}
+
+    class FakeProc:
+        def __init__(self, args):
+            launched["args"] = args
+            # Chrome writes the port it chose into the profile's DevToolsActivePort file.
+            (profile / "DevToolsActivePort").write_text("51777\n/devtools/browser/x\n")
+            self._alive = True
+
+        def poll(self):
+            return None if self._alive else 0
+
+        def terminate(self):
+            self._alive = False
+            launched["terminated"] = True
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: FakeProc(args))
+    seen = {}
+
+    def fake_cdp(start_url, har_path, state_path, *, headless=False, on_request, wait=None,
+                proxy="", cdp_url):
+        seen["cdp_url"] = cdp_url
+        on_request(start_url)
+        har_path.write_text("{}")
+    monkeypatch.setattr(cap, "_drive_cdp", fake_cdp)
+
+    cap._launch_chrome_and_attach("https://www.example.com/", tmp_path / "s.har", tmp_path / "st.json",
+                                  on_request=lambda u: None, wait=lambda: None, profile=str(profile))
+    assert f"--user-data-dir={profile}" in launched["args"]
+    assert "--remote-debugging-port=0" in launched["args"]
+    assert "--enable-automation" not in launched["args"]       # ordinary browser, no automation flag
+    assert seen["cdp_url"] == "http://127.0.0.1:51777"          # attached to the port Chrome chose
+    assert launched.get("terminated")                          # we started it, so we close it
