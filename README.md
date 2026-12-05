@@ -338,7 +338,7 @@ uv run wstg capture TARGET [--role NAME] [--url URL]     # record a browsing ses
                                                          #   by default opens an ordinary Chrome (no automation flags, a per-target profile) and attaches, so reCAPTCHA / bot
                                                          #   checks see a normal browser (WSTG_CHROME / WSTG_CHROME_PROFILE); falls back to the built-in browser if no Chrome is installed
                                                          #   from the web: Tools tab > Browser capture (WSTG_CAPTURE_DISPLAY, default :0)
-uv run wstg capture TARGET [--role R] --warm-up          # first time for a role: open that profile (no recording) to sign in to Google + the target and browse a little, then close it; reCAPTCHA refuses a brand-new profile but passes a warmed one (kept between captures). Web: the "Warm up / sign in" button
+                                                         # first time for a role the capture auto-warms: a Chrome window opens with no recording to sign in to Google + the target; close it and recording starts (reCAPTCHA refuses a brand-new profile, passes a warmed one). --warm-up warms only; --no-warm-up skips it
 uv run wstg capture TARGET --no-launch-chrome            # use the built-in automated browser instead (clean and isolated; strict bot checks may refuse the login)
 uv run wstg capture TARGET --cdp http://127.0.0.1:9222   # or attach to a Chrome you started yourself (chrome --remote-debugging-port=9222 --user-data-dir=DIR), e.g. on another host
 uv run wstg-replay request.txt [-p name=value] [-H 'Name: value'] [--curl|--python]   # replay a request copied from Burp (also on the Tools tab)

@@ -79,19 +79,16 @@
   <p class="muted small">This opens an <b>ordinary Chrome</b> (no automation flags, with a profile kept between
     captures per target <b>and role</b>) and records it, so logins behind reCAPTCHA / bot checks go through. If no
     Chrome is installed on the tool's host it falls back to the built-in browser.</p>
-  <p class="muted small"><b>First time for a role?</b> A brand-new profile often fails reCAPTCHA. Press
-    <b>Warm up / sign in</b> first (with the role selected above): it opens that role's profile with no recording so
-    you can sign in to Google and the target and browse a little; close the window, then Start capture. The profile
-    is kept, so you only warm each role once.</p>
+  <p class="muted small"><b>First time for a role?</b> A brand-new profile often fails reCAPTCHA, so the capture
+    warms it automatically: a Chrome window opens first with <b>no recording</b> &mdash; sign in to Google and the
+    target and browse a little, then <b>close that window</b> and recording begins. The profile is kept, so this
+    only happens the first time for each role.</p>
   <details class="small">
     <summary>Browser options</summary>
     <label><input type="checkbox" name="builtin" value="1"> Use the built-in browser instead (a clean, isolated
-      browser; strict bot checks may refuse the login)</label>
+      browser; strict bot checks may refuse the login; no warm-up)</label>
   </details>
-  <div>
-    <button formaction="{{ url_for('tool_capture_warmup', name=target.name) }}">Warm up / sign in</button>
-    <button>Start capture</button>
-  </div>
+  <div><button>Start capture</button></div>
 </form>
 {% endif %}
 {% endif %}

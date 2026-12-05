@@ -431,12 +431,13 @@ def cmd_capture(args) -> int:
             if args.stop_file:
                 from . import capture_run
                 wait = capture_run.wait_for_stop_file(Path(args.stop_file))
-            capmod.warm_up_profile(r.cfg.chrome, profile, url, wait=wait)
+            capmod.warm_up_profile(r.cfg.chrome, profile, url, proxy=r.cfg.http_proxy, wait=wait)
         except (capmod.CaptureError, tmod.TargetError) as e:
             raise config.ConfigError(str(e)) from None
         print(f"warmed the capture profile for {t.name}"
               + (f" (role {args.role})" if args.role else "") + f": {profile}")
         return 0
+    profile = ""
     if args.cdp:
         base_drive = functools.partial(capmod._drive_cdp, cdp_url=args.cdp)
     elif args.no_launch_chrome:
@@ -444,8 +445,20 @@ def cmd_capture(args) -> int:
     else:
         # Default: launch a real Chrome and attach (past reCAPTCHA), per-target+role profile,
         # falling back to the built-in browser when no Chrome is installed.
-        base_drive = functools.partial(capmod._launch_or_fallback, chrome=r.cfg.chrome,
-                                       profile=capmod.profile_for(r.cfg, t, args.role or ""))
+        profile = capmod.profile_for(r.cfg, t, args.role or "")
+        base_drive = functools.partial(capmod._launch_or_fallback, chrome=r.cfg.chrome, profile=profile)
+    # A brand-new profile fails reCAPTCHA, so when it is cold, open it once (no recording) for the
+    # tester to sign in and warm it, then record - one button, warm-up only when it is needed.
+    if profile and not args.no_warm_up and not capmod.profile_warmed(profile):
+        try:
+            scope = tmod.get_scope(r.db, t)
+            if not tmod.scope_problems(scope) and capmod.find_chrome(r.cfg.chrome):
+                url = capmod._start_url(t, scope, args.url)
+                print("  new profile for this role: warming it up first "
+                      "(sign in to Google and the target, then CLOSE the window to start recording)", flush=True)
+                capmod.warm_up_profile(r.cfg.chrome, profile, url, proxy=r.cfg.http_proxy, wait=None)
+        except (capmod.CaptureError, tmod.TargetError):
+            pass                            # no Chrome, or scope not ready: let the capture handle it
     drive = base_drive
     actor = "cli"
     if args.stop_file:
@@ -852,6 +865,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--warm-up", action="store_true",
                    help="just open the per-target+role Chrome profile so the tester can sign in and build the "
                         "history/cookies reCAPTCHA wants, then close it; no recording. Later captures reuse it warm")
+    s.add_argument("--no-warm-up", action="store_true",
+                   help="skip the automatic warm-up of a brand-new profile before recording")
     s.add_argument("--stop-file", default=None,
                    help="finish when this file appears (instead of Enter); content 'discard' stores nothing")
     s.add_argument("--actor", default="", help=argparse.SUPPRESS)

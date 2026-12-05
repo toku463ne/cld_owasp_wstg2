@@ -346,31 +346,6 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             flash(f"Not started: {e}")
         return redirect(url_for("tool_capture", name=t.name))
 
-    @app.post("/t/<name>/tools/capture/warmup")
-    @admin_required
-    def tool_capture_warmup(name: str):
-        t = load_target(name)
-        role = request.form.get("role", "").strip()
-        url = request.form.get("url", "").strip()
-        try:
-            if role and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}", role):
-                raise crun.CaptureRunError("a role is letters, digits, '-' and '_' (for example user, admin, logout)")
-            if t.type != "fqdn":
-                raise crun.CaptureRunError("a browser capture needs an FQDN target")
-            scope = tmod.get_scope(db, t)
-            probs = tmod.scope_problems(scope)
-            if probs:
-                raise crun.CaptureRunError("the scope record does not allow it: " + "; ".join(probs))
-            capmod._start_url(t, scope, url or None)
-            crun.start(cfg, t, role=role, url=url, warm_up=True, actor=g.user["username"])
-            with db.tx() as conn:
-                db.audit(conn, g.user["username"], "tool.capture.warmup", target=t.name, role=role)
-            flash("Warm-up started: an ordinary Chrome opens on the tool's host. Sign in (Google and the "
-                  "target) and browse a little, then close the window (or press Stop). Then start the capture.")
-        except (crun.CaptureRunError, capmod.CaptureError, tmod.TargetError, tmod.ScopeError, OSError) as e:
-            flash(f"Not started: {e}")
-        return redirect(url_for("tool_capture", name=t.name))
-
     @app.post("/t/<name>/tools/capture/stop")
     @admin_required
     def tool_capture_stop(name: str):

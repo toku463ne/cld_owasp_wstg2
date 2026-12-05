@@ -422,10 +422,75 @@ def test_cli_capture_warm_up_opens_the_role_profile_and_records_nothing(cfg, db,
     monkeypatch.setattr(cli, "_cfg", lambda: cfg)
     seen = {}
     monkeypatch.setattr(cap, "warm_up_profile",
-                        lambda chrome, profile, url, wait=None: seen.update(profile=profile, url=url))
+                        lambda chrome, profile, url, proxy="", wait=None: seen.update(profile=profile, url=url))
     recorded = []
     monkeypatch.setattr(cap, "record_session", lambda *a, **k: recorded.append(1))
     rc = cli.main(["capture", "www.example.com", "--role", "user", "--warm-up"])
     assert rc == 0
     assert seen["profile"].endswith("/www.example.com-user")      # the role's own profile
     assert not recorded                                           # warm-up records nothing
+
+
+def _record_result():
+    return {"evidence": "har-browse", "har_file": "x.har", "har_version": 1, "state_file": None,
+            "dom_file": None, "version": 1, "in_scope_hosts": [], "out_of_scope_hosts": []}
+
+
+def test_profile_warmed_marker_roundtrip(tmp_path):
+    p = tmp_path / "prof"
+    assert not cap.profile_warmed(str(p))
+    cap.mark_warmed(str(p))
+    assert cap.profile_warmed(str(p))
+
+
+def test_cli_capture_auto_warms_a_cold_profile_then_records(cfg, db, site, monkeypatch):
+    """One button: a cold profile is warmed first (no recording), a warm one is not, and
+    --no-warm-up skips it; the capture records in every case."""
+    from wstg import cli
+    monkeypatch.setattr(cli, "_cfg", lambda: cfg)
+    monkeypatch.setattr(cap, "find_chrome", lambda explicit="": "/usr/bin/chromium")
+    warmed, recorded = [], []
+    monkeypatch.setattr(cap, "warm_up_profile",
+                        lambda chrome, profile, url, proxy="", wait=None: warmed.append(profile))
+    monkeypatch.setattr(cap, "record_session", lambda *a, **k: recorded.append(1) or _record_result())
+
+    monkeypatch.setattr(cap, "profile_warmed", lambda p: False)       # cold -> warm, then record
+    cli.main(["capture", "www.example.com", "--role", "user"])
+    assert warmed and warmed[0].endswith("/www.example.com-user") and recorded
+
+    warmed.clear(); recorded.clear()
+    monkeypatch.setattr(cap, "profile_warmed", lambda p: True)        # warm -> no warm-up
+    cli.main(["capture", "www.example.com", "--role", "user"])
+    assert not warmed and recorded
+
+    warmed.clear(); recorded.clear()
+    monkeypatch.setattr(cap, "profile_warmed", lambda p: False)       # --no-warm-up -> skip
+    cli.main(["capture", "www.example.com", "--role", "user", "--no-warm-up"])
+    assert not warmed and recorded
+
+
+def test_cli_capture_warm_up_passes_the_proxy(tmp_path):
+    """The warm-up browser must use the same proxy as the capture, or a proxied target is
+    unreachable (ERR_CONNECTION_TIMED_OUT)."""
+    import subprocess
+    seen = {}
+
+    class FakeProc:
+        def __init__(self, args):
+            seen["args"] = args
+
+        def wait(self, timeout=None):
+            return 0
+    import wstg.capture as capmod
+    orig_find = capmod.find_chrome
+    try:
+        capmod.find_chrome = lambda explicit="": "/usr/bin/chromium"
+        _orig_popen = subprocess.Popen
+        subprocess.Popen = lambda args, **kw: FakeProc(args)
+        cap.warm_up_profile("/usr/bin/chromium", str(tmp_path / "prof"),
+                            "https://www.example.com/", proxy="http://127.0.0.1:8080")
+    finally:
+        capmod.find_chrome = orig_find
+        subprocess.Popen = _orig_popen
+    assert "--proxy-server=http://127.0.0.1:8080" in seen["args"]
+    assert cap.profile_warmed(str(tmp_path / "prof"))                 # warm-up marks the profile
