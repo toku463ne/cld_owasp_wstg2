@@ -326,6 +326,20 @@ class HarBuilder:
         return True
 
 
+def _bypass_proxy_for_loopback() -> None:
+    """Keep the CDP endpoint (a loopback debug port) out of any configured HTTP proxy. Without
+    this, when http_proxy/https_proxy is set, Playwright sends its discovery request
+    `GET http://127.0.0.1:PORT/json/version` through the proxy, which cannot reach loopback and
+    answers 503 - so the capture never attaches."""
+    import os
+    for key in ("no_proxy", "NO_PROXY"):
+        parts = [p.strip() for p in os.environ.get(key, "").split(",") if p.strip()]
+        for host in ("127.0.0.1", "localhost", "::1"):
+            if host not in parts:
+                parts.append(host)
+        os.environ[key] = ",".join(parts)
+
+
 def _drive_cdp(start_url: str, har_path: Path, state_path: Path, *, headless: bool = False,
                on_request, wait=_wait_for_finish, proxy: str = "", cdp_url: str) -> None:
     """Attach to the tester's own Chrome over CDP and record there.
@@ -333,6 +347,7 @@ def _drive_cdp(start_url: str, har_path: Path, state_path: Path, *, headless: bo
     `headless` and `proxy` are ignored (the attached browser is the tester's, already headful
     and with its own proxy); they are accepted so this has the same shape as `_drive`.
     """
+    _bypass_proxy_for_loopback()
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as e:

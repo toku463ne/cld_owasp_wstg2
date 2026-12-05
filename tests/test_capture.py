@@ -371,3 +371,17 @@ def test_launch_or_fallback_launches_chrome_when_present(tmp_path, monkeypatch):
     cap._launch_or_fallback("https://www.example.com/", tmp_path / "s.har", tmp_path / "st.json",
                             on_request=lambda u: None, wait=lambda: None, profile=str(tmp_path / "p"))
     assert used == {"launched": True}
+
+
+def test_bypass_proxy_for_loopback_keeps_the_debug_port_off_the_proxy(monkeypatch):
+    """With http_proxy set, the loopback debug port must be added to no_proxy, or Playwright's
+    CDP discovery goes through the proxy and the attach fails (503 / connection refused)."""
+    import os
+    monkeypatch.setenv("http_proxy", "http://proxy:3128")
+    monkeypatch.setenv("no_proxy", "example.com")
+    monkeypatch.setenv("NO_PROXY", "example.com")
+    cap._bypass_proxy_for_loopback()
+    for key in ("no_proxy", "NO_PROXY"):
+        parts = os.environ[key].split(",")
+        assert "127.0.0.1" in parts and "localhost" in parts and "::1" in parts
+        assert "example.com" in parts          # anything already there is kept
