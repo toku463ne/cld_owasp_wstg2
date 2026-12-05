@@ -127,3 +127,7 @@ pre.replay-out { max-width: 1000px; max-height: 480px; overflow: auto; white-spa
 .tags-cell button { padding: 1px 6px; font-size: 12px; }
 button.linklike { background: none; border: none; padding: 0 0 0 2px; color: var(--muted); cursor: pointer; }
 button.linklike:hover { color: var(--bad); }
+pre.diff { max-height: 32em; overflow: auto; }
+pre.diff .d-add { color: #1a7f37; background: #e6ffec; }
+pre.diff .d-del { color: #b42318; background: #ffebe9; }
+pre.diff .d-hunk, pre.diff .d-head { color: var(--muted); }

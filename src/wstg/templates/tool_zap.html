@@ -1,0 +1,166 @@
+{% extends "target_base.html" %}
+{% block content %}
+<h3><a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> › ZAP plan</h3>
+<p class="muted">Builds an OWASP ZAP Automation Framework plan from the evidence already collected, for the selected
+  tag (<b>{{ tag or 'no tag' }}</b>). The scope comes from <a href="{{ url_for('target_settings', name=target.name) }}">Settings
+  and scope</a> only; technologies, exclusions and the login come from the evidence; the AI only answers questions in
+  JSON and never writes the YAML. The plan is a <b>proposal</b> until an admin approves it after reading the diff, and
+  only the approved plan can be downloaded. ZAP's active scan sends attack traffic: run it only by agreement, at an agreed
+  time. Template: <code>{{ template }}</code>.</p>
+
+{% if problem %}<div class="warnbox">Cannot build a plan: {{ problem }}.</div>{% endif %}
+
+<h4 id="plan">1. Plan</h4>
+{% if approved %}
+<div class="okbox">Approved plan #{{ approved.id }} · {{ approved.approved_at }} by {{ approved.approved_by }} ·
+  sha256 <code>{{ approved.sha256[:12] }}</code> ·
+  <a href="{{ url_for('tool_zap_download', name=target.name) }}">Download the approved YAML</a></div>
+{% else %}
+<p class="muted">No approved plan for this tag yet: nothing can be downloaded.</p>
+{% endif %}
+
+{% if can_write and not problem %}
+<form method="post" class="inline" action="{{ url_for('tool_zap_generate', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button>Generate a proposal from the evidence</button></form>
+{% endif %}
+
+{% if proposed %}
+{% set d = proposed.plan.draft %}
+<p>Proposal #{{ proposed.id }} · {{ proposed.created_at }} by {{ proposed.created_by }} · sha256
+  <code>{{ proposed.sha256[:12] }}</code> · compared with {{ diff_label }}</p>
+{% for w in d.auth.warnings %}<div class="warnbox">Login: {{ w }}</div>{% endfor %}
+{% if d.notes %}<p class="muted small">Not used: {{ d.notes | join('; ') }}.</p>{% endif %}
+
+<details open><summary>Diff ({{ diff_lines | length }} lines)</summary>
+<pre class="diff">{% for kind, line in diff_lines %}<span class="d-{{ kind }}">{{ line }}</span>
+{% endfor %}{% if not diff_lines %}(no change){% endif %}</pre>
+</details>
+
+<details><summary>Where each part comes from</summary>
+<table class="small">
+  <tr><th>Part</th><th>Value</th><th>From</th></tr>
+  {% for s in proposed.plan.sources %}<tr><td class="nowrap">{{ s.part }}</td><td><code>{{ s.value }}</code></td><td>{{ s.from }}</td></tr>{% endfor %}
+</table>
+</details>
+
+{% if can_write %}
+<form method="post" action="{{ url_for('tool_zap_approve', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="config" value="{{ proposed.id }}">
+  <input type="hidden" name="sha256" value="{{ proposed.sha256 }}">
+  <button data-confirm="Approve proposal #{{ proposed.id }}? It replaces the approved plan of this tag and can then be downloaded.">Approve this proposal</button>
+</form>
+{% endif %}
+{% endif %}
+
+<h4 id="ai">2. AI decisions (optional)</h4>
+<p class="muted small">The AI chooses, among what the evidence offered, more URLs to exclude, the logged-in / logged-out
+  markers, and the technologies the evidence did not settle. Every value is checked against the offer; the answer is
+  merged into the next proposal, where the diff shows it. The prompt carries URLs and page texts of the target: give it
+  only to an AI the engagement allows.</p>
+{% if not problem %}<p><a href="{{ url_for('tool_zap', name=target.name, prompt='plan') }}#ai">Show the plan prompt</a></p>{% endif %}
+{% if prompt_error %}<div class="warnbox">{{ prompt_error }}</div>{% endif %}
+{% if prompt %}
+<div class="cmd"><pre id="zap-plan-prompt">{{ prompt }}</pre><button type="button" data-copy="#zap-plan-prompt">Copy</button></div>
+{% endif %}
+{% if plan_answer %}
+<p class="small">Saved AI answer ({{ plan_answer.saved_at }}, {{ plan_answer.saved_by }}): {{ plan_answer.exclude_urls | length }} URL(s),
+  {{ plan_answer.technology | length }} technology decision(s){% if plan_answer.rejected %}, {{ plan_answer.rejected | length }} rejected{% endif %}.
+  {{ plan_answer.summary }}</p>
+{% endif %}
+{% if can_write and not problem %}
+<form method="post" class="stack" action="{{ url_for('tool_zap_ai_plan', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Paste the AI's answer (the ```json block)<textarea name="answer" rows="5"></textarea></label>
+  <p><button>Save the answer</button>
+  {% if plan_answer %}<button name="clear" value="1">Remove the saved answer</button>{% endif %}</p>
+</form>
+{% endif %}
+
+<h4 id="report">3. ZAP report</h4>
+<p class="muted small">Import the JSON report of the run (template <code>traditional-json-plus</code>, so the responses are
+  included and the login state can be checked). It is kept as a version of
+  <a href="{{ url_for('evidence_page', name=target.name, eid='zap-report') }}">zap-report</a>, and each alert is linked to
+  the WSTG tests named in its WSTG tags. A ZAP alert is material for the judge, never a pass.</p>
+{% if can_write %}
+<form method="post" enctype="multipart/form-data" class="inline" action="{{ url_for('tool_zap_report', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="file" name="report" accept=".json,application/json"> <button>Import report</button></form>
+{% endif %}
+
+{% if report %}
+<p>Report #{{ report.id }} · {{ report.file_name }} · generated {{ report.generated or '?' }} · imported
+  {{ report.imported_at }} by {{ report.imported_by }} · {{ report.instances }} instance(s) · zap-report v{{ report.evidence_ver }}
+  {% if report.checked %}· login state: {{ report.logged_out }} of {{ report.checked }} checked responses logged out{% endif %}</p>
+{% for w in report.warnings %}<div class="warnbox">{{ w }}</div>{% endfor %}
+
+<p class="small"><a href="{{ url_for('tool_zap', name=target.name, prompt='alerts') }}#report">Show the alerts prompt</a>
+  (AI draft verdicts: they fill the AI column only; no verdict or filter is set from them)</p>
+{% if alerts_prompt %}
+<div class="cmd"><pre id="zap-alerts-prompt">{{ alerts_prompt }}</pre><button type="button" data-copy="#zap-alerts-prompt">Copy</button></div>
+{% endif %}
+{% if can_write %}
+<form method="post" class="stack" action="{{ url_for('tool_zap_ai_alerts', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Paste the AI's alert answer<textarea name="answer" rows="3"></textarea></label>
+  <p><button>Save as draft</button></p>
+</form>
+{% endif %}
+
+<table class="small">
+  <tr><th>Risk</th><th>Rule</th><th>Method / URL</th><th>Param</th><th>WSTG</th><th>AI draft</th><th>Verdict</th><th></th></tr>
+  {% for a in alerts %}
+  <tr id="a{{ a.id }}">
+    <td>{{ a.risk }}<br><span class="muted">{{ a.confidence }}</span></td>
+    <td>{{ a.rule_id }}<br>{{ a.name }}</td>
+    <td><code>{{ a.method }}</code> {{ a.url }}{% if a.logged_out %}<br><span class="status s-fail">logged out</span>{% endif %}
+      {% if a.evidence %}<br><span class="muted">evidence: {{ a.evidence }}</span>{% endif %}</td>
+    <td>{{ a.param }}</td>
+    <td>{% for w in a.wstg %}<a href="{{ url_for('wstg_page', name=target.name, test_id=w) }}">{{ w }}</a> {% endfor %}</td>
+    <td>{% if a.ai_verdict %}{{ a.ai_verdict }}<br><span class="muted">{{ a.ai_reason }}</span>{% endif %}</td>
+    <td>{% if can_write %}
+      <form method="post" class="inline" action="{{ url_for('tool_zap_alert', name=target.name, alert_id=a.id) }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <select name="verdict" data-autosubmit aria-label="Verdict of alert {{ a.id }}">
+          {% for v in verdicts %}<option value="{{ v }}" {{ 'selected' if a.verdict == v }}>{{ v }}</option>{% endfor %}
+        </select><noscript><button>Set</button></noscript></form>
+      {% else %}{{ a.verdict }}{% endif %}</td>
+    <td>{% if can_write and a.verdict == 'false-positive' %}
+      <details><summary>Make filter</summary>
+      <form method="post" class="stack" action="{{ url_for('tool_zap_filter', name=target.name) }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="alert" value="{{ a.id }}">
+        <input type="hidden" name="rule_id" value="{{ a.rule_id }}">
+        <label>URL regex <input name="url_regex" value="{{ suggested(a.url) }}" size="50"></label>
+        <label>Parameter <input name="param" value="{{ a.param }}"></label>
+        <label>Why it is a false positive <input name="reason" required></label>
+        <label>Review by <input name="review_by" placeholder="YYYY-MM-DD (default: {{ review_days }} days)"></label>
+        <button>Add filter</button>
+      </form></details>{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+
+<h4 id="filters">4. Alert filters</h4>
+<p class="muted small">One rule, one URL regex, one parameter each; broad regexes are refused. A filter past its review
+  date is left out of the next plan until someone extends it. "Removes" counts the instances of the latest report it
+  matches.</p>
+<table class="small">
+  <tr><th>Rule</th><th>URL regex</th><th>Param</th><th>Reason</th><th>Removes</th><th>Review by</th><th>State</th><th></th></tr>
+  {% for f in filters %}
+  <tr><td>{{ f.rule_id }}</td><td><code>{{ f.url_regex }}</code></td><td>{{ f.param }}</td>
+    <td>{{ f.reason }}<br><span class="muted">{{ f.created_by }}, {{ f.created_at }}</span></td>
+    <td>{{ f.hits }}</td><td>{{ f.review_by }}</td>
+    <td>{% if not f.active %}<span class="status s-none">disabled</span>{% elif f.expired %}<span class="status s-fail">review overdue</span>{% else %}<span class="status s-pass">in plan</span>{% endif %}</td>
+    <td>{% if can_write %}
+      <form method="post" class="inline" action="{{ url_for('tool_zap_filter_edit', name=target.name, filter_id=f.id) }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input name="review_by" placeholder="YYYY-MM-DD" size="10"> <button name="action" value="review">Set review date</button>
+        {% if f.active %}<button name="action" value="disable">Disable</button>{% endif %}</form>{% endif %}</td></tr>
+  {% else %}
+  <tr><td colspan="8" class="muted">No filter yet.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

@@ -110,7 +110,9 @@
         title="{{ 'Missing: ' ~ (e.missing | join(', ')) if e.missing else 'All evidence collected' }}">{{ e.have }}/{{ e.total }}</span>
       {% elif e %}<span class="muted small">no evidence</span>{% endif %}
       {% if r.prompt %}<br><span class="muted small" title="Saved in {{ ai_folder }}/prompts">prompt saved</span>{% endif %}</td>
-    <td class="nowrap">{% if r.status %}<span class="status s-{{ r.status | statusclass }}">{{ r.status }}</span>{% else %}<span class="muted">merged into {{ r.test.merged_into }}</span>{% endif %}</td>
+    <td class="nowrap">{% if r.status %}<span class="status s-{{ r.status | statusclass }}">{{ r.status }}</span>{% else %}<span class="muted">merged into {{ r.test.merged_into }}</span>{% endif %}
+      {% set z = zap.get(r.test.id) %}{% if z %}<br><a class="small" href="{{ url_for('wstg_page', name=target.name, test_id=r.test.id) }}#zap"
+        title="ZAP run: {{ z.alerts }} alert instance(s), {{ z.false_positive }} marked false positive">ZAP {{ z.open }}/{{ z.alerts }}</a>{% endif %}</td>
   </tr>
   {% endfor %}
 </table>

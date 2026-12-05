@@ -97,6 +97,13 @@ def cmd_catalog_check(args) -> int:
     unused = [e for e in c.evidence if not c.tests_using(e)]
     if unused:
         print("evidence not used by any scenario: " + ", ".join(unused))
+    from . import zapgen
+    probs = zapgen.check_tables(zapgen.load_tables())
+    for p in probs:
+        print(f"  {p}")
+    if probs:
+        print(f"{len(probs)} problem(s) in catalog/zap_*.yaml")
+        return 1
     print("OK")
     return 0
 
@@ -559,6 +566,112 @@ def cmd_ai_import(args) -> int:
     return 1 if any(x["status"] == "error" for x in results) else 0
 
 
+
+# ---- ZAP plan ------------------------------------------------------------------
+
+def _zap(args):
+    r = _runner(_cfg())
+    return r, _target(r, args.target, getattr(args, "tag", None))
+
+
+def _zap_errors():
+    from . import zap_ai, zap_report, zapgen
+    from . import evidence as evmod, targets as tmod
+    return (zapgen.ZapError, zap_report.ZapReportError, zap_ai.ZapAiError, evmod.EvidenceError, tmod.TargetError)
+
+
+def cmd_zap_gen(args) -> int:
+    from . import zapgen
+    r, t = _zap(args)
+    try:
+        row = zapgen.generate(r.cfg, r.db, r.store, t, args.actor)
+    except _zap_errors() as e:
+        raise config.ConfigError(str(e)) from None
+    for w in row["plan"]["draft"]["auth"]["warnings"] + row["plan"]["draft"]["notes"]:
+        print(f"  note: {w}")
+    old, label = zapgen.baseline(r.cfg, r.db, t)
+    for _, line in zapgen.diff(old, row["yaml"], label, f"proposal #{row['id']}"):
+        print(line)
+    print(f"{t.name}: proposal #{row['id']} saved (sha256 {row['sha256'][:12]}); approve it with "
+          f"`wstg zap-approve {t.name} {row['id']} {row['sha256'][:12]}` or on the Tools tab")
+    return 0
+
+
+def cmd_zap_approve(args) -> int:
+    from . import zapgen
+    r, t = _zap(args)
+    prop = zapgen.current(r.db, t, "proposed")
+    if not prop or prop["id"] != args.id or not prop["sha256"].startswith(args.sha or "-"):
+        raise config.ConfigError("give the id and the sha256 (or its first 12 characters) of the current proposal "
+                                 "(shown by `wstg zap-gen`)")
+    try:
+        zapgen.approve(r.db, t, prop["id"], prop["sha256"], args.actor)
+    except zapgen.ZapError as e:
+        raise config.ConfigError(str(e)) from None
+    print(f"{t.name}: plan #{prop['id']} approved")
+    return 0
+
+
+def cmd_zap_yaml(args) -> int:
+    from . import zapgen
+    r, t = _zap(args)
+    try:
+        text, row = zapgen.approved_yaml(r.db, t)
+    except zapgen.ZapError as e:
+        raise config.ConfigError(str(e)) from None
+    if args.out:
+        Path(args.out).write_text(text)
+        print(f"approved plan #{row['id']} written to {args.out}")
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+def cmd_zap_prompts(args) -> int:
+    from . import zap_ai
+    r, t = _zap(args)
+    try:
+        for p in zap_ai.write_prompts(r.cfg, r.db, r.store, t):
+            print(p)
+    except _zap_errors() as e:
+        raise config.ConfigError(str(e)) from None
+    return 0
+
+
+def cmd_zap_ai_import(args) -> int:
+    from . import zap_ai
+    r, t = _zap(args)
+    text = Path(args.file).read_text(errors="replace")
+    try:
+        if args.kind == "plan":
+            ans = zap_ai.save_plan_answer(r.cfg, r.db, r.store, t, text, args.actor)
+            print(f"plan answer saved: {len(ans['exclude_urls'])} URL(s), {len(ans['technology'])} technology "
+                  "decision(s); run `wstg zap-gen` to see the diff")
+        else:
+            ans = zap_ai.save_alert_answer(r.db, t, text, args.actor)
+            print(f"{ans['drafted']} draft verdict(s) saved (draft only: no verdict or filter is set)")
+    except _zap_errors() as e:
+        raise config.ConfigError(str(e)) from None
+    for x in ans["rejected"]:
+        print(f"  rejected: {x}")
+    return 0
+
+
+def cmd_zap_import_report(args) -> int:
+    from . import zap_report
+    r, t = _zap(args)
+    p = Path(args.file)
+    try:
+        rep = zap_report.import_report(r.db, r.store, r.cat, t, p.read_bytes(), p.name, args.actor)
+    except _zap_errors() as e:
+        raise config.ConfigError(str(e)) from None
+    print(f"{t.name}: report #{rep['id']} imported, {rep['instances']} alert instance(s), "
+          f"zap-report v{rep['evidence_ver']}")
+    for w in rep["warnings"]:
+        print(f"  WARNING: {w}")
+    return 0
+
+
 def cmd_ai_anonymize(args) -> int:
     from . import ai_files
     r = _runner(_cfg())
@@ -889,6 +1002,48 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--actor", default="cli", help="recorded as ai:<actor> (default: cli)")
     s.add_argument("--tag", help="select this tag of the target first (its evidence, verdicts and _ai folder)")
     s.set_defaults(func=cmd_ai_import)
+
+    s = sub.add_parser("zap-gen", help="build a ZAP Automation Framework plan from the evidence (a proposal: "
+                       "shown as a diff, approved before it can be downloaded)")
+    s.add_argument("target")
+    s.add_argument("--tag", help="select this tag of the target first")
+    s.add_argument("--actor", default="cli")
+    s.set_defaults(func=cmd_zap_gen)
+
+    s = sub.add_parser("zap-approve", help="approve the current ZAP plan proposal (id and sha256 from zap-gen)")
+    s.add_argument("target")
+    s.add_argument("id", type=int)
+    s.add_argument("sha", help="sha256 of the proposal, or its first 12 characters")
+    s.add_argument("--tag", help="select this tag of the target first")
+    s.add_argument("--actor", default="cli")
+    s.set_defaults(func=cmd_zap_approve)
+
+    s = sub.add_parser("zap-yaml", help="print or save the approved ZAP plan (refused until one is approved)")
+    s.add_argument("target")
+    s.add_argument("--out", help="file to write (default: stdout)")
+    s.add_argument("--tag", help="select this tag of the target first")
+    s.set_defaults(func=cmd_zap_yaml)
+
+    s = sub.add_parser("zap-prompts", help="write the ZAP AI prompts to _ai/zap/ (plan decisions; alert drafts "
+                       "when a report is imported)")
+    s.add_argument("target")
+    s.add_argument("--tag", help="select this tag of the target first")
+    s.set_defaults(func=cmd_zap_prompts)
+
+    s = sub.add_parser("zap-ai-import", help="import an AI answer for the ZAP plan or the ZAP alerts (validated JSON)")
+    s.add_argument("target")
+    s.add_argument("kind", choices=("plan", "alerts"))
+    s.add_argument("file", help="the AI's answer (text containing the JSON block)")
+    s.add_argument("--tag", help="select this tag of the target first")
+    s.add_argument("--actor", default="cli")
+    s.set_defaults(func=cmd_zap_ai_import)
+
+    s = sub.add_parser("zap-import-report", help="import a ZAP JSON report (traditional-json-plus) into zap-report")
+    s.add_argument("target")
+    s.add_argument("file")
+    s.add_argument("--tag", help="select this tag of the target first")
+    s.add_argument("--actor", default="cli")
+    s.set_defaults(func=cmd_zap_import_report)
 
     s = sub.add_parser("ai-anonymize",
                        help="make a zip of anonymized AI prompts (identifiers replaced) to hand to a cloud AI")

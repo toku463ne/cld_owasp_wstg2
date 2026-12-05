@@ -1,0 +1,414 @@
+"""ZAP report import, alert verdicts and alertFilter entries.
+
+A ZAP JSON report (traditional-json or traditional-json-plus) is kept as a version of the
+`zap-report` manual evidence, and its alert instances (rule, URL, parameter) are indexed
+per target and tag. On import:
+
+  - each alert's WSTG tags (WSTG-v42-INPV-05) link it to that WSTG test, which then shows
+    "ZAP" with its alerts (a ZAP alert is evidence for the judge, never a pass by itself);
+  - with the response bodies of the -plus template, every response is checked against
+    the approved plan's logged-in / logged-out markers, and a report where many answers
+    look logged out gets a warning (the scan probably lost its session).
+
+A person decides each alert (confirmed / false positive). The AI may only fill a draft
+column (zap_ai.py). A filter is made by a person from a false-positive alert: one rule id,
+one URL regex and one parameter. A broad regex is refused (it must start with `^`, a
+literal in-scope origin and `/`, then at least three literal path characters or one exact path, with no
+alternation). Each filter has a review date; once past it the filter drops out of the
+next plan until someone extends it. The page shows how many instances of the latest
+report each filter matches (what it would remove).
+"""
+from __future__ import annotations
+
+import json
+import re
+from datetime import date, timedelta
+from urllib.parse import urlsplit
+
+from . import catalog as catmod
+from . import db as dbmod
+from . import evidence as evmod
+from . import tags as tagmod
+from . import targets as tmod
+
+EVIDENCE_ID = "zap-report"
+MAX_INSTANCES = 5000
+FILTER_REVIEW_DAYS = 90
+FILTER_MAX_DAYS = 365
+LOGGED_OUT_WARN = 0.30        # share of checked responses that look logged out
+LOGGED_OUT_MIN = 5            # ... among at least this many
+VERDICTS = ("-", "confirmed", "false-positive")
+_WSTG_TAG_RE = re.compile(r"WSTG-v\d+-([A-Z]{4})-(\d{2})")
+_RISKS = {"0": "Informational", "1": "Low", "2": "Medium", "3": "High"}
+_CONFS = {"0": "False Positive", "1": "Low", "2": "Medium", "3": "High", "4": "Confirmed"}
+
+
+class ZapReportError(Exception):
+    pass
+
+
+# ---- parsing ---------------------------------------------------------------------------
+
+def _cut(v, n: int = 300) -> str:
+    s = "" if v is None else str(v)
+    return s if len(s) <= n else s[:n - 3] + "..."
+
+
+def _wstg(tags) -> list[str]:
+    keys = []
+    if isinstance(tags, dict):
+        keys = list(tags)
+    elif isinstance(tags, list):
+        keys = [str((x or {}).get("tag", "")) if isinstance(x, dict) else str(x) for x in tags]
+    out = []
+    for k in keys:
+        m = _WSTG_TAG_RE.search(k)
+        if m:
+            tid = f"WSTG-{m.group(1)}-{m.group(2)}"
+            if tid not in out:
+                out.append(tid)
+    return out
+
+
+def parse(data: bytes) -> dict:
+    """{"generated", "program", "instances": [...], "truncated": bool}. Each instance:
+    rule_id, name, risk, confidence, method, url, param, attack, evidence, wstg [ids],
+    status (int|None), location, body (response body text, "" when not in the report)."""
+    try:
+        doc = json.loads(data.decode("utf-8", "replace"))
+    except ValueError as e:
+        raise ZapReportError(f"not a JSON file: {e}") from None
+    if not isinstance(doc, dict) or not isinstance(doc.get("site"), list):
+        raise ZapReportError("not a ZAP JSON report (no 'site' list): export it with the "
+                             "traditional-json or traditional-json-plus template")
+    out, truncated = [], False
+    for site in doc["site"]:
+        for a in (site or {}).get("alerts") or []:
+            riskdesc = str(a.get("riskdesc") or "")
+            m = re.match(r"\s*(\w+)\s*\((.*)\)", riskdesc)
+            risk = m.group(1) if m else _RISKS.get(str(a.get("riskcode", "")), "")
+            conf = m.group(2) if m else _CONFS.get(str(a.get("confidence", "")), "")
+            rid = str(a.get("pluginid") or a.get("alertRef") or "").split("-")[0]
+            wstg = _wstg(a.get("tags"))
+            for inst in a.get("instances") or []:
+                if len(out) >= MAX_INSTANCES:
+                    truncated = True
+                    break
+                head = str(inst.get("response-header") or "")
+                sm = re.match(r"HTTP/\S+\s+(\d{3})", head)
+                loc = re.search(r"(?im)^location:\s*(\S+)", head)
+                out.append({
+                    "rule_id": rid, "name": _cut(a.get("name") or a.get("alert"), 200),
+                    "risk": risk, "confidence": conf,
+                    "method": str(inst.get("method") or ""), "url": str(inst.get("uri") or ""),
+                    "param": _cut(inst.get("param"), 200), "attack": _cut(inst.get("attack")),
+                    "evidence": _cut(inst.get("evidence")), "wstg": wstg,
+                    "status": int(sm.group(1)) if sm else None, "location": loc.group(1) if loc else "",
+                    "body": str(inst.get("response-body") or ""),
+                    "has_response": bool(head or inst.get("response-body")),
+                })
+    return {"generated": str(doc.get("@generated") or doc.get("created") or ""),
+            "program": f"{doc.get('@programName', '')} {doc.get('@version', '')}".strip(),
+            "instances": out, "truncated": truncated}
+
+
+def login_state(instances: list[dict], markers: dict) -> tuple[int, int]:
+    """Mark each instance logged_out (in place). Returns (checked, logged out).
+
+    markers: {"logged_in": str, "logged_out": str, "login_page": url}. A response with a body
+    is logged out when it shows the logged-out marker, or (with a logged-in marker) an HTML
+    page without it; a redirect to the login page is logged out too."""
+    li, lo = markers.get("logged_in") or "", markers.get("logged_out") or ""
+    page = urlsplit(markers.get("login_page") or "").path
+    checked = bad = 0
+    for i in instances:
+        i["logged_out"] = False
+        if not i.get("has_response"):
+            continue
+        body, out = i.get("body") or "", None
+        if i.get("status") and 300 <= i["status"] < 400 and page and page != "/" and \
+                urlsplit(i.get("location") or "").path == page:
+            out = True
+        elif body and lo and lo in body:
+            out = True
+        elif body and li and "<html" in body[:2000].lower():
+            out = li not in body
+        if out is None:
+            continue
+        checked += 1
+        if out:
+            bad += 1
+            i["logged_out"] = True
+    return checked, bad
+
+
+# ---- import ----------------------------------------------------------------------------
+
+def _markers(db: dbmod.Database, t: tmod.Target) -> dict:
+    from . import zapgen
+    r = zapgen.current(db, t, "approved")
+    if not r:
+        return {}
+    a = r["plan"]["draft"]["auth"]
+    return {"logged_in": a.get("logged_in_marker", ""), "logged_out": a.get("logged_out_marker", ""),
+            "login_page": a.get("loginPageUrl", ""), "method": a.get("method", "")}
+
+
+def import_report(db: dbmod.Database, store: evmod.Store, cat: catmod.Catalog, t: tmod.Target,
+                  data: bytes, filename: str, actor: str) -> dict:
+    rep = parse(data)
+    known = set(cat.tests)
+    for i in rep["instances"]:
+        i["wstg"] = [x for x in i["wstg"] if x in known]
+    warnings = []
+    if rep["truncated"]:
+        warnings.append(f"only the first {MAX_INSTANCES} alert instances were indexed")
+    markers = _markers(db, t)
+    checked = bad = 0
+    if not any(i["has_response"] for i in rep["instances"]):
+        warnings.append("the report has no responses (use the traditional-json-plus template): the login "
+                        "state of the scan could not be checked")
+    elif markers.get("method") in (None, "", "none"):
+        warnings.append("no approved plan with a login for this tag: the login state of the scan was not checked")
+    else:
+        checked, bad = login_state(rep["instances"], markers)
+        if checked >= LOGGED_OUT_MIN and bad / checked >= LOGGED_OUT_WARN:
+            warnings.append(f"{bad} of {checked} checked responses look logged out: the scan probably lost its "
+                            "session, so the authenticated pages were not tested; check the verification "
+                            "markers and the session handling, then run it again")
+        elif not checked:
+            warnings.append("no response could be checked against the login markers")
+    v = store.add_file(t, EVIDENCE_ID, data, filename or "zap-report.json",
+                       f"ZAP report {rep['program']} {rep['generated']}".strip(), actor)
+    tag_id = tagmod.selected_id(db, t)
+    now = dbmod.utcnow()
+    with db.tx() as conn:
+        cur = conn.execute(
+            "INSERT INTO zap_reports (target_id, tag_id, evidence_ver, file_name, generated, instances, checked, "
+            "logged_out, warnings, imported_at, imported_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (t.id, tag_id, v.version, evmod.safe_name(filename or "zap-report.json"), rep["generated"],
+             len(rep["instances"]), checked, bad, json.dumps(warnings), now, actor))
+        rid = cur.lastrowid
+        conn.executemany(
+            "INSERT INTO zap_alerts (report_id, target_id, tag_id, rule_id, name, risk, confidence, method, url, "
+            "param, attack, evidence, wstg, logged_out) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [(rid, t.id, tag_id, i["rule_id"], i["name"], i["risk"], i["confidence"], i["method"], i["url"],
+              i["param"], i["attack"], i["evidence"], " ".join(i["wstg"]), int(i.get("logged_out", False)))
+             for i in rep["instances"]])
+        db.audit(conn, actor, "zap.report.import", target=t.name, report=rid, instances=len(rep["instances"]),
+                 evidence_version=v.version)
+    return report(db, t, rid)
+
+
+def report(db: dbmod.Database, t: tmod.Target, report_id: int) -> dict | None:
+    r = db.one("SELECT * FROM zap_reports WHERE id = ? AND target_id = ?", (report_id, t.id))
+    if r:
+        r["warnings"] = json.loads(r["warnings"] or "[]")
+    return r
+
+
+def latest_report(db: dbmod.Database, t: tmod.Target, tag_id: int | None = None) -> dict | None:
+    tag_id = tagmod.selected_id(db, t) if tag_id is None else tag_id
+    r = db.one("SELECT id FROM zap_reports WHERE target_id = ? AND tag_id = ? ORDER BY id DESC LIMIT 1",
+               (t.id, tag_id))
+    return report(db, t, r["id"]) if r else None
+
+
+_RISK_ORDER = "CASE risk WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 WHEN 'Low' THEN 2 ELSE 3 END"
+
+
+def alerts(db: dbmod.Database, report_id: int, test_id: str | None = None) -> list[dict]:
+    rows = db.query(f"SELECT * FROM zap_alerts WHERE report_id = ? ORDER BY {_RISK_ORDER}, rule_id, url, param, id",
+                    (report_id,))
+    for r in rows:
+        r["wstg"] = r["wstg"].split()
+    if test_id:
+        rows = [r for r in rows if test_id in r["wstg"]]
+    return rows
+
+
+def by_test(db: dbmod.Database, t: tmod.Target) -> dict[str, dict]:
+    """{WSTG id: {"alerts", "open", "false_positive", "report"}} from the latest report of the tag."""
+    rep = latest_report(db, t)
+    if not rep:
+        return {}
+    out: dict[str, dict] = {}
+    for a in alerts(db, rep["id"]):
+        for tid in a["wstg"]:
+            d = out.setdefault(tid, {"alerts": 0, "open": 0, "false_positive": 0, "report": rep})
+            d["alerts"] += 1
+            if a["verdict"] == "false-positive":
+                d["false_positive"] += 1
+            else:
+                d["open"] += 1
+    return out
+
+
+def alert(db: dbmod.Database, t: tmod.Target, alert_id: int) -> dict:
+    r = db.one("SELECT * FROM zap_alerts WHERE id = ? AND target_id = ? AND tag_id = ?",
+               (alert_id, t.id, tagmod.selected_id(db, t)))
+    if not r:
+        raise ZapReportError("no such alert under the selected tag")
+    r["wstg"] = r["wstg"].split()
+    return r
+
+
+def set_verdict(db: dbmod.Database, t: tmod.Target, alert_id: int, verdict: str, actor: str) -> None:
+    if verdict not in VERDICTS:
+        raise ZapReportError(f"verdict must be one of {', '.join(VERDICTS)}")
+    a = alert(db, t, alert_id)
+    with db.tx() as conn:
+        conn.execute("UPDATE zap_alerts SET verdict = ?, verdict_by = ?, verdict_at = ? WHERE id = ?",
+                     (verdict, actor, dbmod.utcnow(), a["id"]))
+        db.audit(conn, actor, "zap.alert.verdict", target=t.name, alert=a["id"], rule=a["rule_id"], verdict=verdict)
+
+
+# ---- filters ---------------------------------------------------------------------------
+
+def suggested_regex(url: str) -> str:
+    """The narrowest useful filter URL: this path exactly, any query."""
+    sp = urlsplit(url)
+    return "^" + re.escape(f"{sp.scheme}://{sp.netloc}") + re.escape(sp.path or "/") + r"(\?.*)?$"
+
+
+_PREFIX_RE = re.compile(r"^\^(https?\??)://((?:[A-Za-z0-9-]|\\\.|\\-)+)((?::\d+)?)/")
+_LITERAL = re.compile(r"[A-Za-z0-9_~%/=&;,:@!'-]|\\[^A-Za-z0-9]")
+
+
+def _unescape(host: str) -> str:
+    return host.replace("\\.", ".").replace("\\-", "-")
+
+
+def host_allowed(host: str, scope: tmod.Scope) -> bool:
+    host = host.lower()
+    for h in scope.allowed_hosts:
+        if h.startswith("*.") and host.endswith(h[1:]) and host != h[2:]:
+            return True
+        if host == h:
+            return True
+    return False
+
+
+def check_filter(rule_id: str, url_regex: str, param: str, scope: tmod.Scope) -> list[str]:
+    """Problems of a filter (empty = accepted)."""
+    probs = []
+    if not re.fullmatch(r"\d{1,6}", rule_id or ""):
+        probs.append("the rule id must be a ZAP rule number")
+    try:
+        re.compile(url_regex)
+    except re.error as e:
+        return probs + [f"the URL regex does not compile: {e}"]
+    m = _PREFIX_RE.match(url_regex or "")
+    if not m:
+        return probs + ["the URL regex must start with ^, the scheme, a literal host name (dots escaped) and '/'"]
+    if not host_allowed(_unescape(m.group(2)), scope):
+        probs.append(f"the host {_unescape(m.group(2))} is not in the scope record")
+    rest = url_regex[m.end():]
+    if re.search(r"(?<!\\)\|", url_regex):
+        probs.append("the URL regex must not use alternation (|)")
+    lit = 0
+    while rest:
+        lm = _LITERAL.match(rest)
+        if not lm:
+            break
+        lit += 1
+        rest = rest[lm.end():]
+    exact = rest in ("$", r"(\?.*)?$")         # one path exactly (any query): narrow whatever its length
+    if lit < 3 and not exact:
+        probs.append("the URL regex is too broad: put at least three literal path characters after the host")
+    if param and (len(param) > 200 or re.search(r"[\r\n]", param)):
+        probs.append("the parameter must be one line of at most 200 characters")
+    return probs
+
+
+def _review_date(review_by: str) -> str:
+    today = date.today()
+    if not review_by:
+        return (today + timedelta(days=FILTER_REVIEW_DAYS)).isoformat()
+    try:
+        d = date.fromisoformat(review_by)
+    except ValueError:
+        raise ZapReportError("the review date must be YYYY-MM-DD") from None
+    if d < today or d > today + timedelta(days=FILTER_MAX_DAYS):
+        raise ZapReportError(f"the review date must be between today and {FILTER_MAX_DAYS} days from now")
+    return d.isoformat()
+
+
+def add_filter(db: dbmod.Database, t: tmod.Target, *, rule_id: str, url_regex: str, param: str, reason: str,
+               review_by: str, actor: str, alert_id: int | None = None) -> int:
+    """A filter made by a person. With alert_id, that alert must be a false positive under
+    the selected tag and the filter must match it."""
+    rule_id, url_regex, param = (rule_id or "").strip(), (url_regex or "").strip(), (param or "").strip()
+    probs = check_filter(rule_id, url_regex, param, tmod.get_scope(db, t))
+    if probs:
+        raise ZapReportError("; ".join(probs))
+    if alert_id is not None:
+        a = alert(db, t, alert_id)
+        if a["verdict"] != "false-positive":
+            raise ZapReportError("mark the alert as a false positive first")
+        if not matches({"rule_id": rule_id, "url_regex": url_regex, "param": param}, a):
+            raise ZapReportError("the filter does not match the alert it is made from")
+    if not (reason or "").strip():
+        raise ZapReportError("give the reason it is a false positive")
+    review = _review_date(review_by)
+    tag_id = tagmod.selected_id(db, t)
+    with db.tx() as conn:
+        try:
+            cur = conn.execute(
+                "INSERT INTO zap_filters (target_id, tag_id, rule_id, url_regex, param, reason, review_by, created_at, "
+                "created_by) VALUES (?,?,?,?,?,?,?,?,?)",
+                (t.id, tag_id, rule_id, url_regex, param, reason.strip()[:500], review, dbmod.utcnow(), actor))
+        except Exception as e:      # sqlite3.IntegrityError: the same filter exists
+            raise ZapReportError("this filter exists already") from e
+        db.audit(conn, actor, "zap.filter.add", target=t.name, filter=cur.lastrowid, rule=rule_id,
+                 url=url_regex, param=param, review_by=review)
+    return cur.lastrowid
+
+
+def _filter_row(db: dbmod.Database, t: tmod.Target, filter_id: int) -> dict:
+    r = db.one("SELECT * FROM zap_filters WHERE id = ? AND target_id = ? AND tag_id = ?",
+               (filter_id, t.id, tagmod.selected_id(db, t)))
+    if not r:
+        raise ZapReportError("no such filter under the selected tag")
+    return r
+
+
+def extend_filter(db: dbmod.Database, t: tmod.Target, filter_id: int, review_by: str, actor: str) -> None:
+    r = _filter_row(db, t, filter_id)
+    review = _review_date(review_by)
+    with db.tx() as conn:
+        conn.execute("UPDATE zap_filters SET review_by = ?, active = 1 WHERE id = ?", (review, r["id"]))
+        db.audit(conn, actor, "zap.filter.review", target=t.name, filter=r["id"], review_by=review)
+
+
+def disable_filter(db: dbmod.Database, t: tmod.Target, filter_id: int, actor: str) -> None:
+    r = _filter_row(db, t, filter_id)
+    with db.tx() as conn:
+        conn.execute("UPDATE zap_filters SET active = 0 WHERE id = ?", (r["id"],))
+        db.audit(conn, actor, "zap.filter.disable", target=t.name, filter=r["id"])
+
+
+def matches(f: dict, a: dict) -> bool:
+    if str(f["rule_id"]) != str(a["rule_id"]):
+        return False
+    if f.get("param") and f["param"] != a.get("param", ""):
+        return False
+    try:
+        return re.search(f["url_regex"], a.get("url", "")) is not None
+    except re.error:
+        return False
+
+
+def filters(db: dbmod.Database, t: tmod.Target, tag_id: int | None = None) -> list[dict]:
+    """Filters of the tag with `expired`, `in_plan` and `hits` (instances of the latest report
+    the filter matches, i.e. what it removes)."""
+    tag_id = tagmod.selected_id(db, t) if tag_id is None else tag_id
+    rows = db.query("SELECT * FROM zap_filters WHERE target_id = ? AND tag_id = ? ORDER BY id", (t.id, tag_id))
+    rep = latest_report(db, t, tag_id)
+    al = alerts(db, rep["id"]) if rep else []
+    today = date.today().isoformat()
+    for f in rows:
+        f["expired"] = f["review_by"] < today
+        f["in_plan"] = bool(f["active"]) and not f["expired"]
+        f["hits"] = sum(1 for a in al if matches(f, a))
+    return rows

@@ -1,0 +1,204 @@
+"""Tools tab > ZAP plan: generate, review the diff, approve, download; import a report,
+decide its alerts, make alertFilter entries.
+
+URLs under /t/<target>/tools/zap. Every POST is admin-only (and CSRF-checked by the app);
+the approved plan can be downloaded by any signed-in user, nothing else can.
+"""
+from __future__ import annotations
+
+from flask import Flask, Response, abort, flash, g, redirect, render_template, request, session, url_for
+
+from . import catalog as catmod
+from . import db as dbmod
+from . import evidence as evmod
+from . import tags as tagmod
+from . import targets as tmod
+from . import zap_ai, zap_report, zapgen
+from .config import Config
+from .web import admin_required, login_required
+
+MAX_REPORT_BYTES = 45 * 1024 * 1024
+_ERRORS = (zapgen.ZapError, zap_report.ZapReportError, zap_ai.ZapAiError, evmod.EvidenceError, tmod.TargetError)
+
+
+def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store) -> None:
+
+    def load_target(name: str) -> tmod.Target:
+        t = tmod.get(db, name)
+        if not t:
+            abort(404)
+        g.target = t
+        session["target"] = t.name
+        return t
+
+    def back(t: tmod.Target, anchor: str = ""):
+        return redirect(url_for("tool_zap", name=t.name) + (f"#{anchor}" if anchor else ""))
+
+    @app.get("/t/<name>/tools/zap")
+    @login_required
+    def tool_zap(name: str):
+        t = load_target(name)
+        problem, prompt, prompt_error = "", "", ""
+        if t.type != "fqdn":
+            problem = "a ZAP plan needs an FQDN target"
+        else:
+            try:
+                scope = tmod.get_scope(db, t)
+                probs = tmod.scope_problems(scope)
+                if probs:
+                    problem = "the scope record does not allow it yet: " + "; ".join(probs)
+            except tmod.TargetError as e:
+                problem = str(e)
+        if not zapgen.template_path(cfg).is_file():
+            problem = problem or f"ZAP template not found: {zapgen.template_path(cfg)} (set WSTG_ZAP_TEMPLATE)"
+        proposed, approved = zapgen.current(db, t, "proposed"), zapgen.current(db, t, "approved")
+        diff_lines, diff_label = [], ""
+        if proposed:
+            old, diff_label = zapgen.baseline(cfg, db, t)
+            diff_lines = zapgen.diff(old, proposed["yaml"], diff_label, f"proposal #{proposed['id']}")
+        if not problem and request.args.get("prompt") == "plan":
+            try:
+                prompt = zap_ai.plan_prompt(zapgen.build_draft(cfg, db, store, t))
+            except _ERRORS as e:
+                prompt_error = str(e)
+        rep = zap_report.latest_report(db, t)
+        alerts = zap_report.alerts(db, rep["id"]) if rep else []
+        alerts_prompt = ""
+        if rep and request.args.get("prompt") == "alerts":
+            alerts_prompt = zap_ai.alerts_prompt(db, t)
+        return render_template(
+            "tool_zap.html", tab="tools", problem=problem, proposed=proposed, approved=approved,
+            diff_lines=diff_lines, diff_label=diff_label, prompt=prompt, prompt_error=prompt_error,
+            plan_answer=zap_ai.load_plan_answer(cfg, t), report=rep, alerts=alerts,
+            alerts_prompt=alerts_prompt, filters=zap_report.filters(db, t),
+            tag=tagmod.selected_name(db, t), verdicts=zap_report.VERDICTS,
+            suggested=zap_report.suggested_regex, review_days=zap_report.FILTER_REVIEW_DAYS,
+            template=zapgen.template_path(cfg))
+
+    @app.post("/t/<name>/tools/zap/generate")
+    @admin_required
+    def tool_zap_generate(name: str):
+        t = load_target(name)
+        try:
+            row = zapgen.generate(cfg, db, store, t, g.user["username"])
+            flash(f"Proposal #{row['id']} generated. Read the diff, then approve it.")
+        except _ERRORS as e:
+            flash(f"Not generated: {e}")
+        return back(t, "plan")
+
+    @app.post("/t/<name>/tools/zap/approve")
+    @admin_required
+    def tool_zap_approve(name: str):
+        t = load_target(name)
+        try:
+            zapgen.approve(db, t, int(request.form.get("config", "0") or 0), request.form.get("sha256", ""),
+                           g.user["username"])
+            flash("Plan approved; it can be downloaded now.")
+        except (zapgen.ZapError, ValueError) as e:
+            flash(f"Not approved: {e}")
+        return back(t, "plan")
+
+    @app.get("/t/<name>/tools/zap/approved.yaml")
+    @login_required
+    def tool_zap_download(name: str):
+        t = load_target(name)
+        try:
+            text, row = zapgen.approved_yaml(db, t)
+        except zapgen.ZapError as e:
+            flash(str(e))
+            return back(t, "plan")
+        tag = tagmod.selected_name(db, t)
+        fname = f"zap-{t.name}{'-' + tag if tag else ''}-{row['id']}.yaml"
+        return Response(text, mimetype="application/x-yaml",
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+    @app.post("/t/<name>/tools/zap/ai-plan")
+    @admin_required
+    def tool_zap_ai_plan(name: str):
+        t = load_target(name)
+        try:
+            if request.form.get("clear") == "1":
+                zap_ai.clear_plan_answer(cfg, t)
+                flash("AI answer removed; generate again to drop its changes.")
+            else:
+                ans = zap_ai.save_plan_answer(cfg, db, store, t, request.form.get("answer", ""), g.user["username"])
+                flash(f"AI answer saved ({len(ans['exclude_urls'])} URL(s), {len(ans['technology'])} technology "
+                      f"decision(s), {len(ans['rejected'])} rejected). Generate again to see what it changes.")
+                for x in ans["rejected"][:10]:
+                    flash(f"Rejected: {x}")
+        except _ERRORS as e:
+            flash(f"Not saved: {e}")
+        return back(t, "ai")
+
+    @app.post("/t/<name>/tools/zap/report")
+    @admin_required
+    def tool_zap_report(name: str):
+        t = load_target(name)
+        f = request.files.get("report")
+        try:
+            if not f or not f.filename:
+                raise zap_report.ZapReportError("choose the report file")
+            data = f.read(MAX_REPORT_BYTES + 1)
+            if len(data) > MAX_REPORT_BYTES:
+                raise zap_report.ZapReportError("the report is larger than 45 MB")
+            rep = zap_report.import_report(db, store, cat, t, data, f.filename, g.user["username"])
+            flash(f"Report imported: {rep['instances']} alert instance(s), zap-report version {rep['evidence_ver']}.")
+            for w in rep["warnings"]:
+                flash(f"Warning: {w}")
+        except _ERRORS as e:
+            flash(f"Not imported: {e}")
+        return back(t, "report")
+
+    @app.post("/t/<name>/tools/zap/alert/<int:alert_id>")
+    @admin_required
+    def tool_zap_alert(name: str, alert_id: int):
+        t = load_target(name)
+        try:
+            zap_report.set_verdict(db, t, alert_id, request.form.get("verdict", ""), g.user["username"])
+        except zap_report.ZapReportError as e:
+            flash(str(e))
+        return back(t, f"a{alert_id}")
+
+    @app.post("/t/<name>/tools/zap/ai-alerts")
+    @admin_required
+    def tool_zap_ai_alerts(name: str):
+        t = load_target(name)
+        try:
+            res = zap_ai.save_alert_answer(db, t, request.form.get("answer", ""), g.user["username"])
+            flash(f"{res['drafted']} AI draft verdict(s) saved: a draft only, no verdict or filter was set.")
+            for x in res["rejected"][:10]:
+                flash(f"Rejected: {x}")
+        except _ERRORS as e:
+            flash(f"Not saved: {e}")
+        return back(t, "report")
+
+    @app.post("/t/<name>/tools/zap/filter")
+    @admin_required
+    def tool_zap_filter(name: str):
+        t = load_target(name)
+        fm = request.form
+        try:
+            aid = int(fm.get("alert", "0") or 0)
+            zap_report.add_filter(db, t, rule_id=fm.get("rule_id", ""), url_regex=fm.get("url_regex", ""),
+                                  param=fm.get("param", ""), reason=fm.get("reason", ""),
+                                  review_by=fm.get("review_by", ""), actor=g.user["username"],
+                                  alert_id=aid or None)
+            flash("Filter added. It goes into the next generated plan, which needs approval again.")
+        except (zap_report.ZapReportError, tmod.TargetError, ValueError) as e:
+            flash(f"Not added: {e}")
+        return back(t, "filters")
+
+    @app.post("/t/<name>/tools/zap/filter/<int:filter_id>")
+    @admin_required
+    def tool_zap_filter_edit(name: str, filter_id: int):
+        t = load_target(name)
+        try:
+            if request.form.get("action") == "disable":
+                zap_report.disable_filter(db, t, filter_id, g.user["username"])
+                flash("Filter disabled.")
+            else:
+                zap_report.extend_filter(db, t, filter_id, request.form.get("review_by", ""), g.user["username"])
+                flash("Review date set.")
+        except zap_report.ZapReportError as e:
+            flash(str(e))
+        return back(t, "filters")

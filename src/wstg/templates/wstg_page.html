@@ -69,6 +69,23 @@
   {% else %}<p class="muted">No findings for this test.</p>{% endfor %}
 </section>
 
+{% if zap_report %}
+<section class="findings-box" id="zap">
+  <div class="step-head"><h3>ZAP <span class="status s-started">run</span></h3><span class="sp"></span>
+    <a href="{{ url_for('tool_zap', name=target.name) }}#report">ZAP plan</a></div>
+  <p class="small">Report #{{ zap_report.id }} ({{ zap_report.generated or zap_report.imported_at }}), evidence
+    <a href="{{ url_for('evidence_page', name=target.name, eid='zap-report') }}">zap-report v{{ zap_report.evidence_ver }}</a>:
+    {{ zap_alerts | length }} alert instance(s) tagged {{ test.id }}. Material for the judge; not a pass or fail by itself.</p>
+  {% for w in zap_report.warnings %}<div class="warnbox">{{ w }}</div>{% endfor %}
+  <table class="small">
+    <tr><th>Risk</th><th>Rule</th><th>URL</th><th>Param</th><th>Verdict</th></tr>
+    {% for a in zap_alerts %}<tr><td>{{ a.risk }}</td><td>{{ a.rule_id }} {{ a.name }}</td>
+      <td><code>{{ a.method }}</code> {{ a.url }}{% if a.logged_out %} <span class="status s-fail">logged out</span>{% endif %}</td>
+      <td>{{ a.param }}</td><td>{{ a.verdict }}{% if a.ai_verdict %} <span class="muted">(AI draft: {{ a.ai_verdict }})</span>{% endif %}</td></tr>{% endfor %}
+  </table>
+</section>
+{% endif %}
+
 <section class="ai-box" id="ai-review">
   <div class="step-head"><h3>AI review</h3></div>
   {% if ai %}

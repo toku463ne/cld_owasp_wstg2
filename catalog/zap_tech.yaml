@@ -1,0 +1,89 @@
+# ZAP Automation Framework: technology names and how the evidence shows them.
+#
+# `wstg zap-gen` reads the fingerprints of whatweb (whatweb.json), the response headers
+# of http-root-https (Server, X-Powered-By, X-AspNet-Version, session cookie names),
+# nmap-external-allports (service and OS lines) and, when present, retire.js results
+# (retire*.json), and matches each line against `match` below. A matched technology is
+# "detected" and never excluded.
+#
+# A technology that was not detected is excluded only by a rule here:
+#   - `exclusive` categories: one detected member rules the others out (one OS per host);
+#   - `requires`: a technology that runs only on one of the listed ones is ruled out
+#     when that category is known and none of them was detected (IIS needs Windows).
+# Everything else is "unknown": the AI is asked (JSON only) and, without an answer, the
+# technology stays in the scan (an unneeded rule costs time; a missing one misses issues).
+#
+# Names follow ZAP's Tech class ("Help > Automation Framework" lists them for your
+# version); check them before the first run.
+
+categories:
+  Db: {exclusive: false}
+  Language: {exclusive: false}
+  OS: {exclusive: true}
+  SCM: {exclusive: false}
+  WS: {exclusive: false}
+
+# Never excluded: client-side or repository checks that apply whatever the back end is.
+never_exclude: [Language.JavaScript, Language.XML, SCM.Git, SCM.SVN]
+
+technologies:
+  - zap: Db.CouchDB
+    match: ['(?i)couchdb']
+  - zap: Db.Firebird
+    match: ['(?i)firebird']
+  - zap: Db.HypersonicSQL
+    match: ['(?i)hsqldb|hypersonic']
+  - zap: Db.IBM DB2
+    match: ['(?i)\bdb2\b']
+  - zap: Db.Microsoft Access
+    match: ['(?i)ms[ -]?access|microsoft access']
+  - zap: Db.MsSQL
+    match: ['(?i)ms-sql|mssql|microsoft sql server']
+  - zap: Db.MongoDB
+    match: ['(?i)mongodb']
+  - zap: Db.MySQL
+    match: ['(?i)\bmysql\b|mariadb']
+  - zap: Db.Oracle
+    match: ['(?i)\boracle\b(?!.*weblogic)']
+  - zap: Db.PostgreSQL
+    match: ['(?i)postgres']
+  - zap: Db.SAP MaxDB
+    match: ['(?i)maxdb']
+  - zap: Db.SQLite
+    match: ['(?i)sqlite']
+  - zap: Db.Sybase
+    match: ['(?i)sybase']
+  - zap: Language.ASP
+    match: ['(?i)asp\.net|x-aspnet|aspnet|asp\.net_sessionid|\bASPSESSIONID']
+    requires: [OS.Windows]
+  - zap: Language.C
+    match: ['(?i)\bcgi-bin\b']
+  - zap: Language.JSP/Servlet
+    match: ['(?i)jsessionid|\bjsp\b|servlet|java\b|tomcat|jetty|weblogic|websphere|jboss|wildfly|glassfish']
+  - zap: Language.JavaScript
+    match: ['(?i)javascript|node\.?js|express\b|jquery|react|angular|vue']
+  - zap: Language.PHP
+    match: ['(?i)\bphp|phpsessid|wordpress|drupal|laravel']
+  - zap: Language.Python
+    match: ['(?i)python|django|flask|gunicorn|uwsgi|werkzeug']
+  - zap: Language.Ruby
+    match: ['(?i)\bruby\b|rails|passenger|puma\b']
+  - zap: Language.XML
+    match: []
+  - zap: OS.Linux
+    match: ['(?i)linux|ubuntu|debian|centos|red ?hat|fedora|alpine|amazon linux']
+  - zap: OS.MacOS
+    match: ['(?i)mac ?os|darwin']
+  - zap: OS.Windows
+    match: ['(?i)windows|microsoft-iis|win32|win64']
+  - zap: SCM.Git
+    match: []
+  - zap: SCM.SVN
+    match: []
+  - zap: WS.Apache
+    match: ['(?i)\bapache\b(?!.*tomcat)|apache/\d|httpd']
+  - zap: WS.IIS
+    match: ['(?i)microsoft-iis|\biis\b']
+    requires: [OS.Windows]
+  - zap: WS.Tomcat
+    match: ['(?i)tomcat|coyote']

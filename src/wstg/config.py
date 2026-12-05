@@ -55,6 +55,8 @@ repository. Explicit environment variables win over the file.
                             (not read from http_proxy/https_proxy, which some proxies reject on
                             the SDK's code path). Unset = use the environment proxy explicitly;
                             "direct"/"none"/"off" = go direct, ignoring any environment proxy
+    WSTG_ZAP_TEMPLATE       ZAP Automation Framework template that `wstg zap-gen` fills in
+                            (default docs/examples/zap-full-auth.yaml of the repository)
     WSTG_VERTEX_TIMEOUT     seconds to wait for one Vertex request before giving up, so a stalled
                             upload fails instead of hanging (default 180)
 """
@@ -158,6 +160,7 @@ class Config:
     vertex_cache: bool = True
     vertex_cached_price: float = 0.0
     vertex_cache_ttl: int = 3600
+    zap_template: str = ""
 
     def guarded_paths(self) -> dict[str, Path]:
         return {"evidence root": self.evidence_root, "database": self.db_path}
@@ -272,6 +275,7 @@ def load(env: dict[str, str] | None = None, check_repo: bool = True) -> Config:
         not in ("off", "0", "no", "false", "none"),
         vertex_cached_price=_float(env, "WSTG_VERTEX_CACHED_PRICE", 0.0),
         vertex_cache_ttl=_int(env, "WSTG_VERTEX_CACHE_TTL", 3600),
+        zap_template=env.get("WSTG_ZAP_TEMPLATE", "").strip(),
     )
     if not 0 <= cfg.pause <= 60:
         raise ConfigError("WSTG_PAUSE must be 0..60 seconds")

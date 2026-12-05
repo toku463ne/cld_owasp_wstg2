@@ -1,0 +1,15 @@
+# Evidence from an OWASP ZAP scan run with the approved plan (Tools tab > ZAP plan).
+
+evidence:
+  - id: zap-report
+    title: ZAP scan report
+    target_type: fqdn
+    kind: manual
+    mutating: true
+    description: >-
+      The JSON report of a ZAP Automation Framework run (template traditional-json-plus,
+      so the responses are included), imported from Tools > ZAP plan. Each import adds the
+      file as a new version under the selected tag; the alerts are indexed and linked to
+      the WSTG tests named in their WSTG tags, where they show as "ZAP". A ZAP alert is
+      material for the judge, never a pass by itself; a test without ZAP alerts was not
+      shown to be safe by ZAP.

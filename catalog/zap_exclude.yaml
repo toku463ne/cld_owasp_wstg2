@@ -1,0 +1,28 @@
+# ZAP Automation Framework: URLs the spider and active scan must not open.
+#
+# `wstg zap-gen` matches every in-scope URL of katana-crawl (katana.txt) and har-browse
+# (the HAR requests) against `match` (path and query, case-insensitive) and proposes an
+# `excludePaths` entry per hit, with the URL that matched as the reason. Template
+# entries (static assets, generic logout) are kept as they are.
+
+patterns:
+  - name: logout
+    match: '(?i)(^|[/?&=_.-])(log[-_]?out|log[-_]?off|sign[-_]?out|sign[-_]?off)($|[/?&=_.-])'
+  - name: delete
+    match: '(?i)(^|[/?&=_.-])(delete|remove|destroy|purge|erase)($|[/?&=_.-])'
+  - name: account close
+    match: '(?i)(^|[/?&=_.-])(deactivate|close[-_]?account|cancel[-_]?account|withdraw|unregister)($|[/?&=_.-])'
+  - name: password change
+    match: '(?i)(change|update|reset)[-_]?(password|passwd|pwd)|(password|passwd)/(change|update|reset)'
+  - name: unsubscribe
+    match: '(?i)(^|[/?&=_.-])(unsubscribe|opt[-_]?out)($|[/?&=_.-])'
+  - name: session end
+    match: '(?i)(^|[/?&=_.-])(revoke|invalidate|end[-_]?session|terminate)($|[/?&=_.-])'
+
+# Words that show the page is for a logged-in user (literal, case-sensitive), checked
+# against the HTML bodies of the logged-in HAR and not the anonymous one. Candidates for
+# `verification.loggedInRegex`; the AI chooses among the ones found.
+logged_in_markers: ["Logout", "Log out", "Log Out", "Sign out", "Sign Out", "My account",
+                    "My Account", "My page", "ログアウト", "マイページ"]
+# Literal markers of a login form, candidates for `loggedOutRegex`.
+logged_out_markers: ['name="password"', "name='password'", 'type="password"', "type='password'"]
