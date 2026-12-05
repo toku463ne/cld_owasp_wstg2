@@ -163,6 +163,18 @@ stored under the selected tag and note which tag's recon they read.
 address, proxy, WAF/CDN settings, whether the run went to the origin directly). It is shown in the
 comparison header so a difference between two tags is read with its context.
 
+**Origin-direct run.** To check that the origin server refuses connections that do not come through
+the WAF/CDN (a common misconfiguration after a CDN is added), a tag can run against the origin IP
+directly. First authorize the IP in *Settings* (the scope record's *Origin IPs*), then set it on a
+tag - on the Tags page, or `uv run wstg tag-origin www.example.com cf-on-origin 203.0.113.9` (an
+`ip:port` is allowed). While that tag is selected, the collection run connects to that IP instead
+of resolving the host name; the host name, the `Host` header and the TLS SNI stay `www.example.com`,
+so only name resolution changes (like curl's `--resolve`). If the origin answers the same requests
+the CDN blocks, the origin is reachable around the CDN. Which IP was used is recorded with the run
+and each version, and shown as an "origin-direct" chip in the comparison. Python-based tools follow
+the override; external scanners that resolve the name themselves (curl, ffuf, nikto) need their own
+`--resolve`.
+
 **Compare.** The *Compare* tab (or `uv run wstg compare TARGET cf-off cf-on [--out FILE]`) shows two
 conditions side by side: per evidence what each side holds and whether it was blocked, the public
 IP addresses that the evidence of both sides contains (an origin address still visible behind the
@@ -317,6 +329,7 @@ uv run wstg collect TARGET --tag NAME ...                # select the tag first,
 uv run wstg compare TARGET TAG1 TAG2 [--with TARGET2] [--format md|json] [--out FILE]   # two conditions side by side (tag '-' = no tag; --with = a second host name)
 uv run wstg collect TARGET --mode active --inputs-from TAG --agree --run   # Active probes read another tag's recon
 uv run wstg tag-conditions TARGET NAME TEXT             # record a tag's run conditions
+uv run wstg tag-origin TARGET NAME [IP[:PORT]|--clear]  # origin-direct run: connect to this IP, host name and TLS SNI unchanged
 uv run wstg tag-list TARGET                              # tags of a target (* = selected)
 uv run wstg tag-add TARGET NAME [--note TEXT] [--latest] [--select]   # --latest: label what is already collected
 uv run wstg tag-select TARGET NAME|--none                # the tag new evidence gets and collected evidence is read from

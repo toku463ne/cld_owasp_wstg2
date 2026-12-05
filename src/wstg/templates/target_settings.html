@@ -17,9 +17,13 @@
   <p><label>Allowed hosts (one per line; <code>*.example.com</code> matches subdomains)
     <textarea name="allowed_hosts" rows="3">{{ scope.allowed_hosts | join('\n') }}</textarea></label></p>
   <p><label>Allowed ports (comma-separated) <input name="allowed_ports" value="{{ scope.allowed_ports | join(',') }}"></label></p>
+  <p><label>Origin IPs for a direct run (one per line; around the WAF/CDN)
+    <textarea name="origin_ips" rows="2" placeholder="203.0.113.9">{{ scope.origin_ips | join('\n') }}</textarea></label>
+    <span class="muted">A tag can connect to one of these IPs instead of resolving {{ target.name }} (Tags page). The host name and TLS SNI stay {{ target.name }}; only name resolution changes. Set the tag's origin with <code>wstg tag-origin</code> or on the Tags page.</span></p>
   {% else %}
   <input type="hidden" name="allowed_hosts" value="{{ scope.allowed_hosts | join('\n') }}">
   <input type="hidden" name="allowed_ports" value="">
+  <input type="hidden" name="origin_ips" value="">
   <input type="hidden" name="base_url" value="">
   <p class="muted">A domain target runs passive commands only (DNS, WHOIS, certificate logs, archives); no hosts or ports are contacted.</p>
   {% endif %}

@@ -14,6 +14,7 @@ tags new versions, moves the `latest` links, and changes the selected tag.
 from __future__ import annotations
 
 import re
+from ipaddress import ip_address
 from typing import TYPE_CHECKING
 
 from . import db as dbmod
@@ -24,6 +25,35 @@ if TYPE_CHECKING:
 _NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 MAX_NOTE = 300
 MAX_CONDITIONS = 4000
+
+
+def parse_origin(text: str) -> tuple[str, int | None]:
+    """An origin override `ip` or `ip:port` (an IPv6 literal is bracketed:
+    `[::1]:8443`) as (ip, port|None). Raises TagError on a bad value."""
+    text = (text or "").strip()
+    if not text:
+        return "", None
+    host, port = text, None
+    if text.startswith("["):                       # [ipv6] or [ipv6]:port
+        end = text.find("]")
+        if end == -1:
+            raise TagError(f"bad origin: {text!r}")
+        host, rest = text[1:end], text[end + 1:]
+        if rest.startswith(":"):
+            port = rest[1:]
+        elif rest:
+            raise TagError(f"bad origin: {text!r}")
+    elif text.count(":") == 1:                      # ipv4:port (an unbracketed IPv6 has many colons)
+        host, port = text.split(":")
+    try:
+        ip = str(ip_address(host))
+    except ValueError:
+        raise TagError(f"origin is not an IP address: {host!r} (use ip or ip:port)") from None
+    if port is not None:
+        if not str(port).isdigit() or not 1 <= int(port) <= 65535:
+            raise TagError(f"bad origin port: {port!r}")
+        port = int(port)
+    return ip, port
 
 
 class TagError(Exception):
@@ -92,6 +122,24 @@ def set_conditions(db: dbmod.Database, target: tmod.Target, name: str, text: str
     with db.tx() as conn:
         conn.execute("UPDATE tags SET conditions = ? WHERE id = ?", (text, tag["id"]))
         db.audit(conn, actor, "tag.conditions", target=target.name, tag=tag["name"])
+
+
+def set_origin(db: dbmod.Database, target: tmod.Target, name: str, origin: str,
+               authorized: "set[str] | tuple[str, ...]", actor: str) -> str:
+    """Set (or clear, with '') a tag's origin override - the IP its collection runs
+    connect to instead of resolving the host name, for the origin-direct run around
+    the WAF/CDN. The IP must be authorized in the scope (`authorized`). Returns the
+    stored value (ip or ip:port)."""
+    tag = need(db, target, name)
+    ip, port = parse_origin(origin)
+    if ip and ip not in authorized:
+        raise TagError(f"{ip} is not an authorized origin IP of {target.name}; add it to the scope "
+                       "record's origin IPs first")
+    stored = "" if not ip else (f"[{ip}]:{port}" if port and ":" in ip else f"{ip}:{port}" if port else ip)
+    with db.tx() as conn:
+        conn.execute("UPDATE tags SET origin = ? WHERE id = ?", (stored, tag["id"]))
+        db.audit(conn, actor, "tag.origin", target=target.name, tag=tag["name"], origin=stored or None)
+    return stored
 
 
 def selected_id(db: dbmod.Database, target: tmod.Target) -> int:

@@ -22,7 +22,8 @@ Last updated: 2026-12-04
 | T2 | Verdicts and AI reviews per tag; "blocked" result | **Done** | Per-tag judgement state and `_ai` folder, finding tags, `edge.py` block detection, pass refused on blocked evidence |
 | T3 | Compare tab | **Done** | `compare.py`, Compare tab, `wstg compare`, Markdown / JSON export |
 | T3b | Compare across two host names | **Done** | two different same-type targets as the two sides (reuse a CDN-less host's evidence); findings matched by kind+subject |
-| T4 | Probes reading another tag's recon; run conditions | **Done** | `--inputs-from TAG`, `tags.conditions`; origin-direct run deferred (recorded in conditions for now) |
+| T4 | Probes reading another tag's recon; run conditions | **Done** | `--inputs-from TAG`, `tags.conditions` |
+| T4b | Origin-direct run (around the WAF/CDN) | **Done** | `resolve.py` seam (`WSTG_RESOLVE`), `tags.origin` + scope `origin_ips`, `wstg tag-origin`, shown on the Tags page and in Compare |
 
 ### Tags and comparison of two conditions (owner request, 2026-12-04): T1 delivered
 The owner wants to compare a site before and after putting it behind Cloudflare (lab domain
@@ -933,16 +934,35 @@ over a lower attachment cap or a batch run.
 - ngrep only sees plaintext HTTP, so it is not used for HTTPS targets.
 - Details are settled in M9.
 
-## Open T4 item: origin-direct run
+### Origin-direct run (owner request, 2026-12-05): T4b delivered
 
-The owner wants a run that reaches the origin server directly, around the WAF/CDN, to check that
+The owner wanted a run that reaches the origin server directly, around the WAF/CDN, to check that
 the origin refuses connections that do not come through the CDN (a common misconfiguration after a
-CDN is added). The clean design is one resolve seam - a `host:port:ip` override passed to every
-sender and scope-checked (the host stays the FQDN, only the connection target changes, and the
-origin IP must be in the scope record) - rather than per-probe flags. Not yet built. In the
-meantime: add the origin IP and base URL to a separate FQDN target (or the scope), collect under a
-tag such as `cf-on-origin`, and record what was done in the tag's conditions; the Compare
-origin-exposure section already flags origin addresses that leak.
+CDN is added). Built as the one resolve seam the earlier note proposed, not per-probe flags:
+
+- `src/wstg/resolve.py` - parses a curl-style `host:port:ip` override and patches
+  `socket.getaddrinfo` once (`install_from_env` from `WSTG_RESOLVE`), so every Python sender
+  (urllib/`entrypoints.fetch`, `http.client`, raw sockets) connects to the origin IP while the
+  URL, the `Host` header and the TLS SNI stay the host name - only name resolution changes. The
+  `wstg` package installs it on import **only when `WSTG_RESOLVE` is set**, so just the per-job
+  subprocess (which inherits the variable) is affected, never the long-lived web or worker process.
+- Authorization: a new scope field `scopes.origin_ips` lists the IPs allowed for an origin-direct
+  run (FQDN targets only; validated as IP literals, set in Settings or `update_scope`). A tag
+  carries `tags.origin` (`ip` or `ip:port`); `tags.set_origin` refuses an IP not in `origin_ips`.
+- The runner (`Runner.origin_resolve`) builds the `host:port:ip` from the selected tag's origin
+  and the scope's base port, re-checks the IP against `origin_ips` (a job is **refused** if it was
+  de-authorized after the tag was set), puts it in the child env as `WSTG_RESOLVE`, records it on
+  the job (`jobs.resolve`) and each version (`meta.json` "resolve"). Passive, `fqdn_targets` and
+  jump-host (`direct`) evidence are left on normal DNS.
+- Surfaced: `wstg tag-origin TARGET NAME [IP[:PORT]|--clear]`, an Origin IP column + form on the
+  Tags page, and an "origin-direct" chip in the Compare conditions header and Markdown export. The
+  Compare origin-exposure section still flags origin addresses that leak.
+
+External binaries that resolve the name themselves (curl, ffuf, nikto) are not covered by the
+getaddrinfo patch; give them `--resolve host:port:ip` from `WSTG_RESOLVE` where it matters. Tests:
+`tests/test_resolve.py` (parse/entry/parse_origin, install rewrites only the named host, a loopback
+server proving the connection goes to the override IP while `Host` stays the FQDN, scope
+authorization, and the runner setting + recording `WSTG_RESOLVE`).
 
 ## Milestones
 

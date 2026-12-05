@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import date
+from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -89,11 +90,19 @@ class Scope:
     valid_until: str | None
     updated_at: str
     updated_by: str
+    origin_ips: tuple[str, ...] = ()      # IPs authorized for an origin-direct run (around the CDN)
 
     @property
     def base_port(self) -> int:
         u = urlsplit(self.base_url)
         return u.port or (443 if u.scheme == "https" else 80)
+
+    def origin_authorized(self, ip: str) -> bool:
+        try:
+            ip = str(ip_address((ip or "").strip()))
+        except ValueError:
+            return False
+        return ip in self.origin_ips
 
 
 _TARGET_SQL = """SELECT t.id, t.name, t.type, t.parent_id, p.name AS parent_name, t.description, t.created_at
@@ -179,7 +188,8 @@ def get_scope(db: dbmod.Database, target: Target) -> Scope:
         allowed_ports=tuple(int(p) for p in r["allowed_ports"].replace(" ", "").split(",") if p),
         base_url=r["base_url"], authorization_ref=r["authorization_ref"],
         valid_from=r["valid_from"], valid_until=r["valid_until"],
-        updated_at=r["updated_at"], updated_by=r["updated_by"])
+        updated_at=r["updated_at"], updated_by=r["updated_by"],
+        origin_ips=tuple(h for h in (r["origin_ips"] or "").split() if h))
 
 
 def _parse_date(value: str, label: str) -> str | None:
@@ -197,11 +207,21 @@ def _parse_date(value: str, label: str) -> str | None:
 
 def update_scope(db: dbmod.Database, target: Target, *, allowed_hosts: str, allowed_ports: str,
                  base_url: str, authorization_ref: str, valid_from: str, valid_until: str,
-                 actor: str) -> None:
+                 actor: str, origin_ips: str = "") -> None:
     hosts = []
     for h in allowed_hosts.replace(",", " ").split():
         wild = h.startswith("*.")
         hosts.append(("*." if wild else "") + normalize_name(h[2:] if wild else h))
+    origins = []
+    for ip in (origin_ips or "").replace(",", " ").split():
+        try:
+            ip = str(ip_address(ip))
+        except ValueError:
+            raise TargetError(f"origin IP is not an IP address: {ip!r}") from None
+        if ip not in origins:
+            origins.append(ip)
+    if origins and target.type != "fqdn":
+        raise TargetError("only an FQDN target has an origin to reach directly")
     ports = []
     for p in allowed_ports.replace(" ", "").split(","):
         if not p:
@@ -224,11 +244,12 @@ def update_scope(db: dbmod.Database, target: Target, *, allowed_hosts: str, allo
     with db.tx() as conn:
         conn.execute(
             "UPDATE scopes SET allowed_hosts=?, allowed_ports=?, base_url=?, authorization_ref=?,"
-            " valid_from=?, valid_until=?, updated_at=?, updated_by=? WHERE target_id=?",
+            " valid_from=?, valid_until=?, origin_ips=?, updated_at=?, updated_by=? WHERE target_id=?",
             ("\n".join(hosts), ",".join(map(str, sorted(set(ports)))), base_url,
-             authorization_ref.strip(), vf, vu, dbmod.utcnow(), actor, target.id))
+             authorization_ref.strip(), vf, vu, "\n".join(origins), dbmod.utcnow(), actor, target.id))
         db.audit(conn, actor, "scope.update", target=target.name, hosts=hosts, ports=sorted(set(ports)),
-                 base_url=base_url, authorization_ref=authorization_ref.strip(), valid_from=vf, valid_until=vu)
+                 base_url=base_url, authorization_ref=authorization_ref.strip(), valid_from=vf, valid_until=vu,
+                 origin_ips=origins)
 
 
 def scope_problems(scope: Scope, today: date | None = None) -> list[str]:

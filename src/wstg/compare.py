@@ -63,6 +63,7 @@ class Side:
     note: str
     conditions: str
     label: str      # for display in text (includes the target name when the two differ)
+    origin: str = ""   # the tag's origin-direct IP, when its runs went around the WAF/CDN
 
 
 # --------------------------------------------------------------------------
@@ -478,16 +479,18 @@ def _resolve(db: dbmod.Database, target: tmod.Target, tag: str, cross: bool) -> 
     """A side of a comparison. `tag` '' or '-' means the no-tag state (tag id 0, every
     version, as the store reads it with no tag selected); otherwise a tag of `target`."""
     if tag in ("", "-", None):
-        name, note, conditions, tag_id = "", "", "", 0
+        name, note, conditions, origin, tag_id = "", "", "", "", 0
     else:
         try:
             row = tagmod.need(db, target, tag)
         except tagmod.TagError as e:
             raise CompareError(str(e)) from None
-        name, note, conditions, tag_id = row["name"], row["note"], row["conditions"], row["id"]
+        name, note, conditions, origin, tag_id = (row["name"], row["note"], row["conditions"],
+                                                  row["origin"] or "", row["id"])
     disp = name or "no tag"
     label = f"{target.name}/{disp}" if cross else disp
-    return Side(target=target, tag_id=tag_id, name=name, note=note, conditions=conditions, label=label)
+    return Side(target=target, tag_id=tag_id, name=name, note=note, conditions=conditions,
+                label=label, origin=origin)
 
 
 def build(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store,
@@ -535,7 +538,7 @@ def build(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Sto
     }
     return {"target": a_target.name, "type": a_target.type, "a": sa.label, "b": sb.label,
             "target_a": sa.target.name, "target_b": sb.target.name, "cross": cross,
-            "note_a": sa.note, "note_b": sb.note,
+            "note_a": sa.note, "note_b": sb.note, "origin_a": sa.origin, "origin_b": sb.origin,
             "conditions_a": sa.conditions, "conditions_b": sb.conditions, "generated_at": dbmod.utcnow(),
             "warnings": _warnings(db, store, sa, sb, groups, ra, rb),
             "summary": summary, "groups": groups, "origin": origin, "tests": tests, "findings": findings}
@@ -572,6 +575,10 @@ def to_markdown(d: dict) -> str:
     out = [f"# {d['target']}: {a} compared with {b}", "",
            f"Generated {d['generated_at']}. Reference: `{a}`" + (f" ({d['note_a']})" if d["note_a"] else "")
            + f"; compared: `{b}`" + (f" ({d['note_b']})" if d["note_b"] else "") + ".", ""]
+    for n, origin in ((a, d.get("origin_a")), (b, d.get("origin_b"))):
+        if origin:
+            out += [f"**Origin-direct, {n}:** collected against the origin IP `{origin}`, around the WAF/CDN "
+                    "(host name and TLS SNI unchanged).", ""]
     for n, cond in ((a, d.get("conditions_a")), (b, d.get("conditions_b"))):
         if cond:
             out += [f"**Run conditions, {n}:** {_md(cond)}", ""]

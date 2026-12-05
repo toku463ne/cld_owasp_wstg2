@@ -351,6 +351,24 @@ def cmd_tag_conditions(args) -> int:
     return 0
 
 
+def cmd_tag_origin(args) -> int:
+    from . import tags as tagmod, targets as tmod
+    r, t = _tag_target(args)
+    scope = tmod.get_scope(r.db, t)
+    origin = "" if args.clear else args.origin
+    if origin is None:
+        raise config.ConfigError("give an origin (ip or ip:port), or --clear")
+    try:
+        stored = tagmod.set_origin(r.db, t, args.name, origin, set(scope.origin_ips), "cli")
+    except tagmod.TagError as e:
+        raise config.ConfigError(str(e)) from None
+    if stored:
+        print(f"{t.name}: tag {args.name} runs against origin {stored} (host name and TLS SNI stay {t.name})")
+    else:
+        print(f"{t.name}: origin of tag {args.name} cleared (normal DNS)")
+    return 0
+
+
 def cmd_collect(args) -> int:
     from . import runner as rmod, tags as tagmod, targets as tmod
     r = _runner(_cfg())
@@ -767,6 +785,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("name")
     s.add_argument("text", help="the conditions text ('' to clear)")
     s.set_defaults(func=cmd_tag_conditions)
+
+    s = sub.add_parser("tag-origin", help="set a tag's origin-direct IP: its runs connect to this IP "
+                       "(around the WAF/CDN), host name and TLS SNI unchanged; the IP must be in the scope's origin IPs")
+    s.add_argument("target")
+    s.add_argument("name")
+    s.add_argument("origin", nargs="?", help="origin IP, or ip:port (e.g. 203.0.113.9 or 203.0.113.9:8443)")
+    s.add_argument("--clear", action="store_true", help="clear the origin (normal DNS)")
+    s.set_defaults(func=cmd_tag_origin)
 
     s = sub.add_parser("tag-set", help="put a tag on evidence versions, or take it off")
     s.add_argument("target")

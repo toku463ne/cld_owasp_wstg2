@@ -53,6 +53,7 @@ from urllib.parse import urlsplit
 from . import catalog as catmod
 from . import db as dbmod
 from . import evidence as evmod
+from . import resolve as resmod
 from . import tags as tagmod
 from . import targets as tmod
 from .config import Config
@@ -421,17 +422,17 @@ def _insert_job(db: dbmod.Database, target: tmod.Target, mode: str, actor: str, 
             raise RunError(f"job {busy[0]} for {target.name} is still active")
         # The tag selected now: it cannot be switched while the job is active, so every
         # version the job stores carries it.
-        tag = conn.execute("SELECT g.name FROM selected_tags s JOIN tags g ON g.id = s.tag_id"
+        tag = conn.execute("SELECT g.name, g.origin FROM selected_tags s JOIN tags g ON g.id = s.tag_id"
                            " WHERE s.target_id = ?", (target.id,)).fetchone()
         cur = conn.execute("INSERT INTO jobs (target_id, mode, status, created_at, created_by, evidence_id, force,"
-                           " stale, tag, inputs_from) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                           " stale, tag, inputs_from, resolve) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                            (target.id, mode, "queued", dbmod.utcnow(), actor, evidence_id, int(force), int(stale),
-                            tag[0] if tag else "", inputs_from))
+                            tag[0] if tag else "", inputs_from, (tag[1] if tag else "") or ""))
         job_id = cur.lastrowid
         conn.executemany("INSERT INTO job_items (job_id, seq, evidence_id, status) VALUES (?,?,?,'pending')",
                          [(job_id, i, e.id) for i, e in enumerate(evs, 1)])
         db.audit(conn, actor, "job.enqueue", target=target.name, job=job_id, mode=mode, items=len(evs),
-                 tag=tag[0] if tag else None, inputs_from=inputs_from or None,
+                 tag=tag[0] if tag else None, origin=(tag[1] if tag else "") or None, inputs_from=inputs_from or None,
                  evidence=evidence_id or None, force=force or None, stale=stale or None)
     return job_id
 
@@ -469,7 +470,7 @@ class Runner:
         self.cfg, self.db, self.cat, self.store = cfg, db, cat, store
         self.worker = f"{socket.gethostname()}:{os.getpid()}"
 
-    def env(self) -> dict[str, str]:
+    def env(self, resolve: str = "") -> dict[str, str]:
         env = {k: v for k, v in os.environ.items()
                if k in ("PATH", "HOME", "LANG", "LC_ALL", "TERM", "USER", "TMPDIR", "SSH_AUTH_SOCK")}
         env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
@@ -481,7 +482,24 @@ class Runner:
         if self.cfg.http_proxy:
             for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
                 env[k] = self.cfg.http_proxy
+        # Origin-direct run: the Python tools resolve the host name to this IP (see resolve.py).
+        if resolve:
+            env[resmod.ENV] = resolve
         return env
+
+    def origin_resolve(self, target: tmod.Target, scope: tmod.Scope) -> str:
+        """The WSTG_RESOLVE override for the target's selected tag, or '' - the origin
+        IP the run connects to, with the host name and TLS SNI left as the FQDN.
+        Raises ScopeError when the tag's origin IP is not authorized in the scope."""
+        tag = tagmod.selected(self.db, target)
+        if not tag or not (tag.get("origin") or ""):
+            return ""
+        ip, port = tagmod.parse_origin(tag["origin"])
+        if not scope.origin_authorized(ip):
+            raise tmod.ScopeError(
+                f"tag {tag['name']} runs against origin {ip}, which is not an authorized origin IP "
+                f"of {target.name}; add it to the scope record's origin IPs")
+        return resmod.entry(target.name, port or scope.base_port, ip)
 
     def _heartbeat(self, job_id: int, seq: int | None = None) -> str:
         """Update the heartbeat; return the job status (to notice cancelling), or
@@ -515,6 +533,14 @@ class Runner:
         limit = catmod.paused_timeout(ev, self.cfg.pause)
         via = self.cfg.direct_ssh if ev.direct else ""
         proxy = "" if via else self.cfg.http_proxy   # the jump host connects directly
+        # Origin-direct run: resolve the host name to the selected tag's origin IP. Only for
+        # a local run that contacts the target (a jump-host or passive command is unaffected).
+        try:
+            resolve = "" if (via or ev.passive or ev.fqdn_targets) else self.origin_resolve(target, scope)
+        except tmod.ScopeError as e:
+            shutil.rmtree(tmp, ignore_errors=True)
+            return Outcome("refused", str(e))
+        job_env = self.env(resolve=resolve)
         ev_paths = input_paths(self.cfg, target, ev, self.cat, store=self.store, inputs_from=inputs_from)
         try:
             argv, run_argv, rec_argv = build_argv(ev, values, proxy, self.cfg.pause, ev_paths)
@@ -543,7 +569,7 @@ class Runner:
 
         remote = None
         if via:
-            remote = Remote(via, self.env())
+            remote = Remote(via, job_env)
             try:
                 rdir = remote.prepare(argv[0])
             except RunError as e:
@@ -554,7 +580,7 @@ class Runner:
             popen_argv = remote.command(rdir, run_argv, limit)
             tool = f"{via}:{argv[0]}"
         else:
-            tool = shutil.which(argv[0], path=self.env()["PATH"])
+            tool = shutil.which(argv[0], path=job_env["PATH"])
             if not tool:
                 shutil.rmtree(tmp, ignore_errors=True)
                 return Outcome("failed", f"tool not installed: {argv[0]}")
@@ -566,7 +592,7 @@ class Runner:
         with open(tmp / "stdout.txt", "wb") as out, open(tmp / "stderr.txt", "wb") as err:
             try:
                 proc = subprocess.Popen(popen_argv, cwd=tmp, stdin=subprocess.DEVNULL, stdout=out,
-                                        stderr=err, env=self.env(), start_new_session=True)
+                                        stderr=err, env=job_env, start_new_session=True)
             except OSError as e:
                 shutil.rmtree(tmp, ignore_errors=True)
                 if remote:
@@ -645,7 +671,7 @@ class Runner:
                         "tool": tool, "job_id": job_id, "proxy": bool(proxy), "via": via,
                         "pause": self.cfg.pause if ev.pause_args else 0,
                         "message": message, "files": {"command.txt": {}},
-                        "inputs_from": inputs_from or None,
+                        "inputs_from": inputs_from or None, "resolve": resolve or None,
                         "inputs": recorded_inputs(target, ev, self.cat, ev_paths)})
         if status == "complete" and "resume" in values:
             shutil.rmtree(resume, ignore_errors=True)

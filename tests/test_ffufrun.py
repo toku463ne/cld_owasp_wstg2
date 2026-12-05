@@ -111,7 +111,7 @@ def test_runner_keeps_resume_until_complete(cfg, db, tmp_path, monkeypatch):
     cat = catmod.Catalog(wstg_version="4.2", tests={}, evidence={"fz": e})
     store = evmod.Store(cfg, db)
     r = rmod.Runner(cfg, db, cat, store)
-    monkeypatch.setattr(r, "env", lambda: dict(os.environ))
+    monkeypatch.setattr(r, "env", lambda resolve="": dict(os.environ))
     resume = store.folder(t.name, "fz") / rmod.RESUME_FOLDER
     monkeypatch.setenv("FAKE_FFUF_FAIL", "b5")
     assert r.collect(t, e).status == "failed"

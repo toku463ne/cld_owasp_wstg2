@@ -215,8 +215,8 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
     @app.get("/t/<name>/tags")
     @login_required
     def tags_page(name: str):
-        load_target(name)
-        return render_template("tags.html", tab="tags")
+        t = load_target(name)
+        return render_template("tags.html", tab="tags", scope=tmod.get_scope(db, t))
 
     @app.post("/t/<name>/tags")
     @admin_required
@@ -261,6 +261,20 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             flash(str(e))
         return redirect(url_for("tags_page", name=t.name))
 
+    @app.post("/t/<name>/tags/<tag>/origin")
+    @admin_required
+    def tag_origin(name: str, tag: str):
+        t = load_target(name)
+        scope = tmod.get_scope(db, t)
+        try:
+            stored = tagmod.set_origin(db, t, tag, request.form.get("origin", ""),
+                                       set(scope.origin_ips), g.user["username"])
+            flash(f"Origin of {tag} set to {stored} (host name and TLS SNI stay {t.name})." if stored
+                  else f"Origin of {tag} cleared (normal DNS).")
+        except tagmod.TagError as e:
+            flash(str(e))
+        return redirect(url_for("tags_page", name=t.name))
+
     @app.post("/t/<name>/tags/<tag>/latest")
     @admin_required
     def tag_latest(name: str, tag: str):
@@ -287,7 +301,8 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
                     base_url=request.form.get("base_url", ""),
                     authorization_ref=request.form.get("authorization_ref", ""),
                     valid_from=request.form.get("valid_from", ""),
-                    valid_until=request.form.get("valid_until", ""), actor=g.user["username"])
+                    valid_until=request.form.get("valid_until", ""),
+                    origin_ips=request.form.get("origin_ips", ""), actor=g.user["username"])
                 flash("Saved.")
                 return redirect(url_for("target_settings", name=t.name))
             except tmod.TargetError as e:
