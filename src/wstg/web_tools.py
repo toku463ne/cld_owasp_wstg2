@@ -315,9 +315,12 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         t = load_target(name)
         role = request.form.get("role", "").strip()
         url = request.form.get("url", "").strip()
+        cdp = request.form.get("cdp", "").strip()
         try:
             if role and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}", role):
                 raise crun.CaptureRunError("a role is letters, digits, '-' and '_' (for example user, admin, logout)")
+            if cdp and not re.fullmatch(r"https?://[A-Za-z0-9._\-]+(:\d+)?/?", cdp):
+                raise crun.CaptureRunError("attach URL must be like http://127.0.0.1:9222")
             if t.type != "fqdn":
                 raise crun.CaptureRunError("a browser capture needs an FQDN target")
             scope = tmod.get_scope(db, t)
@@ -325,10 +328,15 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             if probs:
                 raise crun.CaptureRunError("the scope record does not allow it: " + "; ".join(probs))
             capmod._start_url(t, scope, url or None)
-            crun.start(cfg, t, role=role, url=url, actor=g.user["username"])
+            crun.start(cfg, t, role=role, url=url, cdp=cdp, actor=g.user["username"])
             with db.tx() as conn:
-                db.audit(conn, g.user["username"], "tool.capture.start", target=t.name, role=role, url=url or None)
-            flash("Capture started: the browser opens on the tool's host. Walk the target, then press Stop and save.")
+                db.audit(conn, g.user["username"], "tool.capture.start", target=t.name, role=role,
+                         url=url or None, cdp=cdp or None)
+            if cdp:
+                flash("Capture started (attach): recording your Chrome at " + cdp
+                      + ". Walk the target there, then press Stop and save.")
+            else:
+                flash("Capture started: the browser opens on the tool's host. Walk the target, then press Stop and save.")
         except (crun.CaptureRunError, capmod.CaptureError, tmod.TargetError, tmod.ScopeError, OSError) as e:
             flash(f"Not started: {e}")
         return redirect(url_for("tool_capture", name=t.name))

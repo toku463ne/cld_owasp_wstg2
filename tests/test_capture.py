@@ -137,3 +137,87 @@ def test_capture_uses_the_configured_proxy(cfg, db, store, site):
         base(url, har_path, state_path, headless=headless, on_request=on_request)
     cap.record_session(dataclasses.replace(cfg, http_proxy="http://127.0.0.1:8080"), db, store, site, drive=drive)
     assert seen == ["http://127.0.0.1:8080"]
+
+
+# ---- attach (CDP) path: the HAR is built from the browser's network events ------------
+
+class _FakeReq:
+    def __init__(self, method, url, headers, post_data=None):
+        self.method, self.url = method, url
+        self._headers = headers
+        self.post_data = post_data
+
+    def headers_array(self):
+        return [{"name": n, "value": v} for n, v in self._headers]
+
+
+class _FakeResp:
+    def __init__(self, request, status, headers, body=b"", status_text="OK", body_error=False):
+        self.request, self.status, self.status_text = request, status, status_text
+        self._headers, self._body, self._err = headers, body, body_error
+
+    def headers_array(self):
+        return [{"name": n, "value": v} for n, v in self._headers]
+
+    def body(self):
+        if self._err:
+            raise RuntimeError("Response body is unavailable for redirect responses")
+        return self._body
+
+
+def test_har_builder_makes_a_loadable_har(tmp_path):
+    from wstg import har as harmod
+    b = cap.HarBuilder()
+    # a text response with a query string and a POST body
+    req = _FakeReq("POST", "https://www.example.com/login?next=/home",
+                   [("Content-Type", "application/x-www-form-urlencoded"), ("Cookie", "SID=abc")],
+                   post_data="user=alice&pw=x")
+    b.on_response(_FakeResp(req, 200,
+                            [("Content-Type", "text/html"), ("Set-Cookie", "SID=new; HttpOnly")],
+                            body=b"<html>hi</html>"))
+    # a binary response is kept base64 (encoding the analysis decodes)
+    img = _FakeReq("GET", "https://www.example.com/a.png", [])
+    b.on_response(_FakeResp(img, 200, [("Content-Type", "image/png")], body=b"\x89PNG\x00\x01"))
+    # a redirect, whose body is unavailable, must not break recording
+    rdr = _FakeReq("GET", "https://www.example.com/old", [])
+    b.on_response(_FakeResp(rdr, 302, [("Location", "https://www.example.com/new")],
+                            body=b"", body_error=True))
+    har = tmp_path / "s.har"
+    assert b.write(har)
+    entries = harmod._load(har)
+    assert entries is not None and len(entries) == 3
+    e0 = entries[0]
+    assert e0["request"]["method"] == "POST"
+    assert e0["request"]["queryString"] == [{"name": "next", "value": "/home"}]
+    assert e0["request"]["postData"]["text"] == "user=alice&pw=x"
+    assert harmod._body_text(e0["response"]) == "<html>hi</html>"      # text kept, searchable
+    assert harmod._set_cookies(e0) == [("SID", ["httponly"])]          # Set-Cookie survives
+    assert entries[1]["response"]["content"]["encoding"] == "base64"   # binary kept base64
+    assert entries[2]["response"]["redirectURL"] == "https://www.example.com/new"
+
+
+def test_har_builder_writes_nothing_when_no_traffic(tmp_path):
+    har = tmp_path / "s.har"
+    assert cap.HarBuilder().write(har) is False
+    assert not har.exists()
+
+
+def test_cli_capture_cdp_attaches_instead_of_launching(cfg, db, site, monkeypatch):
+    """`wstg capture --cdp URL` drives the attach path, passing the CDP URL through, and the
+    HAR it records lands as a har-browse version like the launch path."""
+    from wstg import cli
+    monkeypatch.setattr(cli, "_cfg", lambda: cfg)
+    seen = {}
+
+    def fake_cdp(url, har_path, state_path, *, headless=False, on_request, wait=None,
+                proxy="", cdp_url):
+        seen["cdp_url"] = cdp_url
+        on_request(url)
+        har_path.write_text(json.dumps(_har([
+            {"request": {"method": "GET", "url": url, "headers": []}, "response": {"headers": []}}])))
+
+    monkeypatch.setattr(cap, "_drive_cdp", fake_cdp)
+    rc = cli.main(["capture", "www.example.com", "--role", "user", "--cdp", "http://127.0.0.1:9222"])
+    assert rc == 0
+    assert seen["cdp_url"] == "http://127.0.0.1:9222"
+    assert evmod.Store(cfg, db).load("www.example.com", "har-browse") is not None

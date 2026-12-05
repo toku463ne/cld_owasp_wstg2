@@ -22,12 +22,14 @@ prints no values).
 
 from __future__ import annotations
 
+import base64
 import json
+import re
 import tempfile
 import threading
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from . import db as dbmod
 from . import evidence as evmod
@@ -187,6 +189,195 @@ def _drive(start_url: str, har_path: Path, state_path: Path, *, headless: bool,
             print(f"  (could not save storage state: {e})")
         context.close()   # flushes the HAR to disk
         browser.close()
+
+
+# --- Origin-direct / real-browser path: attach to a Chrome the tester started -------------
+#
+# The launch path above lets Playwright start Chromium, which marks the browser as automated
+# (navigator.webdriver = true, --enable-automation): bot checks such as reCAPTCHA then refuse
+# the login. The attach path instead connects to a Chrome the tester started themselves with
+# --remote-debugging-port, so the browser is an ordinary one (their profile, webdriver false)
+# and the login goes through. Playwright's own HAR recorder is a context-creation option and
+# cannot be bolted onto the tester's already-open context, so the HAR is assembled here from
+# the network events; the DOM snapshots and the storage state are taken the same way as above.
+
+_BODY_TEXT_CAP = 10_000_000     # bytes of a text body kept whole in the HAR
+_BODY_BIN_CAP = 2_000_000       # bytes of a non-text body kept (base64), then cut
+_TEXTY_RE = re.compile(r"(html|json|xml|javascript|ecmascript|css|text/|urlencoded|svg)", re.I)
+
+
+def _header_value(headers: list[dict], name: str) -> str:
+    name = name.lower()
+    for h in headers:
+        if str(h.get("name", "")).lower() == name:
+            return str(h.get("value", ""))
+    return ""
+
+
+def _query_string(url: str) -> list[dict]:
+    q = urlsplit(url).query
+    return [{"name": k, "value": v} for k, v in parse_qsl(q, keep_blank_values=True)]
+
+
+def _headers_array(obj) -> list[dict]:
+    """[{name, value}] for a Playwright request or response, keeping repeats (Set-Cookie)."""
+    try:
+        return [{"name": h["name"], "value": h["value"]} for h in obj.headers_array()]
+    except Exception:   # noqa: BLE001 - older Playwright, or a round-trip that failed
+        try:
+            return [{"name": k, "value": v} for k, v in (obj.headers or {}).items()]
+        except Exception:   # noqa: BLE001
+            return []
+
+
+def _har_entry(response) -> dict:
+    """One HAR 1.2 entry built from a Playwright Response (and its Request). Response bodies
+    are kept as text for the types the analysis reads, else base64 (encoding "base64", which
+    wstg-har decodes), so the stored HAR is what the launch path's recorder would have made."""
+    req = response.request
+    url = req.url
+    req_headers = _headers_array(req)
+    resp_headers = _headers_array(response)
+    try:
+        post_text = req.post_data
+    except Exception:   # noqa: BLE001
+        post_text = None
+    request = {
+        "method": req.method,
+        "url": url,
+        "httpVersion": "HTTP/1.1",
+        "headers": req_headers,
+        "queryString": _query_string(url),
+        "cookies": [],
+        "headersSize": -1,
+        "bodySize": len(post_text.encode("utf-8", "replace")) if post_text else 0,
+    }
+    if post_text:
+        request["postData"] = {
+            "mimeType": _header_value(req_headers, "content-type") or "application/octet-stream",
+            "text": post_text, "params": []}
+    content: dict = {"size": 0, "mimeType": _header_value(resp_headers, "content-type")}
+    try:
+        body = response.body()
+    except Exception:   # noqa: BLE001 - redirects and cached/empty responses have no body
+        body = b""
+    if body:
+        content["size"] = len(body)
+        if _TEXTY_RE.search(content["mimeType"]) and len(body) <= _BODY_TEXT_CAP:
+            try:
+                content["text"] = body.decode("utf-8")
+            except UnicodeDecodeError:
+                content["text"] = base64.b64encode(body).decode("ascii")
+                content["encoding"] = "base64"
+        else:
+            content["text"] = base64.b64encode(body[:_BODY_BIN_CAP]).decode("ascii")
+            content["encoding"] = "base64"
+            if len(body) > _BODY_BIN_CAP:
+                content["comment"] = f"body cut: first {_BODY_BIN_CAP} of {len(body)} bytes"
+    return {
+        "startedDateTime": dbmod.utcnow(),
+        "time": -1,
+        "request": request,
+        "response": {
+            "status": response.status,
+            "statusText": getattr(response, "status_text", "") or "",
+            "httpVersion": "HTTP/1.1",
+            "headers": resp_headers,
+            "cookies": [],
+            "content": content,
+            "redirectURL": _header_value(resp_headers, "location"),
+            "headersSize": -1,
+            "bodySize": content["size"],
+        },
+        "cache": {},
+        "timings": {"send": -1, "wait": -1, "receive": -1},
+    }
+
+
+class HarBuilder:
+    """Collects a HAR 1.2 log from Playwright network events (the attach path)."""
+
+    def __init__(self):
+        self.entries: list[dict] = []
+
+    def on_response(self, response) -> None:
+        try:
+            self.entries.append(_har_entry(response))
+        except Exception:   # noqa: BLE001 - one bad response must not stop the recording
+            pass
+
+    def write(self, path: Path) -> bool:
+        """Write the HAR; leave the file absent when nothing was recorded, so the caller
+        reports "no HAR" (as the launch path does when the browser produced no traffic)."""
+        if not self.entries:
+            return False
+        log = {"version": "1.2", "creator": {"name": "wstg-capture-attach", "version": "1"},
+               "pages": [], "entries": self.entries}
+        path.write_text(json.dumps({"log": log}, ensure_ascii=False), encoding="utf-8")
+        return True
+
+
+def _drive_cdp(start_url: str, har_path: Path, state_path: Path, *, headless: bool = False,
+               on_request, wait=_wait_for_finish, proxy: str = "", cdp_url: str) -> None:
+    """Attach to the tester's own Chrome over CDP and record there.
+
+    `headless` and `proxy` are ignored (the attached browser is the tester's, already headful
+    and with its own proxy); they are accepted so this has the same shape as `_drive`.
+    """
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as e:
+        raise CaptureError(
+            "Playwright is not installed. On Kali run scripts/setup-kali.sh, or: "
+            "uv sync && uv run playwright install chromium") from e
+    with sync_playwright() as pw:
+        try:
+            browser = pw.chromium.connect_over_cdp(cdp_url)
+        except Exception as e:   # noqa: BLE001 - surface a clear hint for a Chrome that is not listening
+            raise CaptureError(
+                f"cannot attach to Chrome at {cdp_url} ({str(e).splitlines()[0]}). Start your own "
+                "Chrome first, for example: google-chrome --remote-debugging-port=9222 "
+                "--user-data-dir=$HOME/.wstg-chrome , then pass --cdp http://127.0.0.1:9222") from e
+        try:
+            contexts = browser.contexts
+            if not contexts:
+                raise CaptureError("the attached Chrome exposes no browser context")
+            context = contexts[0]
+            har = HarBuilder()
+            context.on("request", lambda req: on_request(req.url))
+            context.on("response", har.on_response)
+            open_pages = [p for p in context.pages if not p.is_closed()]
+            page = open_pages[0] if open_pages else context.new_page()
+            print(f"  attached to Chrome at {cdp_url}; opening {start_url}", flush=True)
+            try:
+                resp = page.goto(start_url, wait_until="domcontentloaded", timeout=GOTO_TIMEOUT_MS)
+                print(f"  opened: {resp.status if resp else '-'} {page.url}", flush=True)
+            except Exception as e:   # noqa: BLE001 - navigation can fail; the tester can still browse
+                print(f"  (could not open {start_url}: {str(e).splitlines()[0]}; navigate manually)", flush=True)
+            dom = DomRecorder(start_url)
+            done = threading.Event()
+            threading.Thread(target=lambda: (wait(), done.set()), daemon=True).start()
+            while not done.is_set():
+                pages = [p for p in context.pages if not p.is_closed()]
+                for pg in pages:
+                    dom.snap(pg)
+                try:
+                    pages[0].wait_for_timeout(DOM_EVERY_S * 1000)
+                except Exception:   # noqa: BLE001 - no page open, or it is closing
+                    time.sleep(DOM_EVERY_S)
+            for pg in [p for p in context.pages if not p.is_closed()]:
+                dom.snap(pg)
+            dom.write(dom_path_for(har_path))
+            try:
+                context.storage_state(path=str(state_path))
+            except Exception as e:   # noqa: BLE001
+                print(f"  (could not save storage state: {e})")
+            har.write(har_path)
+        finally:
+            try:
+                browser.close()   # detaches the CDP connection; leaves the tester's Chrome running
+            except Exception:   # noqa: BLE001
+                pass
 
 
 def record_session(cfg: Config, db: dbmod.Database, store: evmod.Store, target: tmod.Target, *,

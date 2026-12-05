@@ -33,8 +33,8 @@ def sleeper(monkeypatch):
     """crun.start runs `sleep` instead of wstg capture; records the real command."""
     seen = []
 
-    def command(t, role, url, stop, actor="web"):
-        seen.append(REAL_COMMAND(t, role, url, stop, actor))
+    def command(t, role, url, stop, actor="web", cdp=""):
+        seen.append(REAL_COMMAND(t, role, url, stop, actor, cdp))
         return ["sleep", "30"]
     monkeypatch.setattr(crun, "command", command)
     return seen
@@ -135,3 +135,24 @@ def test_links_to_the_capture_tool(admin_client, site):
     assert "/t/www.example.com/tools/capture?role=logout" in page
     page = admin_client.get("/t/www.example.com/auto").get_data(as_text=True)
     assert "/t/www.example.com/tools/capture?role=" in page
+
+
+def test_command_includes_cdp_when_attaching(site, tmp_path):
+    argv = crun.command(site, "user", "", tmp_path / "stop", "web", "http://127.0.0.1:9222")
+    assert "--cdp" in argv and argv[argv.index("--cdp") + 1] == "http://127.0.0.1:9222"
+    assert "--cdp" not in crun.command(site, "user", "", tmp_path / "stop", "web")
+
+
+def test_web_capture_start_passes_cdp(admin_client, cfg, site, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(crun, "start", lambda cfg, t, **kw: seen.update(kw) or {"pid": 1})
+    r = post(admin_client, "/t/www.example.com/tools/capture/start", role="user", cdp="http://127.0.0.1:9222")
+    assert r.status_code in (200, 302)
+    assert seen.get("cdp") == "http://127.0.0.1:9222"
+
+
+def test_web_capture_start_rejects_a_bad_cdp_url(admin_client, cfg, site, monkeypatch):
+    called = []
+    monkeypatch.setattr(crun, "start", lambda *a, **k: called.append(1) or {"pid": 1})
+    post(admin_client, "/t/www.example.com/tools/capture/start", role="user", cdp="javascript:alert(1)")
+    assert not called                       # the invalid attach URL is refused before starting

@@ -415,7 +415,11 @@ def cmd_capture(args) -> int:
     from . import capture as capmod, targets as tmod
     r = _runner(_cfg())
     t = _target(r, args.target)
-    drive = capmod._drive
+    import functools
+    base_drive = capmod._drive
+    if args.cdp:
+        base_drive = functools.partial(capmod._drive_cdp, cdp_url=args.cdp)
+    drive = base_drive
     actor = "cli"
     if args.stop_file:
         from . import capture_run
@@ -423,7 +427,7 @@ def cmd_capture(args) -> int:
         actor = args.actor or "web"
 
         def drive(*a, **kw):
-            capmod._drive(*a, wait=capture_run.wait_for_stop_file(stop), **kw)
+            base_drive(*a, wait=capture_run.wait_for_stop_file(stop), **kw)
             if stop.read_text().strip() == "discard":
                 raise capmod.CaptureError("discarded by the tester: nothing was stored")
     try:
@@ -808,6 +812,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--role", default="", help="a label for this session (for example anon, user, admin)")
     s.add_argument("--url", default=None, help="start URL (default: the scope base URL)")
     s.add_argument("--headless", action="store_true", help="run the browser headless (for automation/testing)")
+    s.add_argument("--cdp", default="",
+                   help="attach to a Chrome the tester started with --remote-debugging-port instead of "
+                        "launching one (so bot checks see an ordinary browser), e.g. http://127.0.0.1:9222")
     s.add_argument("--stop-file", default=None,
                    help="finish when this file appears (instead of Enter); content 'discard' stores nothing")
     s.add_argument("--actor", default="", help=argparse.SUPPRESS)
