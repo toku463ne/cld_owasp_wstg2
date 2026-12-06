@@ -43,6 +43,17 @@ document.addEventListener("DOMContentLoaded", function () {
         .forEach(function (c) { c.checked = on; });
     });
   });
+  // A button that opens a folded section (<details>) elsewhere on the page and focuses its first field.
+  document.querySelectorAll("button[data-open]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var box = document.querySelector(btn.getAttribute("data-open"));
+      if (!box) return;
+      box.open = true;
+      box.scrollIntoView({ behavior: "smooth", block: "start" });
+      var field = box.querySelector("textarea, input:not([type=hidden])");
+      if (field) setTimeout(function () { field.focus(); }, 300);
+    });
+  });
   document.querySelectorAll("button[data-copy]").forEach(function (btn) {
     btn.addEventListener("click", function () {
       var src = document.querySelector(btn.getAttribute("data-copy"));

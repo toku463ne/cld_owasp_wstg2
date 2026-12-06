@@ -25,3 +25,10 @@ def test_stale_evidence_is_flagged_on_the_step(admin_client, cfg, db):
     _version(store, t, "ct-crtsh", {"crtsh.json": "[]"})               # crt.sh collected again
     page = admin_client.get("/t/example.com/wstg/WSTG-CONF-10").get_data(as_text=True)
     assert "Collect subdomain-cnames again" in page and 'name="from" value="ct-crtsh"' in page
+
+
+def test_paste_ai_answer_button_opens_the_import_form(admin_client, guest_client, cfg, db):
+    tm.create(db, cfg, "example.com", "domain")
+    page = admin_client.get("/t/example.com/wstg/WSTG-CONF-10").get_data(as_text=True)
+    assert 'data-open="#ai-import"' in page and 'id="ai-import"' in page
+    assert 'data-open="#ai-import"' not in guest_client.get("/t/example.com/wstg/WSTG-CONF-10").get_data(as_text=True)

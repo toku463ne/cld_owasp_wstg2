@@ -172,6 +172,11 @@ only the AI noticed. A step whose automatic evidence read an older input now sho
 warning naming the input, with "Collect <id> again" (the stale run from that input: the
 evidence and what reads it, earlier versions kept).
 
+"Paste AI answer" (2026-12-06, owner request): the WSTG page header has a button next to Copy /
+Save AI prompt that opens the existing "Import an AI answer" form (folded once a review exists)
+and focuses it; the whole reply or only the JSON is accepted. One test round-trip without the
+prompt/answer files.
+
 S3 delivered (2026-12-06):
 - Evidence `hidden-params` (catalog/evidence/info.yaml): level active, heavy, not mutating (GET
   only), inputs katana-crawl + har-browse; `wstg-arjun` (`arjunrun.py`) picks up to 25 GET
