@@ -148,6 +148,14 @@ the last one ("Now: ..."). Kill is offered only when neither the capture log nor
 CPU time (sampled from /proc at each refresh into `_capture/cpu.json`) has moved for 5 minutes
 (`STALL_AFTER`).
 
+Evidence for manual steps (2026-12-06, owner: no evidence box on WSTG-CONF-11 step 5): steps that
+ask the tester to record a result but had no evidence now have one - CONF-11 step 5
+cloud-storage-tests (the write test), CONF-09 step 3 upload-type-tests, and new manual evidence
+tls-other-ports (CRYP-01 step 8), cleartext-services (CRYP-03 step 7), hidden-path-access
+(INFO-07 step 4), theharvester-results (INFO-01 step 4, domain). Steps left without one: those
+whose result is a finding (CRYP-02/04, INFO-02/08 "record/write the finding") and INFO-04 step 2
+(an intermediate host grouping).
+
 S3 delivered (2026-12-06):
 - Evidence `hidden-params` (catalog/evidence/info.yaml): level active, heavy, not mutating (GET
   only), inputs katana-crawl + har-browse; `wstg-arjun` (`arjunrun.py`) picks up to 25 GET

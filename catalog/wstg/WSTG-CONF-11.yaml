@@ -54,6 +54,7 @@ steps:
       custom-domain bucket (CNAME), put the provider URL in the list.
     load_note: Requests go to the cloud provider, not the target; only owner-confirmed buckets are contacted.
   - summary: Check anonymous writing (only with agreement)
+    evidence: [cloud-storage-tests]
     operation: >-
       With the owner's agreement, try to upload a harmless file
       (`curl -s -X PUT --data-binary 'wstg write test' https://BUCKET.s3.amazonaws.com/wstg-write-test.txt`;

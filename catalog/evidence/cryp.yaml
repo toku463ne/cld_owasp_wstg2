@@ -146,3 +146,21 @@ evidence:
     argv: ["curl", "-sS", "-k", "--max-time", "10", "-D", "-", "-o", "/dev/null", "{base_url}/", "--next", "-sS", "-k", "--max-time", "10", "-D", "-", "-o", "/dev/null", "{base_url}/", "--next", "-sS", "-k", "--max-time", "10", "-D", "-", "-o", "/dev/null", "{base_url}/", "--next", "-sS", "-k", "--max-time", "10", "-D", "-", "-o", "/dev/null", "{base_url}/", "--next", "-sS", "-k", "--max-time", "10", "-D", "-", "-o", "/dev/null", "{base_url}/", "--next", "-sS", "-k", "--max-time", "10", "-D", "-", "-o", "/dev/null", "{base_url}/", "--next", "-sS", "-k", "--max-time", "10", "-D", "-", "-o", "/dev/null", "{base_url}/", "--next", "-sS", "-k", "--max-time", "10", "-D", "-", "-o", "/dev/null", "{base_url}/", "--next", "-sS", "-k", "--max-time", "10", "-D", "-", "-o", "/dev/null", "{base_url}/", "--next", "-sS", "-k", "--max-time", "10", "-D", "-", "-o", "/dev/null", "{base_url}/"]
     timeout: 90
     load_note: Ten GET requests to the top page.
+
+  - id: tls-other-ports
+    title: TLS on the other ports in scope
+    target_type: fqdn
+    kind: manual
+    description: >-
+      For each TLS port in the scope record other than the web port (mail, API, admin), the
+      testssl output (or its summary) and the judgement by the same criteria as the web
+      port. Write "no other TLS ports" when there are none.
+
+  - id: cleartext-services
+    title: Cleartext services in scope
+    target_type: fqdn
+    kind: manual
+    description: >-
+      For each non-TLS service port in the scope record (FTP, Telnet, plain SMTP/POP3/IMAP):
+      whether it is open, and whether sensitive data (credentials, personal data) passes
+      through it. Write "no cleartext services in scope" when there are none.

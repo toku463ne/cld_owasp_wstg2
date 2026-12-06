@@ -78,6 +78,7 @@ steps:
     evidence: [http-root-http, http-redirect-chain]
     command: grep -iE '^(HTTP/|location:)|^final=' {ev:http-root-http}/stdout.txt {ev:http-redirect-chain}/stdout.txt
   - summary: Scan the other TLS ports in scope (mail, API, admin)
+    evidence: [tls-other-ports]
     operation: >-
       For each other TLS port in the scope record, run testssl against {fqdn} and that port
       (STARTTLS services need the matching -t option) and judge it with the same criteria.

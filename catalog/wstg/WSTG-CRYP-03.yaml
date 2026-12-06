@@ -56,6 +56,7 @@ steps:
       jq -r '.log.entries[] | .request.url' {ev:har-browse}/items/*.har
       | grep -iE '[?&](pass|pwd|token|sessionid|auth|card|ssn|email)=' | sort -u
   - summary: Check cleartext services in scope for sensitive data
+    evidence: [cleartext-services]
     operation: >-
       For each non-TLS service port in the scope record (FTP, Telnet, plain SMTP/POP3/IMAP),
       confirm whether sensitive data passes through it, or that the service is absent.

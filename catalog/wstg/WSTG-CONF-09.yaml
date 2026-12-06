@@ -34,6 +34,7 @@ steps:
       Verdict: fail when any is found; pass when none is; "-" when the output was not
       provided.
   - summary: Check that an uploaded file is not run as a script
+    evidence: [upload-type-tests]
     operation: >-
       If the application accepts uploads and the owner agrees, upload a harmless text file
       named wstg-test.php (or .jsp, .aspx, matching the platform) containing only the text

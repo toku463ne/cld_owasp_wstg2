@@ -34,6 +34,7 @@ steps:
       grep -rhoE '"/[A-Za-z0-9_./-]{2,}"' {ev:site-assets}/site | tr -d '"' | sed 's#^#{base_url}#'; }
       | sort -u | comm -23 - <(sort -u walk.txt crawl.txt) | tee hidden.txt | wc -l
   - summary: Check whether hidden paths open without login
+    evidence: [hidden-path-access]
     command: >-
       while read -r u; do echo "$(curl -sk -m 10 -o /dev/null -w '%{http_code} %{size_download}' "$u") $u"; done < hidden.txt
       | grep -vE '^(404|000) '

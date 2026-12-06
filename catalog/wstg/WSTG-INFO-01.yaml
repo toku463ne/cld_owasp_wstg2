@@ -49,6 +49,7 @@ steps:
       grep -q '^\[' {ev:ct-crtsh}/crtsh.json || echo "ct-crtsh UNAVAILABLE: crt.sh returned no JSON (HTTP 502/503 is common); this is not 'no results' - recollect it; subfinder results are in this step's evidence";
       grep -q '^\[' {ev:ct-crtsh}/crtsh.json && jq -r '.[].name_value' {ev:ct-crtsh}/crtsh.json | sort -u
   - summary: Collect exposed e-mail addresses and hosts with theHarvester
+    evidence: [theharvester-results]
     command: theHarvester -d {domain} -b crtsh,duckduckgo,hackertarget -f theharvester
     load_note: Queries several third-party sources at once. Rate limits give zero results or HTTP 429; narrow -b and retry later.
   - summary: "Dork 1: exposed business and configuration files"

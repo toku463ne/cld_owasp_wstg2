@@ -292,3 +292,20 @@ evidence:
       CDN, WAF, load balancer, reverse proxy, application servers, API gateway,
       databases, third-party services. For each, the evidence it was inferred from and
       whether the system owner confirmed it.
+
+  - id: hidden-path-access
+    title: Hidden paths opened without login
+    target_type: fqdn
+    kind: manual
+    description: >-
+      The output of the hidden-path check of WSTG-INFO-07 (status code, size, and URL of
+      each archived or guessed path that did not answer 404), with a note on which of them
+      open content without login.
+
+  - id: theharvester-results
+    title: theHarvester results
+    target_type: domain
+    kind: manual
+    description: >-
+      The theHarvester output for the domain (e-mail addresses and host names found in
+      third-party sources), with the sources used and any that were rate-limited.
