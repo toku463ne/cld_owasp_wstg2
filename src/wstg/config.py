@@ -25,7 +25,9 @@ repository. Explicit environment variables win over the file.
                             full speed. Use 2 for weak targets (3 to 5 if they still fail)
     WSTG_JOB_STALE_SECONDS  a running job without a heartbeat for this long is marked
                             interrupted (default 120)
-    WSTG_CAPTURE_DISPLAY    X display the browser of a capture started from the web opens
+    WSTG_CAPTURE_DISPLAY    X display the browser of a capture started from the web opens (default:
+                            the web service's DISPLAY, else the desktop session's - systemd user
+                            environment, then this user's own X server, e.g. xrdp's :10 - else :0)
     WSTG_CHROME             Chrome/Chromium binary for a capture that launches its own browser
                             to attach to (default: google-chrome/chromium found on PATH)
     WSTG_CHROME_PROFILE     user-data-dir for that browser, kept between captures so logins

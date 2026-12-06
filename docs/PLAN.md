@@ -101,6 +101,16 @@ S2 design (2026-12-06; first cut, the owner may adjust):
 - Not in the first cut: an authenticated scan (session cookie through `-secret-file` from the
   RAM folder), AI review of the hits, filters like ZAP's.
 
+Capture fix (2026-12-06): "Start capture" opened no browser on Kali. capture.log showed
+display :0 and "Chrome exited before it was ready (exit code 1)"; the desktop is an xrdp
+session on :10.0 and the web service had no DISPLAY, so the default :0 was used. Now
+`capture_run.pick_display` takes WSTG_CAPTURE_DISPLAY, else the service's DISPLAY, else the
+desktop session's (`systemctl --user show-environment`, then the one X socket this user owns in
+/tmp/.X11-unix), else :0, and capture.log names the source. Chrome's own output goes to
+`<profile>/wstg-chrome.log` and its tail is quoted when Chrome exits early, with a hint for the
+display and the locked-profile cases; a profile still held by a running Chrome of this host
+(SingletonLock) is refused with its pid before launching (capture and warm-up).
+
 S3 delivered (2026-12-06):
 - Evidence `hidden-params` (catalog/evidence/info.yaml): level active, heavy, not mutating (GET
   only), inputs katana-crawl + har-browse; `wstg-arjun` (`arjunrun.py`) picks up to 25 GET

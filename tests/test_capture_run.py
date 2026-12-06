@@ -66,9 +66,28 @@ def test_start_status_stop_and_kill(cfg, site, sleeper):
 
 def test_display_env(cfg, monkeypatch):
     monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.setattr(crun, "_systemd_display", lambda: "")
+    monkeypatch.setattr(crun, "_own_x_display", lambda: "")
     assert crun.display_env(cfg)["DISPLAY"] == ":0"
+    monkeypatch.setattr(crun, "_own_x_display", lambda: ":11")
+    assert crun.pick_display(cfg) == (":11", "this user's X server")
+    monkeypatch.setattr(crun, "_systemd_display", lambda: ":10.0")      # an xrdp desktop session
+    assert crun.pick_display(cfg)[0] == ":10.0"
     monkeypatch.setenv("DISPLAY", ":1")
     assert crun.display_env(cfg)["DISPLAY"] == ":1"
+    import dataclasses
+    assert crun.pick_display(dataclasses.replace(cfg, capture_display=":5")) == (":5", "WSTG_CAPTURE_DISPLAY")
+
+
+def test_own_x_display_reads_the_users_socket(tmp_path):
+    d = tmp_path / "x11"
+    d.mkdir()
+    assert crun._own_x_display(d) == ""
+    (d / "X10").write_text("")                       # owned by this user, like an xrdp Xorg
+    assert crun._own_x_display(d) == ":10"
+    (d / "X12").write_text("")
+    assert crun._own_x_display(d) == ""              # two of them: not guessed
+    assert crun._own_x_display(tmp_path / "none") == ""
 
 
 def test_wait_for_stop_file(tmp_path):

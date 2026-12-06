@@ -97,9 +97,47 @@ def proxy_env(cfg: Config) -> dict[str, str]:
     return env
 
 
+def _systemd_display() -> str:
+    """DISPLAY of the user's systemd manager (set by the desktop session at login), or ""."""
+    try:
+        r = subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    for line in r.stdout.splitlines():
+        if line.startswith("DISPLAY="):
+            return line.split("=", 1)[1].strip()
+    return ""
+
+
+def _own_x_display(sockets: Path = Path("/tmp/.X11-unix")) -> str:
+    """The display of the one X server this user runs (e.g. an xrdp session's :10), or ""."""
+    try:
+        mine = sorted(int(f.name[1:]) for f in sockets.iterdir()
+                      if f.name[:1] == "X" and f.name[1:].isdigit() and f.stat().st_uid == os.getuid())
+    except OSError:
+        return ""
+    return f":{mine[0]}" if len(mine) == 1 else ""
+
+
+def pick_display(cfg: Config) -> tuple[str, str]:
+    """(display, where it came from). WSTG_CAPTURE_DISPLAY wins; else the web service's own
+    DISPLAY; else the desktop session's (systemd user environment, then the user's own X
+    server socket - a remote desktop such as xrdp runs on :10, not :0); else :0."""
+    for value, source in ((cfg.capture_display, "WSTG_CAPTURE_DISPLAY"),
+                          (os.environ.get("DISPLAY", ""), "the web service's DISPLAY")):
+        if value:
+            return value, source
+    for fn, source in ((_systemd_display, "the desktop session (systemctl --user show-environment)"),
+                       (_own_x_display, "this user's X server")):
+        value = fn()
+        if value:
+            return value, source
+    return ":0", "the default (no DISPLAY found)"
+
+
 def display_env(cfg: Config) -> dict[str, str]:
     env = dict(os.environ)
-    env["DISPLAY"] = cfg.capture_display or os.environ.get("DISPLAY") or ":0"
+    env["DISPLAY"], env["WSTG_DISPLAY_SOURCE"] = pick_display(cfg)
     if not env.get("XAUTHORITY"):
         xa = Path.home() / ".Xauthority"
         if xa.is_file():
@@ -137,7 +175,8 @@ def start(cfg: Config, t: tmod.Target, *, role: str, url: str, actor: str, cdp: 
     log = d / "capture.log"
     env = display_env(cfg)
     with open(log, "w") as fh:
-        fh.write(f"# started {dbmod.utcnow()} by {actor} on display {env['DISPLAY']}\n")
+        fh.write(f"# started {dbmod.utcnow()} by {actor} on display {env['DISPLAY']} "
+                 f"(from {env.pop('WSTG_DISPLAY_SOURCE', '?')})\n")
         fh.flush()
         proc = popen(command(t, role, url, stop, actor, cdp, builtin), stdin=subprocess.DEVNULL,
                      stdout=fh, stderr=subprocess.STDOUT, env=env, start_new_session=True, close_fds=True)

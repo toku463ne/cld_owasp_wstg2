@@ -23,6 +23,7 @@ prints no values).
 from __future__ import annotations
 
 import json
+import os
 import re
 import tempfile
 import threading
@@ -422,12 +423,38 @@ def find_chrome(explicit: str = "") -> str:
     raise CaptureError("no Chrome/Chromium found on PATH; install it or set WSTG_CHROME")
 
 
-def _wait_devtools_port(active: Path, proc, timeout: float = 30.0) -> int:
+CHROME_LOG = "wstg-chrome.log"       # Chrome's own output, in the profile folder
+
+
+def _chrome_tail(log: Path | None, lines: int = 8) -> str:
+    try:
+        rows = [ln.strip() for ln in log.read_text(errors="replace").splitlines() if ln.strip()] if log else []
+    except OSError:
+        return ""
+    return "\n".join(rows[-lines:])
+
+
+def _exit_hint(tail: str) -> str:
+    low = tail.lower()
+    if "missing x server" in low or "cannot open display" in low or "$display" in low:
+        return ("Chrome cannot open the screen: the web service has no access to the desktop's display. "
+                "Set WSTG_CAPTURE_DISPLAY (e.g. :0), make sure the desktop session is logged in and its "
+                "~/.Xauthority is readable, then restart the web service")
+    if "profile" in low and ("in use" in low or "singleton" in low or "locked" in low):
+        return ("the profile is locked by another Chrome: close that window (pkill -f wstg-chrome) and start again")
+    return ""
+
+
+def _wait_devtools_port(active: Path, proc, timeout: float = 30.0, log: Path | None = None) -> int:
     """Wait for Chrome to write its chosen debugging port to the DevToolsActivePort file."""
     deadline = time.time() + timeout
     while time.time() < deadline:
         if proc.poll() is not None:
-            raise CaptureError(f"Chrome exited before it was ready (exit code {proc.returncode})")
+            tail = _chrome_tail(log)
+            hint = _exit_hint(tail)
+            raise CaptureError(f"Chrome exited before it was ready (exit code {proc.returncode})"
+                               + (f"; {hint}" if hint else "")
+                               + (f"\n  Chrome said ({log}):\n    " + tail.replace("\n", "\n    ") if tail else ""))
         try:
             port = int(active.read_text().splitlines()[0])
             if port > 0:
@@ -436,6 +463,34 @@ def _wait_devtools_port(active: Path, proc, timeout: float = 30.0) -> int:
             pass
         time.sleep(0.2)
     raise CaptureError("Chrome did not open a debugging port within 30 s")
+
+
+def profile_in_use(profile: str | Path) -> int | None:
+    """The pid of a Chrome of this host still running on the profile (its SingletonLock is a
+    link to "<host>-<pid>"), else None. A second Chrome on a locked profile hands its URL to the
+    first one and exits at once, so the capture could not attach."""
+    import socket
+    try:
+        target = os.readlink(Path(profile) / "SingletonLock")
+    except OSError:
+        return None
+    host, _, pid = target.rpartition("-")
+    if host != socket.gethostname() or not pid.isdigit():
+        return None
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return None
+    except PermissionError:
+        return int(pid)
+    return int(pid)
+
+
+def _refuse_if_in_use(profile: str | Path) -> None:
+    pid = profile_in_use(profile)
+    if pid:
+        raise CaptureError(f"a Chrome is still running on this profile (pid {pid}), probably left from an earlier "
+                           f"capture or warm-up: close its window (or `kill {pid}`), then start the capture again")
 
 
 def profile_for(cfg, target: "tmod.Target", role: str = "") -> str:
@@ -476,6 +531,7 @@ def warm_up_profile(chrome: str, profile: str, start_url: str, *, proxy: str = "
     import subprocess
     binary = find_chrome(chrome)
     Path(profile).mkdir(parents=True, exist_ok=True)
+    _refuse_if_in_use(profile)
     args = [binary, f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check"]
     if proxy:
         args.append(f"--proxy-server={proxy}")
@@ -528,6 +584,7 @@ def _launch_chrome_and_attach(start_url: str, har_path: Path, state_path: Path, 
     binary = find_chrome(chrome)
     profile_dir = Path(profile or (Path.home() / ".wstg-chrome"))
     profile_dir.mkdir(parents=True, exist_ok=True)
+    _refuse_if_in_use(profile_dir)
     active = profile_dir / "DevToolsActivePort"
     active.unlink(missing_ok=True)
     args = [binary, f"--user-data-dir={profile_dir}", "--remote-debugging-port=0",
@@ -537,10 +594,11 @@ def _launch_chrome_and_attach(start_url: str, har_path: Path, state_path: Path, 
     if headless:
         args.append("--headless=new")
     print(f"  launching {binary} with a debugging port (profile {profile_dir})", flush=True)
-    proc = subprocess.Popen(args, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    log = profile_dir / CHROME_LOG
+    with open(log, "w") as fh:            # Chrome's messages: kept apart, quoted when it fails to start
+        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT)
     try:
-        port = _wait_devtools_port(active, proc)
+        port = _wait_devtools_port(active, proc, log=log)
         print(f"  Chrome is listening on port {port}; attaching", flush=True)
         _drive_cdp(start_url, har_path, state_path, headless=headless, on_request=on_request,
                    wait=wait, proxy=proxy, cdp_url=f"http://127.0.0.1:{port}")

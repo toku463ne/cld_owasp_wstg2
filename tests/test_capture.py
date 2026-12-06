@@ -7,6 +7,8 @@ har-browse version, and that out-of-scope hosts are reported.
 import json
 from datetime import date, timedelta
 
+import os
+
 import pytest
 
 from wstg import capture as cap
@@ -292,6 +294,38 @@ def test_wait_devtools_port_fails_if_chrome_exits(tmp_path):
             return 3
     with pytest.raises(cap.CaptureError, match="exited before"):
         cap._wait_devtools_port(tmp_path / "none", Proc(), timeout=1)
+
+
+def test_chrome_exit_quotes_what_chrome_said(tmp_path):
+    log = tmp_path / "wstg-chrome.log"
+    log.write_text("[1:1:ERROR:ozone_platform_x11.cc] Missing X server or $DISPLAY\n"
+                   "[1:1:ERROR:env.cc] The platform failed to initialize.  Exiting.\n")
+
+    class Proc:
+        returncode = 1
+
+        def poll(self):
+            return 1
+    with pytest.raises(cap.CaptureError) as e:
+        cap._wait_devtools_port(tmp_path / "none", Proc(), timeout=1, log=log)
+    msg = str(e.value)
+    assert "exit code 1" in msg and "WSTG_CAPTURE_DISPLAY" in msg and "Missing X server" in msg
+
+
+def test_a_profile_held_by_a_running_chrome_is_refused(tmp_path, monkeypatch):
+    import socket
+    prof = tmp_path / "prof"
+    prof.mkdir()
+    assert cap.profile_in_use(prof) is None
+    os.symlink(f"{socket.gethostname()}-{os.getpid()}", prof / "SingletonLock")     # a live pid
+    assert cap.profile_in_use(prof) == os.getpid()
+    monkeypatch.setattr(cap, "find_chrome", lambda explicit="": "/usr/bin/chromium")
+    with pytest.raises(cap.CaptureError, match="still running on this profile"):
+        cap._launch_chrome_and_attach("https://www.example.com/", tmp_path / "s.har", tmp_path / "st.json",
+                                      on_request=lambda u: None, wait=lambda: None, profile=str(prof))
+    (prof / "SingletonLock").unlink()
+    os.symlink("otherhost-1", prof / "SingletonLock")                              # another host's lock
+    assert cap.profile_in_use(prof) is None
 
 
 def test_launch_chrome_and_attach_launches_waits_attaches_and_closes(tmp_path, monkeypatch):
