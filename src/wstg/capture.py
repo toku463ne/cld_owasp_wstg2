@@ -522,12 +522,14 @@ def mark_warmed(profile: str) -> None:
         pass
 
 
-def warm_up_profile(chrome: str, profile: str, start_url: str, *, proxy: str = "", wait=None) -> None:
+def warm_up_profile(chrome: str, profile: str, start_url: str, *, proxy: str = "", wait=None) -> bool:
     """Open the per-(target,role) Chrome profile so the tester can sign in and build the history
     and cookies a strict bot check (reCAPTCHA) wants, WITHOUT recording. The profile persists, so
     later captures of that target+role reuse it warm. No CDP, no automation: an ordinary browser,
-    with the same proxy the capture uses so the target is reachable. Returns when the tester closes
-    the window (or, from the web, when the stop file appears); then the profile is marked warmed."""
+    with the same proxy the capture uses so the target is reachable. Returns True when the tester
+    closed the window (the profile is then marked warmed), False when `wait` returned first (from
+    the web: Stop or Discard during the warm-up) - the window is closed then and nothing more is done.
+    Chrome's own output goes to <profile>/wstg-chrome.log, not to the capture log."""
     import subprocess
     binary = find_chrome(chrome)
     Path(profile).mkdir(parents=True, exist_ok=True)
@@ -537,22 +539,27 @@ def warm_up_profile(chrome: str, profile: str, start_url: str, *, proxy: str = "
         args.append(f"--proxy-server={proxy}")
     args.append(start_url)
     print(f"  opening {binary} on the profile for warm-up (profile {profile})", flush=True)
-    print("  Sign in (Google and the target), browse a little, then close the window.", flush=True)
-    proc = subprocess.Popen(args, stdin=subprocess.DEVNULL)
+    print("  Sign in (Google and the target), browse a little, then close the window. "
+          "Nothing is recorded in this window.", flush=True)
+    with open(Path(profile) / CHROME_LOG, "w") as log:
+        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
     if wait is None:
         proc.wait()                       # the tester closes the window
-    else:
-        done = threading.Event()          # web: close on the stop file too
-        threading.Thread(target=lambda: (wait(), done.set()), daemon=True).start()
-        while proc.poll() is None and not done.is_set():
-            time.sleep(0.5)
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+        mark_warmed(profile)
+        return True
+    done = threading.Event()              # web: the stop file ends the warm-up too
+    threading.Thread(target=lambda: (wait(), done.set()), daemon=True).start()
+    while proc.poll() is None and not done.is_set():
+        time.sleep(0.5)
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        return False
     mark_warmed(profile)
+    return True
 
 
 def _launch_or_fallback(start_url: str, har_path: Path, state_path: Path, *, headless: bool = False,

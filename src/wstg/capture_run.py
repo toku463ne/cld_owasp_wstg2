@@ -78,6 +78,12 @@ def status(cfg: Config, t: tmod.Target) -> dict | None:
     except OSError:
         lines = []
     st["log"] = "\n".join(lines[-40:])
+    text = "\n".join(lines)
+    # Warm-up (no recording) until the recorded browser is launched or attached.
+    recording = any(k in text for k in ("with a debugging port", "attaching", "built-in browser",
+                                        "A browser window has opened"))
+    st["recording"] = st["running"] and recording
+    st["warming"] = st["running"] and "for warm-up" in text and not recording
     st["elapsed"] = int(time.time() - st.get("started_ts", time.time()))
     return st
 
@@ -212,11 +218,12 @@ def kill(cfg: Config, t: tmod.Target) -> None:
         fh.write(f"# killed {dbmod.utcnow()}: nothing was stored\n")
 
 
-def wait_for_stop_file(path: Path, poll: float = 1.0):
+def wait_for_stop_file(path: Path, poll: float = 1.0, announce: bool = True):
     """A `wait` for capture._drive: returns when the stop file appears."""
     def wait() -> None:
-        print(f"  A browser window has opened. Walk the target, then press Stop and save in the web page "
-              f"(or write 'save' to {path}).", flush=True)
+        if announce:
+            print(f"  A browser window has opened. Walk the target, then press Stop and save in the web page "
+                  f"(or write 'save' to {path}).", flush=True)
         while not path.is_file():
             time.sleep(poll)
     return wait

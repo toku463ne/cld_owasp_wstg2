@@ -482,7 +482,13 @@ def cmd_capture(args) -> int:
                 else:
                     print("  new profile for this role: warming it up first "
                           "(sign in to Google and the target, then CLOSE the window to start recording)", flush=True)
-                capmod.warm_up_profile(r.cfg.chrome, profile, url, proxy=r.cfg.http_proxy, wait=None)
+                wait = None
+                if args.stop_file:          # web: Stop / Discard during the warm-up ends it, nothing recorded
+                    from . import capture_run
+                    wait = capture_run.wait_for_stop_file(Path(args.stop_file), announce=False)
+                if capmod.warm_up_profile(r.cfg.chrome, profile, url, proxy=r.cfg.http_proxy, wait=wait) is False:
+                    print("stopped during the warm-up: nothing was recorded (the warm-up window was closed)")
+                    return 0
         except (capmod.CaptureError, tmod.TargetError):
             pass                            # no Chrome, or scope not ready: let the capture handle it
     drive = base_drive

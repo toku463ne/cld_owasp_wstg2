@@ -120,6 +120,13 @@ to use it", plus the stale-session-cookie case; the general explanation is folde
 capture works". Lasting fix on the site's side: reCAPTCHA off for the tester's address on the test
 environment, or Google's test keys.
 
+Capture warm-up status (2026-12-06, owner: a whole walk was lost in the warm-up window, which
+records nothing, and Stop was ignored there): the role table shows each profile as "warmed" or
+"warm-up first"; while running, a red "WARM-UP - NOT RECORDING" box or a green "RECORDING" box
+(from the capture log: warm-up opened / recorded browser launched); Stop or Discard during the
+warm-up closes the warm-up window and ends with nothing stored (`warm_up_profile` returns False);
+the warm-up Chrome's output goes to `<profile>/wstg-chrome.log`, not the capture log.
+
 S3 delivered (2026-12-06):
 - Evidence `hidden-params` (catalog/evidence/info.yaml): level active, heavy, not mutating (GET
   only), inputs katana-crawl + har-browse; `wstg-arjun` (`arjunrun.py`) picks up to 25 GET

@@ -449,6 +449,42 @@ def test_warm_up_profile_opens_chrome_without_recording(tmp_path, monkeypatch):
     assert f"--user-data-dir={tmp_path / 'prof'}" in launched["args"]
     assert "https://www.example.com/" in launched["args"]
     assert "--remote-debugging-port=0" not in launched["args"]    # no debug port, no CDP, no recording
+    assert cap.profile_warmed(str(tmp_path / "prof")) and (tmp_path / "prof" / cap.CHROME_LOG).is_file()
+
+
+def test_warm_up_ended_by_stop_closes_the_window_and_says_so(tmp_path, monkeypatch):
+    import subprocess
+    monkeypatch.setattr(cap, "find_chrome", lambda explicit="": "/usr/bin/chromium")
+    state = {}
+
+    class OpenProc:                      # the tester never closes the window
+        def poll(self):
+            return 0 if state.get("terminated") else None
+
+        def wait(self, timeout=None):
+            return 0
+
+        def terminate(self):
+            state["terminated"] = True
+
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: OpenProc())
+    prof = tmp_path / "prof"
+    assert cap.warm_up_profile("/usr/bin/chromium", str(prof), "https://www.example.com/", wait=lambda: None) is False
+    assert state["terminated"] and not cap.profile_warmed(str(prof))
+
+
+def test_cli_stop_during_the_warm_up_records_nothing(cfg, db, site, monkeypatch, tmp_path, capsys):
+    from wstg import cli
+    monkeypatch.setattr(cli, "_cfg", lambda: cfg)
+    monkeypatch.setattr(cap, "find_chrome", lambda explicit="": "/usr/bin/chromium")
+    monkeypatch.setattr(cap, "profile_warmed", lambda p: False)
+    monkeypatch.setattr(cap, "warm_up_profile", lambda chrome, profile, url, proxy="", wait=None: False)
+    recorded = []
+    monkeypatch.setattr(cap, "record_session", lambda *a, **k: recorded.append(1) or _record_result())
+    stop = tmp_path / "stop"
+    stop.write_text("save")
+    assert cli.main(["capture", "www.example.com", "--role", "user", "--stop-file", str(stop)]) == 0
+    assert not recorded and "nothing was recorded" in capsys.readouterr().out
 
 
 def test_cli_capture_warm_up_opens_the_role_profile_and_records_nothing(cfg, db, site, monkeypatch):

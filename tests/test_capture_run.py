@@ -1,5 +1,6 @@
 """Browser capture started from the web (capture_run.py, Tools tab), without a real browser."""
 import json
+import os
 import threading
 import time
 from datetime import date, timedelta
@@ -210,3 +211,32 @@ def test_rewarm_is_a_troubleshooting_option(admin_client, cfg, site, monkeypatch
     assert seen.get("rewarm") is False and seen.get("builtin") is True      # the built-in browser has no warm-up
 
 
+
+
+def test_status_tells_the_warm_up_apart(cfg, site, monkeypatch):
+    d = crun.folder(cfg, site)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "state.json").write_text(json.dumps({"pid": os.getpid(), "role": "user", "started_ts": 0}))
+    (d / "capture.log").write_text("# started\n  opening /usr/bin/google-chrome on the profile for warm-up (profile p)\n")
+    assert crun.status(cfg, site)["warming"] and not crun.status(cfg, site)["recording"]
+    with open(d / "capture.log", "a") as f:
+        f.write("  launching /usr/bin/google-chrome with a debugging port (profile p)\n")
+    assert not crun.status(cfg, site)["warming"] and crun.status(cfg, site)["recording"]
+
+
+def test_page_shows_the_profile_state_and_the_warm_up_phase(admin_client, cfg, site, monkeypatch):
+    page = admin_client.get("/t/www.example.com/tools/capture").get_data(as_text=True)
+    assert "warm-up first" in page                                    # brand-new profiles
+    cap.mark_warmed(cap.profile_for(cfg, site, "user"))
+    page = admin_client.get("/t/www.example.com/tools/capture").get_data(as_text=True)
+    assert "warmed</span>" in page
+    d = crun.folder(cfg, site)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "state.json").write_text(json.dumps({"pid": os.getpid(), "role": "user", "started_ts": 0}))
+    (d / "capture.log").write_text("  opening chrome on the profile for warm-up (profile p)\n")
+    page = admin_client.get("/t/www.example.com/tools/capture").get_data(as_text=True)
+    assert "NOT RECORDING" in page and "RECORDING.</b> Walk" not in page
+    with open(d / "capture.log", "a") as f:
+        f.write("  launching chrome with a debugging port (profile p)\n")
+    page = admin_client.get("/t/www.example.com/tools/capture").get_data(as_text=True)
+    assert "NOT RECORDING" not in page and "RECORDING.</b> Walk" in page

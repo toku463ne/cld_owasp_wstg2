@@ -44,10 +44,19 @@
   </ul></div>
 
 {% if st and st.running %}
+{% if st.warming %}<div class="warnbox"><b>WARM-UP &mdash; NOT RECORDING.</b> What you do in this window is not
+  captured. Sign in to Google and the target, then <b>close the warm-up window</b>; recording starts in a new
+  window, and this box turns green.</div>
+{% elif st.recording and not st.stop_request %}<div class="okbox"><b>RECORDING.</b> Walk the target in the browser window, then press
+  Stop and save.</div>{% endif %}
 <div class="okbox"><b>Capture running</b> · role <code>{{ st.role or 'session' }}</code> · started {{ st.started }} by {{ st.actor }}
   ({{ st.elapsed // 60 }} min {{ st.elapsed % 60 }} s) · display {{ st.display }} · this page refreshes every 5 s
-  {% if st.stop_request %}<br><b>Stop requested ({{ st.stop_request }})</b>: the browser is closing and the capture is being
-    {{ 'stored' if st.stop_request == 'save' else 'discarded' }}.{% endif %}</div>
+  {% if st.warming and not st.stop_request %}<br><b>Warm-up: nothing is recorded yet.</b> Sign in to Google and the target
+    in the warm-up window, then <b>close that window</b>; recording starts in a new window. Stop or Discard now ends the
+    capture without recording anything.
+  {% elif st.stop_request %}<br><b>Stop requested ({{ st.stop_request }})</b>: {% if st.warming %}the warm-up window is
+    closing; nothing is recorded{% else %}the browser is closing and the capture is being
+    {{ 'stored' if st.stop_request == 'save' else 'discarded' }}{% endif %}.{% endif %}</div>
 {% if can_write %}
 <form method="post" class="inline" action="{{ url_for('tool_capture_stop', name=target.name) }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -66,11 +75,14 @@
 <form method="post" class="stack" action="{{ url_for('tool_capture_start', name=target.name) }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <table>
-    <tr><th></th><th>Role</th><th>Stored in</th><th>What to do in the browser</th></tr>
+    <tr><th></th><th>Role</th><th>Stored in</th><th>Browser profile</th><th>What to do in the browser</th></tr>
     {% for r, ev, what in roles %}
     <tr><td><input type="radio" name="role" value="{{ r }}" id="role-{{ r }}" {{ 'checked' if r == role }}></td>
       <td><label for="role-{{ r }}"><code>{{ r }}</code></label></td>
-      <td><a href="{{ url_for('evidence_page', name=target.name, eid=ev) }}">{{ ev }}</a></td><td class="small">{{ what }}</td></tr>
+      <td><a href="{{ url_for('evidence_page', name=target.name, eid=ev) }}">{{ ev }}</a></td>
+      <td class="small nowrap">{% if warmed.get(r) %}<span class="status s-pass">warmed</span>{% else %}<span class="status s-started"
+        title="The capture first opens a warm-up window that records nothing">warm-up first</span>{% endif %}</td>
+      <td class="small">{{ what }}</td></tr>
     {% endfor %}
   </table>
   <label>Start URL <input name="url" size="60" placeholder="{{ base_url }}"></label>
