@@ -498,6 +498,10 @@ def test_cli_capture_auto_warms_a_cold_profile_then_records(cfg, db, site, monke
     assert not warmed and recorded
 
     warmed.clear(); recorded.clear()
+    cli.main(["capture", "www.example.com", "--role", "user", "--rewarm"])   # warm, but asked again
+    assert warmed and recorded
+
+    warmed.clear(); recorded.clear()
     monkeypatch.setattr(cap, "profile_warmed", lambda p: False)       # --no-warm-up -> skip
     cli.main(["capture", "www.example.com", "--role", "user", "--no-warm-up"])
     assert not warmed and recorded

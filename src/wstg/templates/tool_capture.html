@@ -76,17 +76,51 @@
   <label>Start URL <input name="url" size="60" placeholder="{{ base_url }}"></label>
   <p class="muted small">Another role name (for example <code>manager</code>) is stored in har-browse: start from the
     command line for it, or use the closest role above. One capture per role of the main walk.</p>
-  <p class="muted small">This opens an <b>ordinary Chrome</b> (no automation flags, with a profile kept between
-    captures per target <b>and role</b>) and records it, so logins behind reCAPTCHA / bot checks go through. If no
-    Chrome is installed on the tool's host it falls back to the built-in browser.</p>
-  <p class="muted small"><b>First time for a role?</b> A brand-new profile often fails reCAPTCHA, so the capture
-    warms it automatically: a Chrome window opens first with <b>no recording</b> &mdash; sign in to Google and the
-    target and browse a little, then <b>close that window</b> and recording begins. The profile is kept, so this
-    only happens the first time for each role.</p>
+  <p class="muted small">Opens an <b>ordinary Chrome</b> on the tool's host and records it; the profile is kept per
+    target and role. The first time for a role it opens once <b>without recording</b> to warm up: sign in to Google
+    and the target, browse a little, then close that window and recording begins.</p>
   <details class="small">
-    <summary>Browser options</summary>
-    <label><input type="checkbox" name="builtin" value="1"> Use the built-in browser instead (a clean, isolated
-      browser; strict bot checks may refuse the login; no warm-up)</label>
+    <summary>How the capture works</summary>
+    <p>The browser is an ordinary Chrome (no automation flags), so logins behind reCAPTCHA / bot checks usually go
+      through. Its profile is kept between captures per target <b>and role</b>, so a login of one role never bleeds
+      into another. A brand-new profile often fails reCAPTCHA, which is why the first capture of a role warms it
+      up first; later captures skip that. If no Chrome is installed on the tool's host, the built-in browser is
+      used.</p>
+  </details>
+  <details class="small" id="troubleshooting">
+    <summary>Troubleshooting</summary>
+    <p><label><input type="checkbox" name="rewarm" value="1"> <b>Warm up again first</b> (log in in the warm-up
+      window, then close it; recording starts logged in)</label></p>
+    <details>
+      <summary>When to use it</summary>
+      <p>When the login keeps failing in the recorded browser although the user ID and password are right - many
+        sites answer a failed reCAPTCHA with "invalid user ID or password". The recorded browser is attached
+        through a debugging port, which a strict bot check can notice; the warm-up window has none.</p>
+      <ol>
+        <li>A Chrome window opens with <b>no recording</b>. Sign in to Google, browse a little, then <b>log in to the
+          target</b> there. Do not log out.</li>
+        <li><b>Close that window.</b> Recording starts in a new window with the same profile, already logged in.</li>
+        <li>Walk the target, then press <b>Stop and save</b>.</li>
+      </ol>
+      <p>The login request itself is then not in the HAR: tests that read it (credentials sent over an encrypted
+        channel, ZAP's login method) need a manual screenshot of the login in the browser's developer tools. The
+        lasting fix on a test environment is to have reCAPTCHA turned off for the tester's address, or switched to
+        Google's test keys.</p>
+    </details>
+    <p><label><input type="checkbox" name="builtin" value="1"> <b>Use the built-in browser instead</b></label></p>
+    <details>
+      <summary>When to use it</summary>
+      <p>When Chrome will not start on the tool's host. The built-in browser is clean and isolated but marked as
+        automated, so strict bot checks may refuse the login; there is no warm-up. The capture log shows why Chrome
+        failed (the display, or a Chrome still running on the profile).</p>
+    </details>
+    <details>
+      <summary>"This session has been terminated" or a session error right after the login page opens</summary>
+      <p>The profile still holds an old session cookie of the target that the server has already ended (for
+        example after a restart). Press <b>Discard</b>, start again, delete the target's cookies in that Chrome (the
+        lock icon in the address bar &rsaquo; Cookies and site data), and open the start URL directly instead of a
+        restored tab.</p>
+    </details>
   </details>
   <div><button>Start capture</button></div>
 </form>

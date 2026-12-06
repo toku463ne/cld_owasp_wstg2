@@ -469,13 +469,19 @@ def cmd_capture(args) -> int:
         base_drive = functools.partial(capmod._launch_or_fallback, chrome=r.cfg.chrome, profile=profile)
     # A brand-new profile fails reCAPTCHA, so when it is cold, open it once (no recording) for the
     # tester to sign in and warm it, then record - one button, warm-up only when it is needed.
-    if profile and not args.no_warm_up and not capmod.profile_warmed(profile):
+    rewarm = getattr(args, "rewarm", False)
+    if profile and not args.no_warm_up and (rewarm or not capmod.profile_warmed(profile)):
         try:
             scope = tmod.get_scope(r.db, t)
             if not tmod.scope_problems(scope) and capmod.find_chrome(r.cfg.chrome):
                 url = capmod._start_url(t, scope, args.url)
-                print("  new profile for this role: warming it up first "
-                      "(sign in to Google and the target, then CLOSE the window to start recording)", flush=True)
+                if rewarm:
+                    print("  warming the profile up again first (no recording): sign in to Google, and to the "
+                          "target if the recorded browser was refused; then CLOSE the window - recording starts "
+                          "with that session", flush=True)
+                else:
+                    print("  new profile for this role: warming it up first "
+                          "(sign in to Google and the target, then CLOSE the window to start recording)", flush=True)
                 capmod.warm_up_profile(r.cfg.chrome, profile, url, proxy=r.cfg.http_proxy, wait=None)
         except (capmod.CaptureError, tmod.TargetError):
             pass                            # no Chrome, or scope not ready: let the capture handle it
@@ -1112,6 +1118,10 @@ def build_parser() -> argparse.ArgumentParser:
                         "history/cookies reCAPTCHA wants, then close it; no recording. Later captures reuse it warm")
     s.add_argument("--no-warm-up", action="store_true",
                    help="skip the automatic warm-up of a brand-new profile before recording")
+    s.add_argument("--rewarm", action="store_true",
+                   help="warm the profile up again before recording, even when it was warmed before: it opens "
+                        "with no recording or debugging port - sign in there (to the target too, when reCAPTCHA "
+                        "refuses the login in the recorded browser), then close it; recording starts logged in")
     s.add_argument("--stop-file", default=None,
                    help="finish when this file appears (instead of Enter); content 'discard' stores nothing")
     s.add_argument("--actor", default="", help=argparse.SUPPRESS)

@@ -33,8 +33,8 @@ def sleeper(monkeypatch):
     """crun.start runs `sleep` instead of wstg capture; records the real command."""
     seen = []
 
-    def command(t, role, url, stop, actor="web", cdp="", builtin=False):
-        seen.append(REAL_COMMAND(t, role, url, stop, actor, cdp, builtin))
+    def command(t, role, url, stop, actor="web", cdp="", builtin=False, rewarm=False):
+        seen.append(REAL_COMMAND(t, role, url, stop, actor, cdp, builtin, rewarm))
         return ["sleep", "30"]
     monkeypatch.setattr(crun, "command", command)
     return seen
@@ -194,5 +194,19 @@ def test_web_capture_start_passes_builtin_opt_out(admin_client, cfg, site, monke
     monkeypatch.setattr(crun, "start", lambda cfg, t, **kw: seen.update(kw) or {"pid": 1})
     post(admin_client, "/t/www.example.com/tools/capture/start", role="user", builtin="1")
     assert seen.get("builtin") is True and not seen.get("cdp")
+
+
+def test_rewarm_is_a_troubleshooting_option(admin_client, cfg, site, monkeypatch, tmp_path):
+    assert "--rewarm" in crun.command(site, "user", "", tmp_path / "stop", "web", rewarm=True)
+    assert "--rewarm" not in crun.command(site, "user", "", tmp_path / "stop", "web", builtin=True, rewarm=True)
+    page = admin_client.get("/t/www.example.com/tools/capture").get_data(as_text=True)
+    assert page.index("<summary>Troubleshooting</summary>") < page.index('name="rewarm"') < page.index('name="builtin"')
+    seen = {}
+    monkeypatch.setattr(crun, "start", lambda cfg, t, **kw: seen.update(kw) or {"pid": 1})
+    post(admin_client, "/t/www.example.com/tools/capture/start", role="user", rewarm="1")
+    assert seen.get("rewarm") is True
+    seen.clear()
+    post(admin_client, "/t/www.example.com/tools/capture/start", role="user", rewarm="1", builtin="1")
+    assert seen.get("rewarm") is False and seen.get("builtin") is True      # the built-in browser has no warm-up
 
 

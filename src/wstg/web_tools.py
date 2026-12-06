@@ -317,6 +317,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         url = request.form.get("url", "").strip()
         cdp = request.form.get("cdp", "").strip()
         builtin = request.form.get("builtin") == "1"
+        rewarm = request.form.get("rewarm") == "1" and not builtin and not cdp
         try:
             if role and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}", role):
                 raise crun.CaptureRunError("a role is letters, digits, '-' and '_' (for example user, admin, logout)")
@@ -329,16 +330,21 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             if probs:
                 raise crun.CaptureRunError("the scope record does not allow it: " + "; ".join(probs))
             capmod._start_url(t, scope, url or None)
-            crun.start(cfg, t, role=role, url=url, cdp=cdp, builtin=builtin, actor=g.user["username"])
+            crun.start(cfg, t, role=role, url=url, cdp=cdp, builtin=builtin, rewarm=rewarm,
+                       actor=g.user["username"])
             with db.tx() as conn:
                 db.audit(conn, g.user["username"], "tool.capture.start", target=t.name, role=role,
-                         url=url or None, cdp=cdp or None, builtin=builtin or None)
+                         url=url or None, cdp=cdp or None, builtin=builtin or None, rewarm=rewarm or None)
             if cdp:
                 flash("Capture started (attach): recording your Chrome at " + cdp
                       + ". Walk the target there, then press Stop and save.")
             elif builtin:
                 flash("Capture started: the built-in browser opens on the tool's host. "
                       "Walk the target, then press Stop and save.")
+            elif rewarm:
+                flash("Capture started with a warm-up first: a Chrome window opens with NO recording. Sign in to "
+                      "Google and log in to the target there, then CLOSE that window; recording starts in a new "
+                      "window with that session. Walk the target, then press Stop and save.")
             else:
                 flash("Capture started: a real Chrome opens on the tool's host (past reCAPTCHA). "
                       "Log in and walk the target, then press Stop and save.")

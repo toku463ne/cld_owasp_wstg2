@@ -111,6 +111,15 @@ desktop session's (`systemctl --user show-environment`, then the one X socket th
 display and the locked-profile cases; a profile still held by a running Chrome of this host
 (SingletonLock) is refused with its pid before launching (capture and warm-up).
 
+Capture troubleshooting (2026-12-06, owner request): after the Kali restart the login failed in the
+recorded browser with "Invalid User ID or PIN" (the site's answer to a failed reCAPTCHA) but
+succeeded in the warm-up window (no debugging port). `wstg capture --rewarm` warms the profile
+again before recording even when it is warmed; on the capture page a folded "Troubleshooting"
+box holds "Warm up again first" and "Use the built-in browser instead", each with a folded "When
+to use it", plus the stale-session-cookie case; the general explanation is folded into "How the
+capture works". Lasting fix on the site's side: reCAPTCHA off for the tester's address on the test
+environment, or Google's test keys.
+
 S3 delivered (2026-12-06):
 - Evidence `hidden-params` (catalog/evidence/info.yaml): level active, heavy, not mutating (GET
   only), inputs katana-crawl + har-browse; `wstg-arjun` (`arjunrun.py`) picks up to 25 GET
