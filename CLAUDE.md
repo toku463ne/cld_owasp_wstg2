@@ -95,7 +95,7 @@ Implementation plan and milestones: [`docs/PLAN.md`](docs/PLAN.md).
 - Heavy, noisy, or lockout-prone steps (scanners, brute force, rate-limit tests) are marked and excluded from light mode.
 - Evidence that may change the target's state (`mutating: true`: write methods, uploads, account changes, destructive payloads, side-effects) is kept out of the read-only reconnaissance run and collected only with the owner's agreement (`collect --agree`, or the confirmed button). Read-only scans and active probes are reconnaissance, not mutating.
 - Severity is computed from the CVSS vector; it is not stored or chosen by hand.
-- A ZAP run starts only with an approved plan whose sha256 matches, the owner's agreement, and a scope check (the plan's scope equal to the scope record's, origin IP authorized), checked when queued and again by the worker. The scan user's credentials never reach an argv, the YAML, a log, the database or the evidence.
+- A ZAP run starts only with an approved plan whose sha256 matches, the owner's agreement, and a scope check (the plan's scope equal to the scope record's, origin IP authorized), checked when queued and again by the worker. The scan user's credentials and session cookies never reach an argv, the YAML, a log, the database or the evidence.
 
 ## Safety rules for development
 
@@ -174,12 +174,14 @@ uv run wstg ai-bundle TARGET --anonymize [--extra TERM] [--evidence complete|any
 uv run wstg ai-import TARGET [--overwrite] [--findings]  # import _ai/answers/WSTG-*.json
 uv run wstg-replay FILE [-X M] [--path P] [-H 'N: v'] [--cookie n=v] [-p n=v] [--curl|--python|--list] [--repeat N]
                                           # replay a raw request / Burp XML export (web: Tools tab, scope-checked send)
-uv run wstg zap-gen TARGET [--tag NAME]     # ZAP Automation Framework plan from the evidence (template WSTG_ZAP_TEMPLATE): a proposal, printed as a diff
+uv run wstg zap-gen TARGET [--tag NAME] [--auth auto|session|none] [--full]     # ZAP Automation Framework plan from the evidence (template WSTG_ZAP_TEMPLATE): a proposal, printed as a diff
+                                          # --auth session: ZAP gets a person's session cookie (replacer job, ${ZAP_SESSION_COOKIE}) instead of logging in; auto picks it when the captured login has a CAPTCHA or MFA
 uv run wstg zap-approve TARGET ID SHA       # approve the current proposal (id + sha256 prefix from zap-gen); only an approved plan can be downloaded
 uv run wstg zap-yaml TARGET [--out FILE]   # the approved plan (hash-checked); refused until one is approved
 uv run wstg zap-prompts TARGET             # _ai/zap/plan-prompt.md (+ alerts-prompt.md after a report): the AI answers JSON only, never YAML
 uv run wstg zap-ai-import TARGET plan|alerts FILE  # validated AI answer: plan decisions merged on the next zap-gen; alert verdicts are drafts only
-uv run wstg zap-run TARGET --agree [--run]  # run the approved plan in docker (WSTG_ZAP_IMAGE, pinned; WSTG_ZAP_TIMEOUT 6 h; WSTG_ZAP_MEMORY 4g) as a worker job: approved + hash + agree + scope checked when queued and again when started; credentials asked (or ZAP_USER/ZAP_PASS), handed over in a one-time 0600 file in $XDG_RUNTIME_DIR and passed as container env only; report stored in zap-report and imported
+uv run wstg zap-run TARGET --agree [--run] [--cookie-from-capture]  # run the approved plan in docker (WSTG_ZAP_IMAGE, pinned; WSTG_ZAP_TIMEOUT 6 h; WSTG_ZAP_MEMORY 4g) as a worker job: approved + hash + agree + scope checked when queued and again when started; credentials asked (or ZAP_USER/ZAP_PASS), handed over in a one-time 0600 file in $XDG_RUNTIME_DIR and passed as container env only; report stored in zap-report and imported
+                                          # a 'session' plan: the Cookie header from ZAP_SESSION_COOKIE / a prompt, or --cookie-from-capture (the latest har-browse storage state, expired cookies left out); handed over like the credentials
 uv run wstg zap-import-report TARGET FILE  # ZAP JSON report (traditional-json-plus) -> zap-report evidence, alerts linked to WSTG tests, logged-out warning
 uv run wstg backup [--dest DIR] [--keep 14]
 

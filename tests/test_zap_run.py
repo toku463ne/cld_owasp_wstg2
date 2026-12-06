@@ -29,7 +29,8 @@ here = pathlib.Path(__file__).resolve().parent
 conf = json.loads((here / "fake.json").read_text())
 args = sys.argv[1:]
 with open(here / "calls.jsonl", "a") as f:
-    f.write(json.dumps({"argv": args, "user": os.environ.get("ZAP_USER"), "password": os.environ.get("ZAP_PASS")}) + "\n")
+    f.write(json.dumps({"argv": args, "user": os.environ.get("ZAP_USER"), "password": os.environ.get("ZAP_PASS"),
+                        "cookie": os.environ.get("ZAP_SESSION_COOKIE")}) + "\n")
 if args[0] == "image":
     sys.exit(0 if conf.get("image", True) else 1)
 if args[0] in ("stop", "kill"):
@@ -37,7 +38,8 @@ if args[0] in ("stop", "kill"):
     sys.exit(0)
 if args[0] == "run":
     work = pathlib.Path(args[args.index("-v") + 1].split(":")[0])
-    print("ZAP starting; user", os.environ.get("ZAP_USER"), "password", os.environ.get("ZAP_PASS"), flush=True)
+    print("ZAP starting; user", os.environ.get("ZAP_USER"), "password", os.environ.get("ZAP_PASS"),
+          "cookie", os.environ.get("ZAP_SESSION_COOKIE"), flush=True)
     assert (work / "plan.yaml").is_file()
     mode = conf.get("mode", "ok")
     if mode == "ok":
@@ -112,11 +114,13 @@ def run_now(r, job):
 def test_argv_carries_no_secret_and_limits_memory(world):
     cfg = dataclasses.replace(world["cfg"], http_proxy="http://127.0.0.1:8080", zap_memory="4g")
     argv = zap_run.build_argv(cfg, 7, world["cfg"].evidence_root / "w", ("www.example.com", "203.0.113.10"),
-                              with_credentials=True)
+                              kind="login")
     s = " ".join(argv)
     assert argv[:4] == ["docker", "run", "--rm", "--name"] and "wstg-zap-7" in argv
     assert "--memory 4g --memory-swap 4g" in s
-    assert "-e ZAP_USER -e ZAP_PASS" in s and "ZAP_PASS=" not in s
+    assert "-e ZAP_USER -e ZAP_PASS" in s and "ZAP_PASS=" not in s and "ZAP_SESSION_COOKIE" not in s
+    sess = zap_run.build_argv(cfg, 7, world["cfg"].evidence_root / "w", ("", ""), kind="session")
+    assert "ZAP_SESSION_COOKIE" in sess and "ZAP_USER" not in sess and "--add-host" in sess   # proxy only
     assert "--add-host www.example.com:203.0.113.10" in s
     assert "--add-host host.docker.internal:host-gateway" in s
     assert "network.connection.httpProxy.host=host.docker.internal" in s
@@ -317,3 +321,87 @@ def test_web_run_and_stop(world, fake_docker):
     assert db.one("SELECT status FROM jobs WHERE id = ?", (job["id"],))["status"] == "cancelled"
     assert not zap_run._cred_path(job["id"]).exists()
     assert SECRET not in "\n".join(db.connect().iterdump())
+
+
+# ---- the session of a person's login (CAPTCHA) -------------------------------------------
+
+SESSION_VALUE = "sess-9f8e7d6c5b4a"
+CSRF_VALUE = "csrf-0a1b2c3d"
+
+
+def session_world(world, *, state=True, expired=False):
+    from test_zap import har
+    entries = form_login_entries([("g-recaptcha-response", "x")])
+    files = {"items/001-user-20260101-1200.har": har(entries)}
+    if state:
+        exp = time.time() - 60 if expired else -1
+        files["items/002-storage-state-user-20260101-1200.json"] = json.dumps({"cookies": [
+            {"name": "SID", "value": SESSION_VALUE, "domain": "www.example.com", "path": "/", "expires": exp,
+             "secure": True},
+            {"name": "XSRF", "value": CSRF_VALUE, "domain": ".example.com", "path": "/", "expires": exp},
+            {"name": "other", "value": "zzzzzzzz", "domain": "other.example.net", "path": "/", "expires": -1}]})
+    world["add"]("har-browse", files, [__import__("wstg.evidence", fromlist=["Item"]).Item("file", k, "", 0)
+                                        for k in files])
+    p = zapgen.generate(world["cfg"], world["db"], world["store"], world["t"], "admin")
+    assert p["plan"]["draft"]["auth"]["method"] == "session"
+    zapgen.approve(world["db"], world["t"], p["id"], p["sha256"], "admin")
+    return p
+
+
+def test_capture_session_reads_the_storage_state(world):
+    p = session_world(world)
+    cookie, info = zap_run.capture_session(world["cfg"], world["db"], world["t"], p)
+    assert cookie == f"SID={SESSION_VALUE}; XSRF={CSRF_VALUE}"            # only cookies for the target
+    assert info["role"] == "user" and info["cookies"] == 2 and not info["logged_out"]
+
+
+def test_capture_session_without_a_valid_cookie(world):
+    session_world(world, expired=True)
+    with pytest.raises(zap_run.ZapRunError, match="still valid"):
+        zap_run.capture_session(world["cfg"], world["db"], world["t"])
+
+
+def test_clean_cookie():
+    assert zap_run.clean_cookie("Cookie: a=1; b=2 ") == "a=1; b=2"
+    for bad in ("", "nocookie", "a=1\r\nX-Evil: 1", "a=" + "x" * 9000):
+        with pytest.raises(zap_run.ZapRunError):
+            zap_run.clean_cookie(bad)
+
+
+@pytest.mark.parametrize("from_capture", [True, False])
+def test_session_run_passes_the_cookie_as_env_only(world, fake_docker, from_capture):
+    cfg, db, t = world["cfg"], world["db"], world["t"]
+    session_world(world)
+    with pytest.raises(zap_run.ZapRunError, match="name=value"):
+        zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True)
+    job = zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True,
+                          cookie="" if from_capture else f"Cookie: SID={SESSION_VALUE}; XSRF={CSRF_VALUE}",
+                          cookie_from_capture=from_capture)
+    assert run_now(runner(world), job) == "done"
+    assert rmod.job_items(db, job)[0]["status"] == "complete"
+    run = fake_docker.runs()[0]
+    assert run["cookie"] == f"SID={SESSION_VALUE}; XSRF={CSRF_VALUE}" and run["user"] is None
+    assert "ZAP_SESSION_COOKIE" in run["argv"] and SESSION_VALUE not in " ".join(run["argv"])
+    for secret in (SESSION_VALUE, CSRF_VALUE):
+        assert secret not in _tree_text(cfg.evidence_root / t.name / "zap-report")
+        assert secret not in (zap_run.log_path(cfg, t, job)).read_text()
+        assert secret not in "\n".join(db.connect().iterdump())
+    assert not zap_run._cred_path(job).exists()
+
+
+def test_session_run_page_shows_the_capture_not_the_value(world, fake_docker):
+    db = world["db"]
+    users.add(db, "admin", ADMIN_PW, "admin", actor="test")
+    app = create_app(world["cfg"], db)
+    app.config["TESTING"] = True
+    admin = app.test_client()
+    login(admin, "admin", ADMIN_PW)
+    session_world(world)
+    page = admin.get("/t/www.example.com/tools/zap").get_data(as_text=True)
+    assert 'name="zap_cookie"' in page and "role <b>user</b>" in page and 'name="zap_pass"' not in page
+    assert SESSION_VALUE not in page and CSRF_VALUE not in page
+    admin.post("/t/www.example.com/tools/zap/run", data={"csrf": csrf_of(admin), "agree": "1",
+                                                          "cookie_source": "capture"})
+    job = zap_run.active(db, world["t"])
+    assert job and job["status"] == "queued"
+    assert SESSION_VALUE not in "\n".join(db.connect().iterdump())

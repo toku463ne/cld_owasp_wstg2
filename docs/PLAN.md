@@ -61,10 +61,22 @@ urls/includePaths differ from the scope record's. The page shows the whole rende
 diff appears only against an approved plan it would replace (the old diff against the raw
 template showed the template's example host and read as if it were the target).
 
+Follow-up (owner, 2026-12-06): login method **session** for a login ZAP cannot pass (CAPTCHA,
+MFA). `login_plan` picks it when the captured login has a CAPTCHA or a second factor; the
+Generate form / `zap-gen --auth auto|session|none` overrides it. The plan has no
+authentication/users; a `replacer` job puts `Cookie: ${ZAP_SESSION_COOKIE}` on every request
+to the target's URLs. At run time the cookie is pasted (web) / `ZAP_SESSION_COOKIE` or a prompt
+(CLI), or taken from the latest har-browse storage state (`--cookie-from-capture`; the logged-in
+role the plan was built from first, expired cookies left out, a capture that logs out flagged).
+It is handed over like the credentials (one-time 0600 file, container env only, each value
+masked in the log). ZAP cannot log in again: when the session expires, later answers are logged
+out (the report import warns).
+
 Open items (check on Kali with the real image):
 - File ownership with `--user uid:gid` on the mounted folder, and ZAP honouring
   `HOME=/zap/wrk/.home` (its home and `.ZAP_JVM.properties`).
-- The `network.connection.httpProxy.*` option names for ZAP 2.17.
+- The `network.connection.httpProxy.*` option names for ZAP 2.17, and that the `replacer` job's
+  `req_header` rule adds the Cookie header when the request has none.
 - `--add-host` for an IPv6 origin.
 - While a container runs, `docker inspect` shows its environment (the credentials) to any user
   who may use docker; that group is root-equivalent on the host.

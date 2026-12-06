@@ -510,10 +510,15 @@ def _clickables(bodies: list[str]) -> list[str]:
     return seen
 
 
+SESSION_HINT = ("a Cookie header given when the run starts, or taken from the latest browser capture; ZAP "
+                "cannot log in again when it expires")
+AUTH_MODES = ("auto", "session", "none")
+
+
 def login_plan(store: evmod.Store, t: tmod.Target, base_url: str, include: list[str], tables: dict) -> dict:
     """The authentication block, its warnings and the verification candidates.
 
-    {"method": form|json|browser|none, "loginPageUrl", "loginRequestUrl", "loginRequestBody",
+    {"method": form|json|browser|session|none, "loginPageUrl", "loginRequestUrl", "loginRequestBody",
      "warnings": [...], "logged_in": [...], "logged_out": [...], "role": str, "source": str}"""
     files, _ = _har_files(store, t)
     anon_entries, roles = [], []
@@ -598,15 +603,18 @@ def login_plan(store: evmod.Store, t: tmod.Target, base_url: str, include: list[
             mfa = sorted({n for n in later if _MFA_FIELD_RE.search(n)})
             if mfa:
                 plan["warnings"].append(f"the login flow asks for a second factor ({', '.join(mfa)}): ZAP cannot "
-                                        "answer it; use the browser method with an account without MFA, or a "
-                                        "session token")
+                                        "answer it; the plan uses the session of a person's login (" + SESSION_HINT
+                                        + "), or ask for an account without MFA")
             cap = sorted({n for n in names if _CAPTCHA_FIELD_RE.search(n)})
             cap_urls = any(_CAPTCHA_URL_RE.search(str((x.get("request") or {}).get("url", ""))) for x in entries)
             if cap or cap_urls:
                 plan["warnings"].append("the login page uses a CAPTCHA" + (f" ({', '.join(cap)})" if cap else "")
-                                        + ": ZAP cannot solve it; ask for it to be disabled for the scan "
-                                        "account, or use the browser method with a prepared session")
-            if csrf or mfa or cap or cap_urls:
+                                        + ": ZAP cannot solve it; the plan uses the session of a person's login ("
+                                        + SESSION_HINT + "), or ask for the CAPTCHA to be disabled for the scan "
+                                        "account and generate again with the login method 'auto'")
+            if mfa or cap or cap_urls:
+                plan["method"] = "session"        # nobody but a person gets through: hand ZAP a person's session
+            elif csrf:
                 plan["method"] = "browser"
 
             # Verification candidates: clickable texts on logged-in pages that the
@@ -716,7 +724,7 @@ def template_vars(draft: dict, now: str | None = None) -> dict:
     """What the template sees: the draft, flattened to plain values."""
     auth = draft["auth"]
     a = None
-    if auth["method"] != "none":
+    if auth["method"] not in ("none", "session"):
         marker = auth.get("logged_in_marker")
         a = {"method": auth["method"], "loginPageUrl": auth.get("loginPageUrl", ""),
              "loginRequestUrl": auth.get("loginRequestUrl", ""), "loginRequestBody": auth.get("loginRequestBody", ""),
@@ -733,6 +741,7 @@ def template_vars(draft: dict, now: str | None = None) -> dict:
         "exclude": [x["pattern"] for x in draft["exclude"]],
         "tech_exclude": sorted(draft["tech"]["exclude"]),
         "auth": a, "user": "scanuser" if a else "",
+        "session": {"url": draft["include"][0]} if auth["method"] == "session" else None,
         "filters": [{"ruleId": int(f["rule_id"]), "url": f["url_regex"], "parameter": f["param"] or ""}
                     for f in draft.get("filters") or []],
     }
@@ -789,8 +798,26 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def apply_auth_mode(draft: dict, mode: str) -> dict:
+    """The login method an admin chose: auto (what the evidence suggests), session (a person's
+    session cookie given at run time) or none (scan without logging in)."""
+    if mode not in AUTH_MODES:
+        raise ZapError(f"login method must be one of {', '.join(AUTH_MODES)}")
+    a = draft["auth"]
+    a["mode"] = mode
+    if mode == "session" and a["method"] != "session":
+        a["method"] = "session"
+        a["warnings"] = [w for w in a["warnings"] if "CAPTCHA" not in w and "second factor" not in w]
+        a["warnings"].append("login method 'session' chosen: ZAP gets the session of a person's login ("
+                             + SESSION_HINT + ")")
+    elif mode == "none" and a["method"] != "none":
+        a["method"] = "none"
+        a["warnings"] = ["login method 'none' chosen: the plan scans only what is reachable without logging in"]
+    return draft
+
+
 def generate(cfg: Config, db: dbmod.Database, store: evmod.Store, t: tmod.Target, actor: str,
-             tables: dict | None = None) -> dict:
+             tables: dict | None = None, auth_mode: str = "auto") -> dict:
     """Build, merge the stored AI answer, render and save a new proposal. Returns its row."""
     from . import zap_ai
     tp = template_path(cfg)
@@ -800,6 +827,7 @@ def generate(cfg: Config, db: dbmod.Database, store: evmod.Store, t: tmod.Target
     answer = zap_ai.load_plan_answer(cfg, t)
     if answer:
         draft = zap_ai.merge(draft, answer)
+    draft = apply_auth_mode(draft, auth_mode)
     text = render(draft, tp.read_text())
     plan = {"draft": draft, "sources": sources(draft)}
     tag_id = tagmod.selected_id(db, t)

@@ -264,9 +264,38 @@ def test_mfa_and_captcha_warn(world):
                             params=[{"name": "otp", "value": "123456"}]))
     world["add_har"](entries)
     a = _login(world)
-    assert a["method"] == "browser"
+    assert a["method"] == "session"                  # nobody but a person gets through: a person's session
     assert any("second factor (otp)" in w for w in a["warnings"])
-    assert any("CAPTCHA" in w for w in a["warnings"])
+    assert any("CAPTCHA" in w and "session of a person's login" in w for w in a["warnings"])
+    assert a["logged_in_marker"]                     # still kept: the report import checks logged-out answers
+
+
+def test_session_plan_puts_the_cookie_on_by_replacer(world):
+    world["add_har"](form_login_entries([("g-recaptcha-response", "x")]))
+    p = zapgen.generate(world["cfg"], world["db"], world["store"], world["t"], "admin")
+    doc = yaml.safe_load(p["yaml"])
+    ctx = doc["env"]["contexts"][0]
+    assert "authentication" not in ctx and "users" not in ctx
+    assert all("user" not in (j.get("parameters") or {}) for j in doc["jobs"])
+    p = zapgen.generate(world["cfg"], world["db"], world["store"], world["t"], "admin")
+    doc = yaml.safe_load(zapgen.render(p["plan"]["draft"], zapgen.DEFAULT_TEMPLATE.read_text()))
+    rep = doc["jobs"][0]
+    assert rep["type"] == "replacer"
+    assert rep["rules"][0]["replacementString"] == "${ZAP_SESSION_COOKIE}"
+    assert rep["rules"][0]["url"] == r"^https://www\.example\.com/.*" and rep["rules"][0]["matchString"] == "Cookie"
+    assert "users" not in doc["env"]["contexts"][0]
+
+
+def test_auth_mode_override(world):
+    world["add_har"](form_login_entries())
+    cfg, db, store, t = world["cfg"], world["db"], world["store"], world["t"]
+    assert zapgen.generate(cfg, db, store, t, "admin")["plan"]["draft"]["auth"]["method"] == "form"
+    a = zapgen.generate(cfg, db, store, t, "admin", auth_mode="session")["plan"]["draft"]["auth"]
+    assert a["method"] == "session" and a["mode"] == "session" and a["logged_in_marker"]
+    a = zapgen.generate(cfg, db, store, t, "admin", auth_mode="none")["plan"]["draft"]["auth"]
+    assert a["method"] == "none"
+    with pytest.raises(zapgen.ZapError, match="login method"):
+        zapgen.generate(cfg, db, store, t, "admin", auth_mode="bogus")
 
 
 def test_json_login(world):

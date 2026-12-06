@@ -23,6 +23,11 @@
 {% if can_write and not problem %}
 <form method="post" class="inline" action="{{ url_for('tool_zap_generate', name=target.name) }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Login method <select name="auth">
+    <option value="auto">auto: from the login in the capture (a CAPTCHA or MFA -> session)</option>
+    <option value="session" {{ 'selected' if proposed and proposed.plan.draft.auth.mode == 'session' }}>session: a person's session cookie, given at run time</option>
+    <option value="none" {{ 'selected' if proposed and proposed.plan.draft.auth.mode == 'none' }}>none: scan without logging in</option>
+  </select></label>
   <button>Generate a proposal from the evidence</button></form>
 {% endif %}
 
@@ -194,9 +199,22 @@
 {% if can_write and run_checks and run_checks | rejectattr('ok') | list | length == 0 %}
 <form method="post" class="stack" action="{{ url_for('tool_zap_run', name=target.name) }}" autocomplete="off">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  {% if run_needs_creds %}
+  {% if run_kind == 'login' %}
   <label>Scan user (ZAP_USER) <input name="zap_user" autocomplete="off" required></label>
   <label>Password (ZAP_PASS) <input type="password" name="zap_pass" autocomplete="new-password" required></label>
+  {% elif run_kind == 'session' %}
+  <p class="small">The plan uses the <b>session of a person's login</b> (ZAP_SESSION_COOKIE): every request to
+    {{ target.name }} carries this Cookie header. ZAP cannot log in again, so the scan is logged in only while the
+    session lasts: log in just before the run, and keep the run shorter than the session lifetime.</p>
+  {% if capture_session %}
+  <label><input type="radio" name="cookie_source" value="capture" checked> From the latest browser capture:
+    har-browse v{{ capture_session.version }}, role <b>{{ capture_session.role }}</b>, {{ capture_session.cookies }}
+    cookie(s), saved {{ capture_session.saved_at }}{% if capture_session.logged_out %} -
+    <span class="s-fail">that capture logs out at its end, so this session is probably dead</span>{% endif %}</label>
+  {% elif capture_session_error %}<p class="muted small">From the capture: {{ capture_session_error }}</p>{% endif %}
+  <label><input type="radio" name="cookie_source" value="paste" {{ '' if capture_session else 'checked' }}> Paste the
+    Cookie header (browser DevTools > Network > a request to {{ target.name }} > Request headers > Cookie)</label>
+  <label>Cookie <input type="password" name="zap_cookie" autocomplete="off" placeholder="name=value; name2=value2"></label>
   {% endif %}
   <label><input type="checkbox" name="agree" value="1" required> The owner agreed to this active scan, at this time
     (it sends attack traffic to {{ target.name }}).</label>

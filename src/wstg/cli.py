@@ -593,13 +593,22 @@ def cmd_zap_run(args) -> int:
     """Queue (and with --run, run now) the approved ZAP plan of the selected tag in docker."""
     from . import zap_run
     r, t = _zap(args)
-    user = password = ""
+    user = password = cookie = ""
     try:
         ok = zap_run.check(r.cfg, r.db, t)
-        if zap_run.needs_credentials(ok["plan"]):
+        kind = zap_run.credential_kind(ok["plan"])
+        if kind == "login":
             user = os.environ.get("ZAP_USER") or input("Scan user (ZAP_USER): ").strip()
             password = os.environ.get("ZAP_PASS") or getpass.getpass("Password (ZAP_PASS): ")
-        job = zap_run.enqueue(r.cfg, r.db, r.cat, t, args.actor, agree=args.agree, user=user, password=password)
+        elif kind == "session" and args.cookie_from_capture:
+            info = zap_run.capture_session(r.cfg, r.db, t, ok["plan"])[1]
+            print(f"session cookie from har-browse v{info['version']} role {info['role']} ({info['cookies']} "
+                  f"cookie(s), saved {info['saved_at']})" + (" - that capture logs out: the session is probably "
+                                                             "dead" if info["logged_out"] else ""))
+        elif kind == "session":
+            cookie = os.environ.get("ZAP_SESSION_COOKIE") or getpass.getpass("Cookie header (ZAP_SESSION_COOKIE): ")
+        job = zap_run.enqueue(r.cfg, r.db, r.cat, t, args.actor, agree=args.agree, user=user, password=password,
+                              cookie=cookie, cookie_from_capture=args.cookie_from_capture)
     except _zap_errors() as e:
         raise config.ConfigError(str(e)) from None
     print(f"{t.name}: ZAP run queued as job {job} ({r.cfg.zap_image})")
@@ -620,7 +629,7 @@ def cmd_zap_gen(args) -> int:
     from . import zapgen
     r, t = _zap(args)
     try:
-        row = zapgen.generate(r.cfg, r.db, r.store, t, args.actor)
+        row = zapgen.generate(r.cfg, r.db, r.store, t, args.actor, auth_mode=args.auth)
     except _zap_errors() as e:
         raise config.ConfigError(str(e)) from None
     for w in row["plan"]["draft"]["auth"]["warnings"] + row["plan"]["draft"]["notes"]:
@@ -1048,6 +1057,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--tag", help="select this tag of the target first")
     s.add_argument("--actor", default="cli")
     s.add_argument("--full", action="store_true", help="print the whole plan even when an approved one exists")
+    s.add_argument("--auth", choices=("auto", "session", "none"), default="auto",
+                   help="login method: auto (from the captured login; a CAPTCHA or MFA -> session), session (a "
+                        "person's session cookie given at run time), none (scan without logging in)")
     s.set_defaults(func=cmd_zap_gen)
 
     s = sub.add_parser("zap-approve", help="approve the current ZAP plan proposal (id and sha256 from zap-gen)")
@@ -1083,6 +1095,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("target")
     s.add_argument("--agree", action="store_true", help="confirm the owner agreed to this active scan")
     s.add_argument("--run", action="store_true", help="run it now in this process instead of the worker")
+    s.add_argument("--cookie-from-capture", action="store_true",
+                   help="login method 'session': take the session cookie from the latest browser capture "
+                        "(otherwise ZAP_SESSION_COOKIE or a prompt)")
     s.add_argument("--tag", help="select this tag of the target first")
     s.add_argument("--actor", default="cli")
     s.set_defaults(func=cmd_zap_run)

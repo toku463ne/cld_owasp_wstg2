@@ -69,6 +69,13 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         alerts_prompt = ""
         if rep and request.args.get("prompt") == "alerts":
             alerts_prompt = zap_ai.alerts_prompt(db, t)
+        run_kind = zap_run.credential_kind(approved) if approved else ""
+        cap_info, cap_error = None, ""
+        if run_kind == "session":
+            try:
+                cap_info = zap_run.capture_session(cfg, db, t, approved)[1]   # the value itself never reaches the page
+            except zap_run.ZapRunError as e:
+                cap_error = str(e)
         run_job = zap_run.active(db, t)
         running = bool(run_job and run_job["status"] in rmod.ACTIVE)
         run_item = rmod.job_items(db, run_job["id"])[0] if run_job else None
@@ -77,7 +84,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             run_job=run_job, run_item=run_item, running=running,
             run_log=zap_run.log_tail(cfg, t, run_job["id"]) if run_job else "",
             run_checks=[] if (problem or running) else zap_run.preconditions(cfg, db, t),
-            run_needs_creds=bool(approved and zap_run.needs_credentials(approved)),
+            run_kind=run_kind, capture_session=cap_info, capture_session_error=cap_error,
             other_job=None if running else rmod.active_job(db, t),
             zap_image=cfg.zap_image, zap_timeout=cfg.zap_timeout, zap_memory=cfg.zap_memory,
             diff_lines=diff_lines, diff_label=diff_label, prompt=prompt, prompt_error=prompt_error,
@@ -92,7 +99,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
     def tool_zap_generate(name: str):
         t = load_target(name)
         try:
-            row = zapgen.generate(cfg, db, store, t, g.user["username"])
+            row = zapgen.generate(cfg, db, store, t, g.user["username"], auth_mode=request.form.get("auth", "auto"))
             flash(f"Proposal #{row['id']} generated. Read the diff, then approve it.")
         except _ERRORS as e:
             flash(f"Not generated: {e}")
@@ -222,7 +229,9 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         f = request.form
         try:
             job_id = zap_run.enqueue(cfg, db, cat, t, g.user["username"], agree=f.get("agree") == "1",
-                                     user=f.get("zap_user", ""), password=f.get("zap_pass", ""))
+                                     user=f.get("zap_user", ""), password=f.get("zap_pass", ""),
+                                     cookie=f.get("zap_cookie", ""),
+                                     cookie_from_capture=f.get("cookie_source") == "capture")
             flash(f"ZAP run queued as job {job_id}; the worker starts it. This page shows the log while it runs.")
         except _ERRORS as e:
             flash(f"Not started: {e}")

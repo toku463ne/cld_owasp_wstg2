@@ -11,7 +11,10 @@ agreement (--agree / the confirm box: ZAP's active scan sends attack traffic), a
 scope record - still valid, the base URL allowed, the plan's urls/includePaths equal to
 what the scope gives today, and the tag's origin IP (origin-direct run) authorized.
 
-Credentials (the plan's ${ZAP_USER} / ${ZAP_PASS}) are typed when the run is started.
+Credentials (the plan's ${ZAP_USER} / ${ZAP_PASS}) are typed when the run is started; for a
+plan with the login method 'session' (a CAPTCHA or MFA ZAP cannot pass), a person's session
+cookie (${ZAP_SESSION_COOKIE}) is pasted, or taken from the latest browser capture's storage
+state, instead.
 They reach the worker through a one-time 0600 file in a RAM-backed runtime folder
 ($XDG_RUNTIME_DIR/wstg2, else /dev/shm), deleted as the job starts (or is cancelled), and
 reach the container as environment variables of the docker client (`-e NAME` without a
@@ -84,8 +87,75 @@ def image_present(cfg: Config) -> tuple[bool, str]:
     return True, cfg.zap_image
 
 
+def credential_kind(plan_row: dict) -> str:
+    """What the run must be given: "login" (user + password), "session" (a person's session
+    cookie) or "" (nothing: the plan does not log in)."""
+    m = plan_row["plan"]["draft"]["auth"].get("method")
+    return "" if m in (None, "", "none") else "session" if m == "session" else "login"
+
+
 def needs_credentials(plan_row: dict) -> bool:
-    return plan_row["plan"]["draft"]["auth"].get("method") not in (None, "", "none")
+    return credential_kind(plan_row) != ""
+
+
+MAX_COOKIE = 8192
+
+
+def clean_cookie(text: str) -> str:
+    """A pasted Cookie header ("Cookie: a=1; b=2" or "a=1; b=2") as one header value."""
+    v = (text or "").strip()
+    if v.lower().startswith("cookie:"):
+        v = v[7:].strip()
+    if any(c in v for c in "\r\n\x00"):
+        raise ZapRunError("the Cookie header must be one line")
+    if not v or "=" not in v:
+        raise ZapRunError("give the Cookie header as name=value; name2=value2")
+    if len(v) > MAX_COOKIE:
+        raise ZapRunError(f"the Cookie header is longer than {MAX_COOKIE} characters")
+    return v
+
+
+def capture_session(cfg: Config, db: dbmod.Database, t: tmod.Target, plan_row: dict | None = None) -> tuple[str, dict]:
+    """(Cookie header, info) for the target's base URL from the latest har-browse capture's
+    storage state: the logged-in role the plan was built from first, else the newest
+    logged-in one. Expired cookies are left out. Raises ZapRunError when there is none."""
+    from . import entrypoints as ep
+    from . import har as harmod
+    from . import session as se
+    store = evmod.Store(cfg, db)
+    v = store.load(t.name, "har-browse")
+    if not v:
+        raise ZapRunError("har-browse is not collected under this tag: capture a logged-in session first "
+                          "(Tools > Browser capture)")
+    scope = tmod.get_scope(db, t)
+    sp = urlsplit(scope.base_url or f"https://{t.name}")
+    want = ((plan_row or {}).get("plan") or {}).get("draft", {}).get("auth", {}).get("role", "")
+    ended = {harmod._role(f.name) for f in ep._files(v.path)
+             if f.suffix.lower() == ".har" and se.logout_index(harmod._load(f) or []) is not None}
+    cands = []
+    for f in ep._files(v.path):
+        name = re.sub(r"^\d{3}-", "", f.name)
+        if not (name.startswith("storage-state") and f.suffix.lower() == ".json"):
+            continue
+        role = ep._STAMP_RE.sub("", name[len("storage-state"):-5].lstrip("-_")) or "session"
+        if harmod._ANON_ROLE_RE.match(role) or se.DEDICATED_ROLE_RE.match(role):
+            continue
+        try:
+            state = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        cookie = ep.cookie_header(state, sp.scheme, sp.hostname or t.name, sp.path or "/")
+        if cookie:
+            cands.append((role == want, f.stat().st_mtime, role, f.name, cookie))
+    if not cands:
+        raise ZapRunError(f"har-browse v{v.version} has no logged-in session cookie for {sp.hostname} that is "
+                          "still valid: capture a logged-in session again, or paste the Cookie header")
+    cands.sort(reverse=True)
+    _, mtime, role, fname, cookie = cands[0]
+    info = {"version": v.version, "role": role, "file": fname, "cookies": len(cookie.split(";")),
+            "saved_at": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(mtime)),
+            "logged_out": role in ended}
+    return cookie, info
 
 
 def origin_host(db: dbmod.Database, t: tmod.Target, scope: tmod.Scope) -> tuple[str, str]:
@@ -172,11 +242,11 @@ def _cred_path(job_id: int) -> Path:
     return runtime_dir() / f"zap-{job_id}.json"
 
 
-def put_credentials(job_id: int, user: str, password: str) -> None:
+def put_credentials(job_id: int, user: str = "", password: str = "", cookie: str = "") -> None:
     p = _cred_path(job_id)
     fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
-        json.dump({"user": user, "password": password}, f)
+        json.dump({"user": user, "password": password, "cookie": cookie}, f)
 
 
 def take_credentials(job_id: int) -> dict | None:
@@ -201,7 +271,8 @@ def drop_credentials(job_id: int) -> None:
 # ---- queueing --------------------------------------------------------------------------
 
 def enqueue(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, t: tmod.Target, actor: str, *,
-            agree: bool, user: str = "", password: str = "") -> int:
+            agree: bool, user: str = "", password: str = "", cookie: str = "",
+            cookie_from_capture: bool = False) -> int:
     from . import runner as rmod
     if not agree:
         raise ZapRunError("ZAP's active scan sends attack traffic: confirm the owner agreed (--agree)")
@@ -209,8 +280,20 @@ def enqueue(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, t: tmod.Target
     present, detail = image_present(cfg)
     if not present:
         raise ZapRunError(detail)
-    if needs_credentials(ok["plan"]) and not (user and password):
+    kind = credential_kind(ok["plan"])
+    source = ""
+    if kind == "login" and not (user and password):
         raise ZapRunError("the plan logs in: give the scan user's name and password")
+    if kind == "session":
+        user = password = ""
+        if cookie_from_capture:
+            cookie, info = capture_session(cfg, db, t, ok["plan"])
+            source = f"har-browse v{info['version']} {info['role']}"
+        else:
+            cookie = clean_cookie(cookie)
+            source = "pasted"
+    else:
+        cookie = ""
     ev = cat.evidence.get(EVIDENCE_ID)
     if not ev:
         raise ZapRunError(f"{EVIDENCE_ID} is not in the catalog")
@@ -221,9 +304,9 @@ def enqueue(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, t: tmod.Target
     with db.tx() as conn:
         conn.execute("UPDATE jobs SET zap_config = ? WHERE id = ?", (ok["plan"]["id"], job_id))
         db.audit(conn, actor, "zap.run.enqueue", target=t.name, job=job_id, config=ok["plan"]["id"],
-                 sha256=ok["plan"]["sha256"], image=cfg.zap_image, agree=True)
-    if user and password:
-        put_credentials(job_id, user, password)
+                 sha256=ok["plan"]["sha256"], image=cfg.zap_image, agree=True, session=source or None)
+    if (user and password) or cookie:
+        put_credentials(job_id, user, password, cookie)
     return job_id
 
 
@@ -265,14 +348,16 @@ def proxy_args(proxy: str) -> tuple[list[str], list[str]]:
 
 
 def build_argv(cfg: Config, job_id: int, workdir: Path, add_host: tuple[str, str], *,
-               with_credentials: bool) -> list[str]:
+               kind: str) -> list[str]:
     d_proxy, z_proxy = proxy_args(cfg.http_proxy)
     argv = [DOCKER, "run", "--rm", "--name", container_name(job_id),
             "--memory", cfg.zap_memory, "--memory-swap", cfg.zap_memory,
             "--user", f"{os.getuid()}:{os.getgid()}",
             "-v", f"{workdir}:{WORKDIR}:rw", "-e", f"HOME={WORKDIR}/.home"]
-    if with_credentials:
-        argv += ["-e", "ZAP_USER", "-e", "ZAP_PASS"]          # values come from the docker client's environment
+    if kind == "login":                                        # values come from the docker client's environment
+        argv += ["-e", "ZAP_USER", "-e", "ZAP_PASS"]
+    elif kind == "session":
+        argv += ["-e", "ZAP_SESSION_COOKIE"]
     if add_host[0]:
         host, ip = add_host
         argv += ["--add-host", f"{host}:{ip}" if ":" not in ip else f"{host}=[{ip}]"]
@@ -354,9 +439,12 @@ def _run(runner, job: dict, t: tmod.Target, creds: dict | None):
         ok = check(cfg, db, t, job["zap_config"])
     except ZapRunError as e:
         return Outcome("refused", str(e))
-    with_creds = needs_credentials(ok["plan"])
-    if with_creds and not (creds and creds.get("user") and creds.get("password")):
-        return Outcome("failed", "the scan user's credentials are gone (the worker or host restarted before the "
+    kind = credential_kind(ok["plan"])
+    creds = creds or {}
+    if (kind == "login" and not (creds.get("user") and creds.get("password"))) or \
+            (kind == "session" and not creds.get("cookie")):
+        what = "credentials" if kind == "login" else "session cookie"
+        return Outcome("failed", f"the scan user's {what} are gone (the worker or host restarted before the "
                                  "run began); start the run again")
     present, detail = image_present(cfg)
     if not present:
@@ -373,16 +461,21 @@ def _run(runner, job: dict, t: tmod.Target, creds: dict | None):
     home.mkdir(parents=True)
     (home / ".ZAP_JVM.properties").write_text(_heap(cfg.zap_memory) + "\n")
     (tmp / "reports").mkdir()
-    argv = build_argv(cfg, job_id, tmp, ok["add_host"], with_credentials=with_creds)
+    argv = build_argv(cfg, job_id, tmp, ok["add_host"], kind=kind)
     (tmp / "command.txt").write_text(" ".join(argv) + "\n")
     log = log_path(cfg, t, job_id)
     log.parent.mkdir(mode=0o700, exist_ok=True)
     log.write_text("")
     env = docker_env()
     secrets = []
-    if with_creds:
+    if kind == "login":
         env["ZAP_USER"], env["ZAP_PASS"] = creds["user"], creds["password"]
         secrets = [creds["password"], creds["user"]] if len(creds["user"]) >= 4 else [creds["password"]]
+    elif kind == "session":
+        env["ZAP_SESSION_COOKIE"] = creds["cookie"]
+        secrets = [creds["cookie"]] + sorted({p.split("=", 1)[1].strip() for p in creds["cookie"].split(";")
+                                              if "=" in p and len(p.split("=", 1)[1].strip()) >= 6}, key=len,
+                                             reverse=True)
     exe = shutil.which(DOCKER, path=env["PATH"])
     if not exe:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -392,8 +485,8 @@ def _run(runner, job: dict, t: tmod.Target, creds: dict | None):
     message, cancelled, exit_code = "", False, None
     proc = subprocess.Popen([exe, *argv[1:]], cwd=tmp, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, env=env, start_new_session=True)
-    env.pop("ZAP_USER", None)
-    env.pop("ZAP_PASS", None)
+    for k in ("ZAP_USER", "ZAP_PASS", "ZAP_SESSION_COOKIE"):
+        env.pop(k, None)
     creds = None
     pump = threading.Thread(target=_pump, args=(proc.stdout, log, secrets), daemon=True)
     pump.start()
