@@ -41,10 +41,11 @@ steps:
       robots/sitemap, and archive are added automatically. Lines marked OPEN answer the
       same without login although they were seen only logged in: check each one.
   - summary: Judge the entry point inventory
-    evidence: [entry-points, har-browse]
+    evidence: [entry-points, har-browse, hidden-params]
     ai_task: >-
       From steps 2 and 3, summarise the entry points (method, path, parameters and where
-      they are sent, forms, file uploads) and whether each needs login. Verdict: fail when
+      they are sent, forms, file uploads) and whether each needs login. When hidden-params
+      was collected (Active probes, Arjun), add the hidden parameters it found per endpoint. Verdict: fail when
       an entry point that should need login answers with its content without cookies
       (step 3 "OPEN", confirmed by its content or purpose); pass when the logged-in HAR and
       the probe exist and no such entry point is found; "-" when the HAR or entry-points

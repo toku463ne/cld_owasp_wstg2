@@ -28,8 +28,8 @@ Last updated: 2026-12-06
 | Z2 | ZAP run from the tool (docker, worker job) | **Done** (to be checked on Kali with the real image) | `zap_run.py`, `wstg zap-run`, Run section, migration 0023, setup pulls the image |
 | S1 | Scanners tab: ZAP moved out of Tools, shared scanner parts | **Done** | `web_scanners.py`, `scanjob.py`, `/t/<target>/scanners/zap` |
 | S2 | Nuclei: plan -> approval -> run, results linked to WSTG | **Done** (to be checked on Kali with the real image) | `nuclei.py`, `nuclei_run.py`, `scanplan.py`, `web_nuclei.py`, migration 0024 |
-| S3 | Arjun: hidden-parameter discovery as automatic evidence | **Next** | |
-| S4 | Interactsh (plan A, HTTP only) on the Kali host | Planned (waits for the owner's proxy/DNS/cert) | |
+| S3 | Arjun: hidden-parameter discovery as automatic evidence | **Done** (to be checked on Kali with the real arjun) | `arjunrun.py` (`wstg-arjun`), evidence `hidden-params`, probes take `--arjun` |
+| S4 | Interactsh (plan A, HTTP only) on the Kali host | **Next** (waits for the owner's proxy/DNS/cert) | |
 
 ### Scanners tab: Nuclei, Arjun, Interactsh (owner request, 2026-12-06): planned
 The owner wants Nuclei, Arjun and Interactsh run and collected by the tool. The Tools tab
@@ -100,6 +100,25 @@ S2 design (2026-12-06; first cut, the owner may adjust):
   page; a person marks a hit confirmed / false positive. A hit is material, never a pass.
 - Not in the first cut: an authenticated scan (session cookie through `-secret-file` from the
   RAM folder), AI review of the hits, filters like ZAP's.
+
+S3 delivered (2026-12-06):
+- Evidence `hidden-params` (catalog/evidence/info.yaml): level active, heavy, not mutating (GET
+  only), inputs katana-crawl + har-browse; `wstg-arjun` (`arjunrun.py`) picks up to 25 GET
+  endpoints of the base host (query-taking and dynamic-looking first; static files and
+  logout/delete-like paths left out), runs Arjun 2.2.x (`-i targets -oJ -m GET -t 2
+  --rate-limit 10 -T 15 --disable-redirects`, `-d` with WSTG_PAUSE; never `--passive`, which asks
+  third-party archives) and writes `hidden-params.json` (known / hidden names per endpoint),
+  `arjun.json` (always, `{}` when nothing was found), `arjun.log`, `targets.txt`. Proxy: Arjun
+  honours http(s)_proxy from the job env. Origin-direct tag: refused (Arjun resolves the name
+  itself; the resolve patch covers Python in this package only).
+- The active probes read it: `inject.gather(base, katana, har, arjun)` adds a GET per endpoint
+  carrying the hidden parameters (base host only, whatever the file says); `--arjun DIR` on
+  wstg-inject, wstg-ssrf, wstg-redir, wstg-errh; the 11 active evidence using them list
+  hidden-params as an input (so an Active probes run collects it first), and the Tools-tab runs
+  pass the latest version when there is one. WSTG-INFO-06's judge step lists it.
+- Options taken from the Arjun 2.2.7 source (`arjun/__main__.py`); `arjun` is the Kali apt
+  package (catalog/tools.yaml). To check on Kali: the first real run's time and request count
+  per endpoint, and whether a WAF blocks the burst.
 
 S2 delivered (2026-12-06), as designed above:
 - `scanplan.py` + migration 0024 (`scanner_plans`, `scanner_reports`, `scanner_hits`, jobs mode

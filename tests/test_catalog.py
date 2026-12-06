@@ -17,7 +17,7 @@ def test_every_scenario_evidence_is_light_or_marked():
     c = catalog.load()
     for e in c.evidence.values():
         if e.heavy:
-            assert e.level == "full" and e.load_note
+            assert e.level in ("full", "active") and e.load_note      # never light
 
 
 def test_evidence_shared_between_tests_is_listed_once():

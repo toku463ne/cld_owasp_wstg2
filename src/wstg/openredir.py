@@ -15,7 +15,7 @@ request's captured session, and contacts only the host of --base. Sending crafte
 an active probe, so the send path needs --agree. The per-WSTG judge decides; a target that
 is allow-listed or kept relative is a pass.
 
-    wstg-redir --base URL [--katana DIR] [--har DIR] (--list | --all | --request N ...)
+    wstg-redir --base URL [--katana DIR] [--har DIR] [--arjun DIR] (--list | --all | --request N ...)
                [--agree] [--pause S] [--stop-file F] [--max N]
 """
 from __future__ import annotations
@@ -97,9 +97,10 @@ def _fetch(url: str, cookie: str, data: bytes | None, method: str | None) -> Ans
         return Answer(None)
 
 
-def candidates(base: str, katana: Path | None, har: Path | None, cap: int = MAX_TARGETS) -> list[tuple[Req, str]]:
+def candidates(base: str, katana: Path | None, har: Path | None, cap: int = MAX_TARGETS,
+               arjun: Path | None = None) -> list[tuple[Req, str]]:
     out, seen = [], set()
-    for r in injmod.gather(base, katana, har):
+    for r in injmod.gather(base, katana, har, arjun):
         for name in r.names:
             if not _REDIR_NAMES.match(name):
                 continue
@@ -184,7 +185,8 @@ def run(args) -> int:
     base = args.base.rstrip("/")
     host = (urlsplit(base).hostname or "").lower()
     cands = candidates(base, Path(args.katana) if args.katana else None,
-                       Path(args.har) if args.har else None, args.max)
+                       Path(args.har) if args.har else None, args.max,
+                       Path(args.arjun) if args.arjun else None)
 
     print(f"# open-redirect probe (WSTG-CLNT-04) on {host}; {len(cands)} redirect input(s) x "
           f"{len(_PAYLOADS)} payloads; marker {MARKER}; redirects not followed")
@@ -240,6 +242,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--base", required=True, help="base URL of the target (the only host contacted)")
     ap.add_argument("--katana", help="katana-crawl evidence version folder")
     ap.add_argument("--har", help="har-browse evidence version folder")
+    ap.add_argument("--arjun", help="hidden-params evidence version folder (optional): Arjun\'s hidden parameters")
     ap.add_argument("--list", action="store_true", help="list the redirect inputs, send nothing")
     ap.add_argument("--request", type=int, action="append", default=[], metavar="N",
                     help="1-based input to probe (repeatable; see --list)")

@@ -19,7 +19,7 @@ ever repeats the request's own method (a GET stays a GET), but sending deliberat
 input is an active probe, so the send path needs --agree. The per-WSTG judge decides; a
 generic error page is a pass.
 
-    wstg-errh --base URL [--katana DIR] [--har DIR] (--list | --all | --request N ...)
+    wstg-errh --base URL [--katana DIR] [--har DIR] [--arjun DIR] (--list | --all | --request N ...)
               [--agree] [--pause S] [--stop-file F] [--max N]
 """
 from __future__ import annotations
@@ -81,8 +81,9 @@ _TRANSFORMS = [
 ]
 
 
-def candidates(base: str, katana: Path | None, har: Path | None, cap: int = MAX_REQUESTS) -> list[Req]:
-    return injmod.gather(base, katana, har)[:cap]
+def candidates(base: str, katana: Path | None, har: Path | None, cap: int = MAX_REQUESTS,
+               arjun: Path | None = None) -> list[Req]:
+    return injmod.gather(base, katana, har, arjun)[:cap]
 
 
 def _replace(r: Req, name: str, value: str) -> ep.Answer:
@@ -162,7 +163,8 @@ def run(args) -> int:
     host = (sp.hostname or "").lower()
     origin = f"{sp.scheme}://{sp.netloc}"
     cands = candidates(base, Path(args.katana) if args.katana else None,
-                       Path(args.har) if args.har else None, args.max)
+                       Path(args.har) if args.har else None, args.max,
+                       Path(args.arjun) if args.arjun else None)
 
     print(f"# error-handling probe (WSTG-ERRH-01) on {host}; {len(cands)} endpoint(s); "
           "quote/oversized/type triggers + broken JSON + a non-existent path; the request's own method only")
@@ -222,6 +224,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--base", required=True, help="base URL of the target (the only host contacted)")
     ap.add_argument("--katana", help="katana-crawl evidence version folder")
     ap.add_argument("--har", help="har-browse evidence version folder")
+    ap.add_argument("--arjun", help="hidden-params evidence version folder (optional): Arjun\'s hidden parameters")
     ap.add_argument("--list", action="store_true", help="list the endpoints, send nothing")
     ap.add_argument("--request", type=int, action="append", default=[], metavar="N",
                     help="1-based endpoint to probe (repeatable; see --list)")

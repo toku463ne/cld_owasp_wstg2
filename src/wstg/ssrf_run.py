@@ -56,6 +56,9 @@ def _base_args(cfg: Config, t: tmod.Target, base_url: str, oob: str = "") -> lis
         argv += ["--katana", katana]
     if har:
         argv += ["--har", har]
+    arjun = _ev_latest(cfg, t, "hidden-params")
+    if arjun:
+        argv += ["--arjun", arjun]
     if oob:
         argv += ["--oob", oob]
     return argv

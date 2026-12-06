@@ -25,7 +25,7 @@ captured session and contacts only the host of --base; a forged *value* never ch
 connection target. The per-WSTG judge decides; a URL input that refuses internal targets is
 a pass.
 
-    wstg-ssrf --base URL [--katana DIR] [--har DIR] (--list | --all | --request N ...)
+    wstg-ssrf --base URL [--katana DIR] [--har DIR] [--arjun DIR] (--list | --all | --request N ...)
               [--only name,name] [--oob HOST] [--agree] [--agree-schemes]
               [--pause S] [--stop-file F] [--max N]
 """
@@ -105,9 +105,9 @@ def _payloads(oob: str | None, schemes: bool) -> list[Payload]:
 # ---- candidate URL-taking parameters -----------------------------------------------
 
 def candidates(base: str, katana: Path | None, har: Path | None, cap: int = MAX_TARGETS,
-               only: set[str] | None = None) -> list[tuple[Req, str]]:
+               only: set[str] | None = None, arjun: Path | None = None) -> list[tuple[Req, str]]:
     out, seen = [], set()
-    for r in injmod.gather(base, katana, har):
+    for r in injmod.gather(base, katana, har, arjun):
         values = dict(r.query) | dict(r.body_params)
         for name in r.names:
             if only and name.lower() not in only:
@@ -212,7 +212,8 @@ def run(args) -> int:
     host = (urlsplit(base).hostname or "").lower()
     only = {n.strip().lower() for n in args.only.split(",")} if args.only else None
     cands = candidates(base, Path(args.katana) if args.katana else None,
-                       Path(args.har) if args.har else None, args.max, only)
+                       Path(args.har) if args.har else None, args.max, only,
+                       Path(args.arjun) if args.arjun else None)
     payloads = _payloads(args.oob, args.agree_schemes)
     tok = next((p.value for p in payloads if p.group == "oob"), "")
     token = re.search(r"wstgssrf[0-9a-f]+", tok)
@@ -281,6 +282,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--base", required=True, help="base URL of the target (the only host contacted)")
     ap.add_argument("--katana", help="katana-crawl evidence version folder")
     ap.add_argument("--har", help="har-browse evidence version folder")
+    ap.add_argument("--arjun", help="hidden-params evidence version folder (optional): Arjun\'s hidden parameters")
     ap.add_argument("--list", action="store_true", help="list the URL/host inputs, send nothing")
     ap.add_argument("--request", type=int, action="append", default=[], metavar="N",
                     help="1-based input to probe (repeatable; see --list)")

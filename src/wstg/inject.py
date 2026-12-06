@@ -152,9 +152,10 @@ PACKS: dict[str, Pack] = {
 
 # ---- request gathering -------------------------------------------------------------
 
-def gather(base: str, katana: Path | None, har: Path | None) -> list[Req]:
+def gather(base: str, katana: Path | None, har: Path | None, arjun: Path | None = None) -> list[Req]:
     """Candidate requests: the har requests forge finds (state-changing and parameterised
-    GET), plus every parameterised GET from the crawl, deduplicated and capped."""
+    GET), plus every parameterised GET from the crawl, plus (with `arjun`, a hidden-params
+    folder) a GET per endpoint carrying the hidden parameters Arjun found, deduplicated."""
     reqs = list(gather_requests(base, har))
     seen = {(r.method, r.template, tuple(sorted(r.names))) for r in reqs}
     sp = urlsplit(base)
@@ -168,6 +169,18 @@ def gather(base: str, katana: Path | None, har: Path | None) -> list[Req]:
         seen.add(key)
         reqs.append(Req("GET", f"{origin}{path}?{urlencode(pairs, quote_via=quote)}",
                         cookie=cookie, query=list(pairs)))
+    from . import arjunrun
+    for e in arjunrun.load(arjun):
+        u = urlsplit(e.get("url", ""))
+        if u.netloc != sp.netloc or u.scheme != sp.scheme:
+            continue                                   # only the base host, whatever the file says
+        pairs = [(str(n), str(v)) for n, v in e.get("query") or []] + [(str(n), "1") for n in e["hidden"]]
+        key = ("GET", harmod._template(u.path or "/"), tuple(sorted(n for n, _ in pairs)))
+        if key in seen:
+            continue
+        seen.add(key)
+        reqs.append(Req("GET", f"{origin}{u.path or '/'}?{urlencode(pairs, quote_via=quote)}",
+                        cookie=cookie, query=pairs))
     return reqs
 
 
@@ -421,7 +434,7 @@ def run(args) -> int:
     base = args.base.rstrip("/")
     host = (urlsplit(base).hostname or "").lower()
     reqs = gather(base, Path(args.katana) if args.katana else None,
-                  Path(args.har) if args.har else None)
+                  Path(args.har) if args.har else None, Path(args.arjun) if args.arjun else None)
     pairs = _targets(reqs)
     if args.only:
         wanted = {s.strip() for s in args.only.split(",") if s.strip()}
@@ -501,6 +514,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--base", required=True, help="base URL of the target (the only host contacted)")
     ap.add_argument("--katana", help="katana-crawl evidence version folder (optional)")
     ap.add_argument("--har", help="har-browse evidence version folder (optional)")
+    ap.add_argument("--arjun", help="hidden-params evidence version folder (optional): Arjun's hidden parameters")
     ap.add_argument("--list", action="store_true", help="list the candidate parameters, send nothing")
     ap.add_argument("--request", type=int, action="append", default=[], metavar="N",
                     help="1-based parameter to probe (repeatable; see --list)")

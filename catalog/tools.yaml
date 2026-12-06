@@ -24,6 +24,7 @@ tools:
   - {name: traceroute}
   - {name: nmap}
   - {name: ffuf}
+  - {name: arjun}
   - {name: katana}
   - {name: wafw00f}
   - name: wstg-dns
@@ -41,6 +42,9 @@ tools:
   - name: wstg-reflect
     install: none
     note: this project's console script (uv sync installs it); output-encoding check of reflected parameters (WSTG-INPV-01)
+  - name: wstg-arjun
+    install: none
+    note: this project's console script (uv sync installs it); runs Arjun on the crawled endpoints for hidden parameters (hidden-params)
   - name: wstg-inject
     install: none
     note: this project's console script (uv sync installs it); injection probe engine (SQLi, SSTI, code, OS command, XPath, LDAP, SSI, CRLF, format string) driven by payload packs (WSTG-INPV-05/06/11/12/13/14/15 + CLNT)

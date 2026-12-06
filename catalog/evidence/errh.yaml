@@ -29,8 +29,8 @@ evidence:
     target_type: fqdn
     kind: auto
     level: active
-    inputs: [katana-crawl, har-browse]
-    argv: [wstg-errh, --base, "{base_url}/", --katana, "{ev:katana-crawl}",
+    inputs: [katana-crawl, har-browse, hidden-params]
+    argv: [wstg-errh, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --arjun, "{ev:hidden-params}",
            --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
     pause_args: [--pause, "{pause}"]
     est: 60
