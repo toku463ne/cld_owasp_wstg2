@@ -14,7 +14,7 @@
 {% if not problem %}
 <div class="okbox"><b>Next step:</b>
 {% if running %}
-  ZAP is running (job {{ run_job.id }}): follow its log in <a href="#run">5. Run ZAP</a>; Stop is there too.
+  ZAP is running (job {{ run_job.id }}): follow its log in <a href="#run">3. Run ZAP</a>; Stop is there too.
 {% elif proposed %}
   read proposal #{{ proposed.id }} below (warnings, then the plan), and if it is right press
   <b>Approve this proposal</b> just under the warnings.{% if approved %} It replaces the approved plan #{{ approved.id }}.{% endif %}
@@ -24,14 +24,14 @@
   the plan scans with <b>a person's session</b>.
   1) Log in to {{ target.name }} in <a href="{{ url_for('tool_capture', name=target.name) }}">Tools &gt; Browser capture</a>
   (pass the CAPTCHA yourself, browse a few logged-in pages, do <b>not</b> log out, then Stop and save).
-  2) Come back and start it in <a href="#run">5. Run ZAP</a> with "From the latest browser capture", soon after,
+  2) Come back and start it in <a href="#run">3. Run ZAP</a> with "From the latest browser capture", soon after,
   while the session is still valid.
   {% elif run_kind == 'login' %}
-  start it in <a href="#run">5. Run ZAP</a> with the scan user's name and password, or download the YAML and run ZAP yourself.
+  start it in <a href="#run">3. Run ZAP</a> with the scan user's name and password, or download the YAML and run ZAP yourself.
   {% else %}
-  start it in <a href="#run">5. Run ZAP</a> (no login), or download the YAML and run ZAP yourself.
+  start it in <a href="#run">3. Run ZAP</a> (no login), or download the YAML and run ZAP yourself.
   {% endif %}
-  {% if report %}The latest report is in <a href="#report">3. ZAP report</a>.{% endif %}
+  {% if report %}The latest report is in <a href="#report">4. ZAP report</a>.{% endif %}
 {% else %}
   choose the login method and press <b>Generate a proposal from the evidence</b>.
 {% endif %}
@@ -116,16 +116,68 @@
 </form>
 {% endif %}
 
-<h4 id="report">3. ZAP report</h4>
-<p class="muted small">Import the JSON report of the run (template <code>traditional-json-plus</code>, so the responses are
-  included and the login state can be checked). It is kept as a version of
-  <a href="{{ url_for('evidence_page', name=target.name, eid='zap-report') }}">zap-report</a>, and each alert is linked to
-  the WSTG tests named in its WSTG tags. A ZAP alert is material for the judge, never a pass.</p>
+<h4 id="run">3. Run ZAP</h4>
+<p class="muted small">Runs the <b>approved</b> plan of this tag in docker (<code>{{ zap_image }}</code>, memory
+  {{ zap_memory }}, stopped after {{ zap_timeout // 3600 }} h {{ (zap_timeout % 3600) // 60 }} min) as a worker job.
+  When it ends, its JSON report becomes a new version of zap-report and is imported into <a href="#report">4. ZAP report</a> by itself. The scan user's password or the session cookie is
+  passed to the container as an environment variable for this run only: it is not stored in the plan, the log, the
+  database or the evidence.</p>
+{% if run_job %}
+<div class="{{ 'okbox' if running else 'muted' }}">Job {{ run_job.id }} · <b>{{ run_job.status }}</b> · queued {{ run_job.created_at }}
+  by {{ run_job.created_by }}{% if run_job.started_at %} · started {{ run_job.started_at }}{% endif %}
+  {% if run_item %} · item: {{ run_item.status }}{% if run_item.message %} ({{ run_item.message }}){% endif %}{% endif %}
+  {% if running %} · this page refreshes every 5 s{% endif %}</div>
+{% if running and can_write %}
+<form method="post" class="inline" action="{{ url_for('tool_zap_stop', name=target.name, job_id=run_job.id) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button data-confirm="Stop the ZAP run? The container is stopped; the run is stored as failed.">Stop</button></form>
+{% endif %}
+{% if run_log %}<pre class="small" style="max-height: 24em; overflow: auto">{{ run_log }}</pre>{% endif %}
+{% endif %}
+{% if not running and not problem %}
+{% if other_job %}<div class="warnbox">Job {{ other_job.id }} of this target is {{ other_job.status }}; a ZAP run can be queued after it ends.</div>{% endif %}
+<ul class="small">{% for c in run_checks %}<li><span class="status s-{{ 'pass' if c.ok else 'fail' }}">{{ 'ok' if c.ok else 'no' }}</span>
+  {{ c.label }}: {{ c.detail }}</li>{% endfor %}</ul>
+{% if can_write and run_checks and run_checks | rejectattr('ok') | list | length == 0 %}
+<form method="post" class="stack" action="{{ url_for('tool_zap_run', name=target.name) }}" autocomplete="off">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if run_kind == 'login' %}
+  <label>Scan user (ZAP_USER) <input name="zap_user" autocomplete="off" required></label>
+  <label>Password (ZAP_PASS) <input type="password" name="zap_pass" autocomplete="new-password" required></label>
+  {% elif run_kind == 'session' %}
+  <p class="small">The plan uses the <b>session of a person's login</b> (ZAP_SESSION_COOKIE): every request to
+    {{ target.name }} carries this Cookie header. ZAP cannot log in again, so the scan is logged in only while the
+    session lasts: log in just before the run, and keep the run shorter than the session lifetime.</p>
+  {% if capture_session %}
+  <label><input type="radio" name="cookie_source" value="capture" checked> From the latest browser capture:
+    har-browse v{{ capture_session.version }}, role <b>{{ capture_session.role }}</b>, {{ capture_session.cookies }}
+    cookie(s), saved {{ capture_session.saved_at }}{% if capture_session.logged_out %} -
+    <span class="s-fail">that capture logs out at its end, so this session is probably dead</span>{% endif %}</label>
+  {% elif capture_session_error %}<p class="muted small">From the capture: {{ capture_session_error }}</p>{% endif %}
+  <label><input type="radio" name="cookie_source" value="paste" {{ '' if capture_session else 'checked' }}> Paste the
+    Cookie header (browser DevTools > Network > a request to {{ target.name }} > Request headers > Cookie)</label>
+  <label>Cookie <input type="password" name="zap_cookie" autocomplete="off" placeholder="name=value; name2=value2"></label>
+  {% endif %}
+  <label><input type="checkbox" name="agree" value="1" required> The owner agreed to this active scan, at this time
+    (it sends attack traffic to {{ target.name }}).</label>
+  <p><button>Run the approved plan</button></p>
+</form>
+{% endif %}
+{% endif %}
+
+<h4 id="report">4. ZAP report</h4>
+<p class="muted small">The report of the latest run (template <code>traditional-json-plus</code>, so the responses are
+  included and the login state can be checked). A run from <a href="#run">3. Run ZAP</a> is imported by itself; it is kept
+  as a version of <a href="{{ url_for('evidence_page', name=target.name, eid='zap-report') }}">zap-report</a>, and each
+  alert is linked to the WSTG tests named in its WSTG tags. A ZAP alert is material for the judge, never a pass.</p>
 {% if can_write %}
+<details><summary>Import a report of a run outside this tool (ZAP run by hand with the downloaded YAML)</summary>
 <form method="post" enctype="multipart/form-data" class="inline" action="{{ url_for('tool_zap_report', name=target.name) }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="file" name="report" accept=".json,application/json"> <button>Import report</button></form>
+</details>
 {% endif %}
+{% if not report %}<p class="muted">No report yet.</p>{% endif %}
 
 {% if report %}
 <p>Report #{{ report.id }} · {{ report.file_name }} · generated {{ report.generated or '?' }} · imported
@@ -181,7 +233,7 @@
 </table>
 {% endif %}
 
-<h4 id="filters">4. Alert filters</h4>
+<h4 id="filters">5. Alert filters</h4>
 <p class="muted small">One rule, one URL regex, one parameter each; broad regexes are refused. A filter past its review
   date is left out of the next plan until someone extends it. "Removes" counts the instances of the latest report it
   matches.</p>
@@ -201,52 +253,4 @@
   <tr><td colspan="8" class="muted">No filter yet.</td></tr>
   {% endfor %}
 </table>
-<h4 id="run">5. Run ZAP</h4>
-<p class="muted small">Runs the <b>approved</b> plan of this tag in docker (<code>{{ zap_image }}</code>, memory
-  {{ zap_memory }}, stopped after {{ zap_timeout // 3600 }} h {{ (zap_timeout % 3600) // 60 }} min) as a worker job.
-  Its JSON report becomes a new version of zap-report and is imported as in section 3. The scan user's password is
-  passed to the container as an environment variable for this run only: it is not stored in the plan, the log, the
-  database or the evidence.</p>
-{% if run_job %}
-<div class="{{ 'okbox' if running else 'muted' }}">Job {{ run_job.id }} · <b>{{ run_job.status }}</b> · queued {{ run_job.created_at }}
-  by {{ run_job.created_by }}{% if run_job.started_at %} · started {{ run_job.started_at }}{% endif %}
-  {% if run_item %} · item: {{ run_item.status }}{% if run_item.message %} ({{ run_item.message }}){% endif %}{% endif %}
-  {% if running %} · this page refreshes every 5 s{% endif %}</div>
-{% if running and can_write %}
-<form method="post" class="inline" action="{{ url_for('tool_zap_stop', name=target.name, job_id=run_job.id) }}">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <button data-confirm="Stop the ZAP run? The container is stopped; the run is stored as failed.">Stop</button></form>
-{% endif %}
-{% if run_log %}<pre class="small" style="max-height: 24em; overflow: auto">{{ run_log }}</pre>{% endif %}
-{% endif %}
-{% if not running and not problem %}
-{% if other_job %}<div class="warnbox">Job {{ other_job.id }} of this target is {{ other_job.status }}; a ZAP run can be queued after it ends.</div>{% endif %}
-<ul class="small">{% for c in run_checks %}<li><span class="status s-{{ 'pass' if c.ok else 'fail' }}">{{ 'ok' if c.ok else 'no' }}</span>
-  {{ c.label }}: {{ c.detail }}</li>{% endfor %}</ul>
-{% if can_write and run_checks and run_checks | rejectattr('ok') | list | length == 0 %}
-<form method="post" class="stack" action="{{ url_for('tool_zap_run', name=target.name) }}" autocomplete="off">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  {% if run_kind == 'login' %}
-  <label>Scan user (ZAP_USER) <input name="zap_user" autocomplete="off" required></label>
-  <label>Password (ZAP_PASS) <input type="password" name="zap_pass" autocomplete="new-password" required></label>
-  {% elif run_kind == 'session' %}
-  <p class="small">The plan uses the <b>session of a person's login</b> (ZAP_SESSION_COOKIE): every request to
-    {{ target.name }} carries this Cookie header. ZAP cannot log in again, so the scan is logged in only while the
-    session lasts: log in just before the run, and keep the run shorter than the session lifetime.</p>
-  {% if capture_session %}
-  <label><input type="radio" name="cookie_source" value="capture" checked> From the latest browser capture:
-    har-browse v{{ capture_session.version }}, role <b>{{ capture_session.role }}</b>, {{ capture_session.cookies }}
-    cookie(s), saved {{ capture_session.saved_at }}{% if capture_session.logged_out %} -
-    <span class="s-fail">that capture logs out at its end, so this session is probably dead</span>{% endif %}</label>
-  {% elif capture_session_error %}<p class="muted small">From the capture: {{ capture_session_error }}</p>{% endif %}
-  <label><input type="radio" name="cookie_source" value="paste" {{ '' if capture_session else 'checked' }}> Paste the
-    Cookie header (browser DevTools > Network > a request to {{ target.name }} > Request headers > Cookie)</label>
-  <label>Cookie <input type="password" name="zap_cookie" autocomplete="off" placeholder="name=value; name2=value2"></label>
-  {% endif %}
-  <label><input type="checkbox" name="agree" value="1" required> The owner agreed to this active scan, at this time
-    (it sends attack traffic to {{ target.name }}).</label>
-  <p><button>Run the approved plan</button></p>
-</form>
-{% endif %}
-{% endif %}
 {% endblock %}

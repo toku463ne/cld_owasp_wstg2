@@ -48,7 +48,7 @@ Delivered:
   complete only with a readable JSON report, then indexed through `zap_report.index_report`.
 - Migration 0023: `jobs.mode` 'zap', `jobs.zap_config`. `runner.run_job` dispatches;
   `recover` stops orphaned containers.
-- Web: section "5. Run ZAP" (checks, credentials, agreement, log tail, Stop); CLI `wstg zap-run`.
+- Web: section "3. Run ZAP" (checks, credentials, agreement, log tail, Stop), before "4. ZAP report" (filled by the run; the upload of a report of a run outside the tool is folded away there); CLI `wstg zap-run`.
 - Config `WSTG_ZAP_IMAGE` (must be a version tag or digest), `WSTG_ZAP_TIMEOUT`,
   `WSTG_ZAP_MEMORY`; `setup-kali.sh` step "ZAP (docker image)" (`--no-zap`), docker group hint;
   `tools-check` shows whether the image is pulled.

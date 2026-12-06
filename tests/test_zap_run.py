@@ -306,7 +306,7 @@ def test_web_run_and_stop(world, fake_docker):
     approve(world)
     base = "/t/www.example.com/tools/zap"
     page = admin.get(base).get_data(as_text=True)
-    assert "5. Run ZAP" in page and 'name="zap_pass"' in page
+    assert page.index("3. Run ZAP") < page.index("4. ZAP report") < page.index("5. Alert filters") and 'name="zap_pass"' in page
     assert guest.post(base + "/run", data={"csrf": csrf_of(guest), "agree": "1"}).status_code == 403
     tok = csrf_of(admin)
     admin.post(base + "/run", data={"csrf": tok, "zap_user": "scan", "zap_pass": SECRET})
