@@ -540,8 +540,24 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         findings = fmod.list_for(db, t, test_id)
         ai_prompt = ai_files.build_prompt(cfg, db, cat, store, t, test_id, steps) if sc else ""
         setters = ai_review.setters(db, t, test_id)
+        owners: dict[str, tmod.Target | None] = {}
         for s in steps:
             s["by_ai"] = setters.get(s["n"], "").startswith(ai_review.AI_PREFIX)
+            # Evidence made from an input that has a newer version since (e.g. crt.sh collected
+            # again after a failure): its result is out of date - say so, with a button.
+            s["stale"] = []
+            for e in s["evidence"]:
+                ev, owner = e["ev"], e["owner"]
+                if ev.kind != "auto" or not ev.inputs or not owner:
+                    continue
+                if owner not in owners:
+                    owners[owner] = t if owner == t.name else tmod.get(db, owner)
+                ot = owners[owner]
+                why = rmod.stale_inputs(store, cat, ot, ev) if ot else []
+                if why:
+                    cur = store.load(owner, ev.id)
+                    s["stale"].append({"id": ev.id, "owner": owner, "version": cur.version if cur else None,
+                                       "inputs": why})
             if s["step"].collects:
                 s["collect_item"] = rmod.latest_item(db, t, s["step"].collects)
         zap_rep = zap_report.latest_report(db, t)

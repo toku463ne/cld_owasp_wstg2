@@ -166,6 +166,12 @@ probe shows the buckets found with a tick box each, a box for URLs added by hand
 (a new version, the earlier answers kept), so only owner-confirmed hosts are probed as before.
 CONF-11 step 4 shows the new evidence (no new step: verdicts are keyed by step number).
 
+Stale evidence on the WSTG page (2026-12-06, owner: WSTG-CONF-10 undecided): subdomain-cnames v1
+was built while crt.sh failed; ct-crtsh was collected again (v2) but subdomain-cnames was not, and
+only the AI noticed. A step whose automatic evidence read an older input now shows a "stale"
+warning naming the input, with "Collect <id> again" (the stale run from that input: the
+evidence and what reads it, earlier versions kept).
+
 S3 delivered (2026-12-06):
 - Evidence `hidden-params` (catalog/evidence/info.yaml): level active, heavy, not mutating (GET
   only), inputs katana-crawl + har-browse; `wstg-arjun` (`arjunrun.py`) picks up to 25 GET
