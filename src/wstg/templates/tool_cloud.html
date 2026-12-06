@@ -16,6 +16,42 @@
   {% if confirmed %}Confirmed hosts: {% for h in confirmed %}<code>{{ h }}</code>{% if not loop.last %}, {% endif %}{% endfor %}.
   {% elif not has_ownership %}<b>cloud-storage-ownership is not recorded yet.</b>{% endif %}</p>
 
+{% if not problem %}
+<h4>Found in the collected evidence
+  <span class="muted small">· <a href="{{ url_for('evidence_page', name=target.name, eid='cloud-storage-urls') }}">cloud-storage-urls</a>
+  {% if found_version %}v{{ found_version }}{% else %}not collected yet (Automatic evidence; it reads the crawl and the browser capture, sends nothing){% endif %}</span></h4>
+{% if found_version and not found %}<p class="muted small">No storage URL in the pages, scripts, crawl, browser
+  capture or DNS names read. Add one by hand below if you know of one.</p>{% endif %}
+{% if can_write %}
+<form method="post" class="stack" action="{{ url_for('tool_cloud_confirm', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if found %}
+  <table class="small">
+    <tr><th>Owner's</th><th>Bucket / container</th><th>URLs</th><th>Seen in</th></tr>
+    {% for b in found %}
+    <tr><td><input type="checkbox" name="bucket" value="{{ loop.index0 }}" id="b{{ loop.index0 }}" {{ 'checked' if b.confirmed }}></td>
+      <td><label for="b{{ loop.index0 }}"><code>{{ b.label }}</code></label>{% if b.confirmed %} <span class="status s-pass">confirmed</span>{% endif %}
+        {% if b.note %}<br><span class="muted">{{ b.note }}</span>{% endif %}
+        {% for sline in b.signed %}<br><span class="muted">signed: {{ sline }}</span>{% endfor %}</td>
+      <td>{{ b.urls|length }}<details><summary>show</summary>{% for u in b.urls %}<code>{{ u }}</code><br>{% endfor %}</details></td>
+      <td class="muted">{{ b.sources[:3]|join(', ') }}{% if b.sources|length > 3 %} &hellip;{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+  <label>Other storage URLs the owner named (added by hand, one per line)
+    <textarea name="extra" rows="3" cols="100" spellcheck="false"
+      placeholder="https://BUCKET.s3.amazonaws.com/&#10;https://ACCOUNT.blob.core.windows.net/CONTAINER/"></textarea></label>
+  <label>Who confirmed, and when <input name="who" size="60" required
+    placeholder="for example: system owner, e-mail of 2026-12-06"></label>
+  <div><button data-confirm="Record the ticked buckets and the URLs added by hand as confirmed by the owner? Their hosts are then contacted by the probe.">Record as confirmed by the owner</button></div>
+  <p class="muted small">Tick only the buckets the owner said are theirs and in scope: the storage hosts belong to the
+    cloud provider, and only confirmed ones are contacted. This adds a new
+    <a href="{{ url_for('evidence_page', name=target.name, eid='cloud-storage-ownership') }}">cloud-storage-ownership</a>
+    version that adds them to the answers recorded before (to take one back, edit that evidence).</p>
+</form>
+{% endif %}
+{% endif %}
+
 {% if problem %}
 <div class="warnbox">Cannot run: {{ problem }}.
   {% if target.type == 'fqdn' %} <a href="{{ url_for('target_settings', name=target.name) }}">Edit the scope</a>{% endif %}</div>

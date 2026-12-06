@@ -332,6 +332,30 @@ evidence:
       address restriction and MFA, whether a default-credential check was agreed, and the
       tester's check from the tester's network that the restriction applies.
 
+  - id: cloud-storage-urls
+    title: Cloud storage found in the collected evidence
+    target_type: fqdn
+    kind: auto
+    level: light
+    passive: true
+    inputs: [http-root-https, site-assets, katana-crawl, har-browse, dns-fqdn]
+    description: >-
+      Read from evidence already collected; it sends nothing (a local analysis: contacts no
+      host). wstg-cloud find searches the top page, the site assets, the crawl and the
+      browser capture (HAR, including the logged-in screens) for storage URLs (Amazon S3,
+      Azure Blob, Google Cloud Storage, DigitalOcean Spaces, Cloudflare R2, Oracle, Alibaba
+      OSS) and the DNS records of the host for a CNAME to a storage host (a custom domain
+      served from a bucket), and groups them by bucket or container with where each was
+      seen. Query strings are removed; signed URLs are summarised with the signature
+      hidden. storage-urls.txt is the list to confirm with the owner: tick the owner's
+      buckets on Tools > Cloud storage probe to record them in cloud-storage-ownership.
+      Collect it again after a new crawl or browser capture.
+    argv: [wstg-cloud, find, --from, "{ev:http-root-https}", --from, "{ev:site-assets}",
+           --from, "{ev:katana-crawl}", --from, "{ev:har-browse}", --dns, "{ev:dns-fqdn}", --out, "{out}"]
+    files: [storage-urls.txt, storage-found.json]
+    est: 5
+    timeout: 300
+
   - id: cloud-storage-ownership
     title: Cloud storage confirmed by the owner
     target_type: fqdn

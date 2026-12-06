@@ -36,10 +36,13 @@ steps:
   - summary: Check each bucket or container for anonymous listing and reading (Tools button)
     command: >-
       wstg-cloud --urls storage-urls.txt --allow-host BUCKET-HOST [--allow-host ...] --all | tee storage-anon.txt
-    evidence: [cloud-storage-ownership, cloud-storage-tests]
+    evidence: [cloud-storage-urls, cloud-storage-ownership, cloud-storage-tests]
     operation: >-
-      Ask the owner which storage URLs of steps 1 to 3 are theirs and in scope, and record
-      the answer in cloud-storage-ownership. Then Tools > Cloud storage probe (`wstg-cloud`):
+      cloud-storage-urls lists the storage of steps 1 to 3 grouped by bucket, with where each
+      was seen. Ask the owner which buckets are theirs and in scope. On Tools >
+      Cloud storage probe, tick the owner's buckets in "Found in the collected evidence", add
+      any other storage URL by hand, write who confirmed and when, and press "Record as
+      confirmed by the owner" (a new cloud-storage-ownership version). Then, on the same page (`wstg-cloud`):
       paste the storage URLs (the confirmed ones are prefilled), press "Check the list" to
       see the buckets it would contact, then "Probe the confirmed buckets". Per bucket or
       container it checks anonymous listing (S3-compatible ?list-type=2, Azure
@@ -61,9 +64,9 @@ steps:
       for Azure add `-H 'x-ms-blob-type: BlockBlob'`), read it back, and remove it
       (`curl -s -X DELETE` on the same URL). Record the codes.
   - summary: Judge the storage found
-    evidence: [http-root-https, site-assets, katana-crawl, cloud-storage-tests]
+    evidence: [http-root-https, site-assets, katana-crawl, cloud-storage-urls, cloud-storage-tests]
     ai_task: >-
-      From steps 1 to 3 and the cloud-storage-tests of steps 4 and 5, list
+      From steps 1 to 3, cloud-storage-urls, and the cloud-storage-tests of steps 4 and 5, list
       each bucket or container (provider, name, how it is used, whether anonymous listing,
       reading, or writing works). Flag URLs that carry long-lived signatures or keys.
       Verdict: fail when a bucket can be listed or written anonymously or serves private

@@ -156,6 +156,16 @@ tls-other-ports (CRYP-01 step 8), cleartext-services (CRYP-03 step 7), hidden-pa
 whose result is a finding (CRYP-02/04, INFO-02/08 "record/write the finding") and INFO-04 step 2
 (an intermediate host grouping).
 
+Cloud storage found automatically (2026-12-06, owner request): new passive auto evidence
+cloud-storage-urls (`wstg-cloud find`, local only) reads the top page, site assets, crawl, browser
+capture (HAR, JSON-escaped URLs too) and the DNS records (a CNAME to a storage host = a custom
+domain served from a bucket) and writes storage-urls.txt + storage-found.json grouped by bucket
+with where each was seen, query strings removed, signed URLs summarised. Tools > Cloud storage
+probe shows the buckets found with a tick box each, a box for URLs added by hand and a required
+"who confirmed, and when"; "Record as confirmed by the owner" adds them to cloud-storage-ownership
+(a new version, the earlier answers kept), so only owner-confirmed hosts are probed as before.
+CONF-11 step 4 shows the new evidence (no new step: verdicts are keyed by step number).
+
 S3 delivered (2026-12-06):
 - Evidence `hidden-params` (catalog/evidence/info.yaml): level active, heavy, not mutating (GET
   only), inputs katana-crawl + har-browse; `wstg-arjun` (`arjunrun.py`) picks up to 25 GET

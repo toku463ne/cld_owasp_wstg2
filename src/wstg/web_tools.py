@@ -1756,11 +1756,16 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
                 problem = str(e)
         st = cloudrun.status(cfg, t)
         ownership = cloudrun.ownership_text(store, t) if t.type == "fqdn" else ""
+        found_v, found_b = cloudrun.found(store, t) if t.type == "fqdn" else (None, [])
+        confirmed_now = set(cloudrun.confirmed_hosts(ownership))
+        for b in found_b:
+            b["confirmed"] = b.get("host") in confirmed_now
         if urls_text is None:
             urls_text = (st or {}).get("urls_text") or "\n".join(cloudrun.cs.read_urls(ownership))
         return {"tab": "tools", "problem": problem, "urls_text": urls_text,
                 "plan": cloudrun.plan(urls_text, allow) if urls_text.strip() else None,
                 "confirmed": cloudrun.confirmed_hosts(ownership), "has_ownership": bool(ownership.strip()),
+                "found_version": found_v, "found": found_b,
                 "st": st, "kill_after": cloudrun.KILL_AFTER, "confirm_ev": cat.evidence.get(cloudrun.EVIDENCE),
                 "allow": allow}
 
@@ -1806,6 +1811,44 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
                 cloudrun.request_stop(cfg, t)
         except (cloudrun.CloudRunError, OSError) as e:
             flash(str(e))
+        return redirect(url_for("tool_cloud", name=t.name))
+
+    @app.post("/t/<name>/tools/cloud/confirm")
+    @login_required
+    def tool_cloud_confirm(name: str):
+        """Record the buckets the owner confirmed (ticked from cloud-storage-urls, plus URLs
+        added by hand) as a new cloud-storage-ownership version."""
+        t = load_target(name)
+        if not users.can_write(g.user):
+            abort(403)
+        f = request.form
+        who = f.get("who", "").strip()
+        found_v, found_b = cloudrun.found(store, t)
+        urls = []
+        for i in f.getlist("bucket"):
+            if i.isdigit() and int(i) < len(found_b):
+                urls += [u for u in found_b[int(i)].get("urls") or [] if u not in urls]
+        manual = [u for u in cloudrun.cs.read_urls(f.get("extra", "")) if cloudrun.cs.parse(u)]
+        skipped = [u for u in cloudrun.cs.read_urls(f.get("extra", "")) if not cloudrun.cs.parse(u)]
+        urls += [u.split("?", 1)[0] for u in manual if u.split("?", 1)[0] not in urls]
+        if not who:
+            flash("Write who confirmed the buckets, and when (for example: owner's name, 2026-12-06 e-mail).")
+        elif not urls:
+            flash("Tick a bucket or add a storage URL by hand.")
+        else:
+            try:
+                before = set(cloudrun.cs.read_urls(cloudrun.ownership_text(store, t)))
+                urls = [u for u in urls if u not in before]
+                if not urls:
+                    flash("Every URL given is already recorded in cloud-storage-ownership.")
+                    return redirect(url_for("tool_cloud", name=t.name))
+                v = store.add_text(t, cloudrun.OWNERSHIP, cloudrun.ownership_record(urls, who, found_v),
+                                   f"Buckets confirmed by the owner ({who})", g.user["username"])
+                flash(f"Recorded {len(urls)} URL(s) in {cloudrun.OWNERSHIP} (version {v.version}); "
+                      "their hosts are now probed." + (f" Not storage URLs, left out: {', '.join(skipped)}"
+                                                        if skipped else ""))
+            except evmod.EvidenceError as e:
+                flash(f"Not recorded: {e}")
         return redirect(url_for("tool_cloud", name=t.name))
 
     @app.post("/t/<name>/tools/cloud/add")

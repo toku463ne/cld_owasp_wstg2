@@ -26,6 +26,11 @@ the scope record), and only recognised storage hosts are contacted.
 
     wstg-cloud --urls FILE --allow-host H [--allow-host H ...] (--list | --all)
                [--pause S] [--stop-file F]
+    wstg-cloud find --from DIR [--from DIR ...] [--dns DIR] --out DIR
+
+`find` is offline: it searches collected evidence (pages, scripts, crawl, browser HAR) for
+storage URLs and DNS evidence for storage host names (CNAMEs), and writes storage-urls.txt
+and storage-found.json - the list to confirm with the owner. It contacts nothing.
 """
 from __future__ import annotations
 
@@ -162,6 +167,110 @@ def group(urls: list[str]) -> tuple[list[Bucket], list[str]]:
                 if o not in cur.objects:
                     cur.objects.append(o)
     return list(buckets.values()), other
+
+
+# --------------------------------------------------------------------------
+# Finding storage URLs in collected evidence (offline; `wstg-cloud find`)
+
+FIND_MAX_BYTES = 60 * 1024 * 1024
+_ESC_SLASH_RE = re.compile(r"\\+(?:/|u002[fF])")
+_HOST_TOKEN_RE = re.compile(r"(?<![a-z0-9.-])([a-z0-9][a-z0-9.-]*\.(?:amazonaws\.com(?:\.cn)?|windows\.net|googleapis\.com"
+                            r"|google\.com|digitaloceanspaces\.com|cloudflarestorage\.com|r2\.dev"
+                            r"|oraclecloud\.com|aliyuncs\.com))\.?(?![a-z0-9-])", re.I)
+
+
+def _texts(folder: Path):
+    """(where, text) of every file under a folder (or the file itself)."""
+    files = [folder] if folder.is_file() else sorted(p for p in folder.rglob("*") if p.is_file())
+    for f in files:
+        try:
+            with open(f, "rb") as fh:
+                data = fh.read(FIND_MAX_BYTES)
+        except OSError:
+            continue
+        if b"\0" in data[:4096] and not f.suffix.lower() in (".har", ".json", ".txt", ".html", ".js"):
+            continue                                   # binary (images, fonts)
+        # URLs inside JSON / JS strings: https:\/\/ (once or twice escaped) and \u002F
+        text = _ESC_SLASH_RE.sub("/", data.decode("utf-8", "replace"))
+        # "<evidence id>/<file in the version>": {ev:ID} is <target>/<ID>/vNNNN
+        where = f"{folder.parent.name}/{f.relative_to(folder)}" if folder.is_dir() else f.name
+        yield where, text
+
+
+def find(sources: list[Path], dns: list[Path] = ()) -> dict:
+    """Storage URLs referenced anywhere in the collected evidence, grouped by bucket.
+
+    sources: evidence folders whose files are searched for storage URLs (pages, scripts, HAR,
+    crawl). dns: evidence folders whose storage host names count without a URL (a CNAME to a
+    bucket: a custom domain served from storage). Query strings are removed from the URLs
+    kept; a signed URL is reported by `signed_line` (signature hidden). Nothing is sent."""
+    seen: dict[str, set[str]] = {}
+    signed: dict[str, str] = {}
+    for folder in sources:
+        if not folder or not folder.exists():
+            continue
+        for rel, text in _texts(folder):
+            for u in _URL_RE.findall(text):
+                u = u.rstrip(".,;)]\\")
+                if not parse(u):
+                    continue
+                info = signed_info(u)
+                bare = u.split("?", 1)[0].split("#", 1)[0]
+                if info and bare not in signed:
+                    signed[bare] = signed_line(u, info)
+                seen.setdefault(bare, set()).add(str(rel))
+    for folder in dns:
+        if not folder or not folder.exists():
+            continue
+        for rel, text in _texts(folder):
+            for h in _HOST_TOKEN_RE.findall(text):
+                u = f"https://{h.lower().rstrip('.')}/"
+                if parse(u):
+                    seen.setdefault(u, set()).add(f"{rel} (DNS name)")
+    buckets, _ = group(sorted(seen))
+    out = []
+    for b in buckets:
+        urls = [u for u in sorted(seen) if (p := parse(u)) and (p.provider, p.host, p.name, p.key)
+                == (b.provider, b.host, b.name, b.key)]
+        out.append({"label": b.label, "provider": b.provider, "host": b.host, "name": b.name,
+                    "note": b.note, "urls": urls,
+                    "sources": sorted({src for u in urls for src in seen[u]}),
+                    "signed": [signed[u] for u in urls if u in signed]})
+    return {"buckets": out}
+
+
+def find_main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="wstg-cloud find",
+                                 description="find storage URLs in collected evidence (sends nothing)")
+    ap.add_argument("--from", dest="sources", action="append", default=[], help="evidence folder to search; repeat")
+    ap.add_argument("--dns", action="append", default=[], help="DNS evidence folder (CNAME host names count); repeat")
+    ap.add_argument("--out", required=True, help="folder for storage-urls.txt and storage-found.json")
+    a = ap.parse_args(argv)
+    found = find([Path(x) for x in a.sources], [Path(x) for x in a.dns])
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "storage-found.json").write_text(json.dumps(found, indent=1) + "\n")
+    lines = ["# Storage URLs found in the collected evidence (query strings removed). Confirm with the",
+             "# owner which buckets are theirs before any request is sent (cloud-storage-ownership)."]
+    for b in found["buckets"]:
+        lines.append(f"# {b['label']}" + (f"  ({b['note']})" if b["note"] else ""))
+        lines += b["urls"]
+    (out / "storage-urls.txt").write_text("\n".join(lines) + "\n")
+    print(f"# Cloud storage found in the collected evidence: {len(found['buckets'])} bucket(s)/container(s); "
+          "nothing was sent")
+    for b in found["buckets"]:
+        print(f"{b['label']}" + (f"  ({b['note']})" if b["note"] else ""))
+        for u in b["urls"][:SHOW_KEYS]:
+            print(f"    {u}")
+        if len(b["urls"]) > SHOW_KEYS:
+            print(f"    ... {len(b['urls']) - SHOW_KEYS} more in storage-urls.txt")
+        print(f"    seen in: {', '.join(b['sources'][:5])}" + (" ..." if len(b["sources"]) > 5 else ""))
+        for ln in b["signed"]:
+            print(f"    signed: {ln}")
+    if not found["buckets"]:
+        print("no cloud storage URL in the pages, scripts, crawl, browser capture or DNS names read")
+    print("# Next: ask the owner which are theirs (cloud-storage-ownership), then Tools > Cloud storage probe.")
+    return 0
 
 
 # --------------------------------------------------------------------------
@@ -478,6 +587,9 @@ def run(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["find"]:
+        return find_main(argv[1:])
     ap = argparse.ArgumentParser(prog="wstg-cloud", description=__doc__.split("\n\n")[0])
     ap.add_argument("--urls", required=True, help="file with storage URLs (one per line; '-' = stdin)")
     ap.add_argument("--allow-host", action="append", default=[],

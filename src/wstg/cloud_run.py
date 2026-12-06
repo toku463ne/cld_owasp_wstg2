@@ -61,6 +61,29 @@ def ownership_text(store: evmod.Store, t: tmod.Target) -> str:
     return "\n".join(out)
 
 
+FOUND = "cloud-storage-urls"
+
+
+def found(store: evmod.Store, t: tmod.Target) -> tuple[int | None, list[dict]]:
+    """(version, buckets) of the latest cloud-storage-urls (storage found in the evidence)."""
+    v = store.load(t.name, FOUND)
+    if not v:
+        return None, []
+    try:
+        doc = json.loads((v.path / "storage-found.json").read_text())
+    except (OSError, ValueError):
+        return v.version, []
+    return v.version, list(doc.get("buckets") or [])
+
+
+def ownership_record(urls: list[str], who: str, found_version: int | None) -> str:
+    """The text of a cloud-storage-ownership version: who confirmed, then the URLs."""
+    head = [f"# Confirmed by the owner: {who.strip()}"]
+    if found_version:
+        head.append(f"# Candidates from {FOUND} v{found_version}; others added by hand.")
+    return "\n".join(head + urls) + "\n"
+
+
 def confirmed_hosts(ownership: str) -> list[str]:
     """Storage hosts named in the owner's answer."""
     hosts = []
