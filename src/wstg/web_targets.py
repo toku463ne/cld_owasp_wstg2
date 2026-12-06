@@ -21,7 +21,7 @@ from . import evidence as evmod
 from . import findings as fmod
 from . import ai_files, ai_review
 from . import bundle_run
-from . import zap_report
+from . import nuclei, zap_report
 from . import runner as rmod
 from . import provenance
 from . import tags as tagmod
@@ -356,7 +356,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
                                ai_answers=len(ai_files.answer_files(cfg, t)),
                                ai_prompts=len(ai_files.tests_with_scenarios(cat, t)),
                                bundle=bundle_run.status(cfg, t), anon_extra=ai_files.extra_text(cfg, t),
-                               zap=zap_report.by_test(db, t))
+                               zap=zap_report.by_test(db, t), nuclei=nuclei.by_test(db, t))
 
     @app.get("/t/<name>/owner-questions")
     @login_required
@@ -546,8 +546,11 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
                 s["collect_item"] = rmod.latest_item(db, t, s["step"].collects)
         zap_rep = zap_report.latest_report(db, t)
         zap_alerts = zap_report.alerts(db, zap_rep["id"], test_id) if zap_rep else []
+        nuclei_rep = nuclei.latest_report(db, t)
+        nuclei_hits = nuclei.hits(db, nuclei_rep["id"], test_id) if nuclei_rep else []
         return render_template("wstg_page.html", tab="index", test=test, scenario=sc, steps=steps,
                                zap_report=zap_rep if zap_alerts else None, zap_alerts=zap_alerts,
+                               nuclei_report=nuclei_rep if nuclei_hits else None, nuclei_hits=nuclei_hits,
                                status=st_value, computed=computed, status_options=tmod.STATUS_OVERRIDES,
                                step_verdict_options=("-", *tmod.VERDICTS),
                                applicable=t.type in test.target_types,

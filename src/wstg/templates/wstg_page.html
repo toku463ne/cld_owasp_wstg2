@@ -86,6 +86,21 @@
 </section>
 {% endif %}
 
+{% if nuclei_report %}
+<section class="findings-box" id="nuclei">
+  <div class="step-head"><h3>Nuclei <span class="status s-started">run</span></h3><span class="sp"></span>
+    <a href="{{ url_for('scanner_nuclei', name=target.name) }}#results">Scanners &gt; Nuclei</a></div>
+  <p class="small">Results #{{ nuclei_report.id }} ({{ nuclei_report.imported_at }}), evidence
+    <a href="{{ url_for('evidence_page', name=target.name, eid='nuclei-report') }}">nuclei-report v{{ nuclei_report.evidence_ver }}</a>:
+    {{ nuclei_hits | length }} hit(s) linked to {{ test.id }}. Material for the judge; not a pass or fail by itself.</p>
+  <table class="small">
+    <tr><th>Severity</th><th>Template</th><th>URL</th><th>Matcher</th><th>Verdict</th></tr>
+    {% for h in nuclei_hits %}<tr><td>{{ h.severity }}</td><td>{{ h.rule_id }} {{ h.name }}</td><td>{{ h.url }}</td>
+      <td>{{ h.matcher }}</td><td>{{ h.verdict }}</td></tr>{% endfor %}
+  </table>
+</section>
+{% endif %}
+
 <section class="ai-box" id="ai-review">
   <div class="step-head"><h3>AI review</h3></div>
   {% if ai %}

@@ -1,0 +1,15 @@
+# Evidence from a Nuclei template scan run with the approved plan (Scanners tab > Nuclei).
+
+evidence:
+  - id: nuclei-report
+    title: Nuclei scan results
+    target_type: fqdn
+    kind: manual
+    mutating: true
+    description: >-
+      The JSONL export of a Nuclei run (one JSON object per hit) with the plan that ran and the
+      run log, stored by the run from Scanners > Nuclei, or a JSONL file of a run made by hand
+      imported there. Each run adds a new version under the selected tag; the hits are indexed
+      and linked to WSTG tests by catalog/nuclei/wstg.yaml, where they show as "Nuclei". A hit
+      is material for the judge, never a pass by itself; a test without hits was not shown to
+      be safe by Nuclei.

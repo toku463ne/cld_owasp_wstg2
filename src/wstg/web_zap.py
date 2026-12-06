@@ -88,7 +88,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         running = bool(run_job and run_job["status"] in rmod.ACTIVE)
         run_item = rmod.job_items(db, run_job["id"])[0] if run_job else None
         return render_template(
-            "scanner_zap.html", tab="tools", problem=problem, proposed=proposed, approved=approved,
+            "scanner_zap.html", tab="scanners", problem=problem, proposed=proposed, approved=approved,
             run_job=run_job, run_item=run_item, running=running,
             run_log=zap_run.log_tail(cfg, t, run_job["id"]) if run_job else "",
             run_checks=[] if (problem or running) else zap_run.preconditions(cfg, db, t),

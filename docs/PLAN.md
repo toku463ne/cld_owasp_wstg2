@@ -27,8 +27,8 @@ Last updated: 2026-12-06
 | Z1 | ZAP alongside the tool: plan from evidence, approval, report import | **Done** (stages a-c) | `zapgen.py`, `zap_ai.py`, `zap_report.py`, Tools > ZAP plan, `wstg zap-*`, migration 0022 |
 | Z2 | ZAP run from the tool (docker, worker job) | **Done** (to be checked on Kali with the real image) | `zap_run.py`, `wstg zap-run`, Run section, migration 0023, setup pulls the image |
 | S1 | Scanners tab: ZAP moved out of Tools, shared scanner parts | **Done** | `web_scanners.py`, `scanjob.py`, `/t/<target>/scanners/zap` |
-| S2 | Nuclei: plan -> approval -> run, results linked to WSTG | **Next** | |
-| S3 | Arjun: hidden-parameter discovery as automatic evidence | Planned | |
+| S2 | Nuclei: plan -> approval -> run, results linked to WSTG | **Done** (to be checked on Kali with the real image) | `nuclei.py`, `nuclei_run.py`, `scanplan.py`, `web_nuclei.py`, migration 0024 |
+| S3 | Arjun: hidden-parameter discovery as automatic evidence | **Next** | |
 | S4 | Interactsh (plan A, HTTP only) on the Kali host | Planned (waits for the owner's proxy/DNS/cert) | |
 
 ### Scanners tab: Nuclei, Arjun, Interactsh (owner request, 2026-12-06): planned
@@ -73,6 +73,54 @@ Order (each step committed on its own, PLAN updated with it):
 
 Waiting on the owner for S4: the OOB domain, the proxy's public address, the wildcard
 certificate.
+
+S2 design (2026-12-06; first cut, the owner may adjust):
+- **Plan** = a Nuclei config file (`-config`, keys are the long flag names) rendered from the
+  Jinja template `catalog/nuclei/plan.yaml.j2` (`WSTG_NUCLEI_TEMPLATE` overrides it): targets
+  from the scope record only; template folders `http/` and `ssl/` (not network/dns/code/
+  file/headless/dast); excluded tags (dos, fuzz, intrusive, brute force, default logins =
+  lockout, osint / token-spray = third-party hosts) and folders; chosen severities (default
+  low..critical, info optional); rate limit (default 20/s), concurrency, timeout, retries;
+  `follow-host-redirects` only (never off-host); `no-interactsh: true` until S4 (never a
+  public OOB server). Proposal -> diff vs the approved plan -> approve with the sha256 seen.
+- **Generic approval**: migration 0024 adds `scanner_plans` (scanner, target, tag, status,
+  text, sha256, plan JSON) used by Nuclei through `scanplan.py`; ZAP keeps `zap_configs`
+  (moving its rows is risk without gain; it can move later). `jobs` gets mode `nuclei` and
+  `scan_plan` (the approved plan id, re-checked by the worker), plus `scanner_reports` /
+  `scanner_hits` for the results of any scanner but ZAP.
+- **Run**: `projectdiscovery/nuclei:v3.11.1` (`WSTG_NUCLEI_IMAGE`, pinned; ENTRYPOINT is
+  `nuclei`) through `scanjob.py`; templates from `WSTG_NUCLEI_TEMPLATES` (default
+  `<evidence root>/../nuclei-templates`, filled by setup-kali.sh) mounted read-only; argv
+  forces `-duc -ni -nc -jle` whatever the plan says, and DISABLE_NUCLEI_TEMPLATES_PUBLIC_DOWNLOAD;
+  proxy `-proxy` from WSTG_HTTP_PROXY, `--add-host` for origin-direct; time limit
+  `WSTG_NUCLEI_TIMEOUT` (2 h), memory `WSTG_NUCLEI_MEMORY` (2g).
+- **Results**: the JSONL export stored as `nuclei-report` evidence; each hit indexed (template
+  id, name, severity, URL, matcher) and linked to WSTG tests by `catalog/nuclei/wstg.yaml`
+  (template tags / id / matcher name -> tests); shown on Scanners > Nuclei and on the WSTG
+  page; a person marks a hit confirmed / false positive. A hit is material, never a pass.
+- Not in the first cut: an authenticated scan (session cookie through `-secret-file` from the
+  RAM folder), AI review of the hits, filters like ZAP's.
+
+S2 delivered (2026-12-06), as designed above:
+- `scanplan.py` + migration 0024 (`scanner_plans`, `scanner_reports`, `scanner_hits`, jobs mode
+  `nuclei` + `scan_plan`). `nuclei.py`: draft from the scope record, Jinja plan
+  `catalog/nuclei/plan.yaml.j2`, fence after rendering (`ALLOWED_KEYS`, targets, mount paths,
+  `no-interactsh: true`; checked again by the worker), JSONL parse, WSTG links from
+  `catalog/nuclei/wstg.yaml`, verdicts. `nuclei_run.py` on `scanjob.py` (origin-direct
+  `--add-host` moved there from `zap_run.py`); evidence `nuclei-report` (log, plan, results,
+  templates file count and newest time in meta). Page Scanners > Nuclei (plan / run / results,
+  import of a hand-made run), "Nuclei open/hits" on the WSTG index, a Nuclei box on the WSTG
+  page. CLI `nuclei-gen`, `nuclei-approve`, `nuclei-run`, `nuclei-import`; `tools-check` shows the
+  image and the templates folder. setup-kali.sh: step "Nuclei" pulls the image and downloads
+  the templates once (`--no-nuclei`, `--nuclei-update`).
+- Flags taken from the v3.11.1 README help (not run here: no docker daemon in development).
+  To check on Kali with the first real run: the config keys are accepted (`target`,
+  `templates`, `exclude-templates`, `follow-host-redirects`), the templates mount is used
+  without a download attempt, `-jle` writes the file, an empty run leaves no file or an empty
+  one (both read as 0 hits), `-stats` lines in the log.
+- Open: authenticated Nuclei (a session cookie through `-secret-file` from the RAM folder);
+  AI review and filters of hits; the template-to-WSTG map is a first cut to refine with real hits.
+- Also fixed: Scanners > ZAP highlighted the Tools tab.
 
 S1 delivered (2026-12-06):
 - Scanners tab (`web_scanners.py`, `scanners_tab.html`) between Tools and Compare: ZAP live,

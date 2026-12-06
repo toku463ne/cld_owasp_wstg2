@@ -40,7 +40,6 @@ from urllib.parse import urlsplit
 from . import catalog as catmod
 from . import db as dbmod
 from . import evidence as evmod
-from . import tags as tagmod
 from . import targets as tmod
 from . import scanjob, zap_report, zapgen
 from .config import Config
@@ -140,17 +139,10 @@ def capture_session(cfg: Config, db: dbmod.Database, t: tmod.Target, plan_row: d
 
 def origin_host(db: dbmod.Database, t: tmod.Target, scope: tmod.Scope) -> tuple[str, str]:
     """(fqdn, ip) for --add-host when the selected tag runs origin-direct, else ("", "")."""
-    tag = tagmod.selected(db, t)
-    if not tag or not (tag.get("origin") or ""):
-        return "", ""
-    ip, port = tagmod.parse_origin(tag["origin"])
-    if not scope.origin_authorized(ip):
-        raise ZapRunError(f"tag {tag['name']} runs against origin {ip}, which is not an authorized origin IP "
-                          f"of {t.name}; add it to the scope record's origin IPs")
-    if port and port != scope.base_port:
-        raise ZapRunError(f"the origin {tag['origin']} uses another port than the base URL; ZAP can only be "
-                          "pointed at another IP (--add-host), not another port")
-    return t.name, ip
+    try:
+        return scanjob.origin_host(db, t, scope)
+    except scanjob.ScanJobError as e:
+        raise ZapRunError(str(e)) from None
 
 
 def check(cfg: Config, db: dbmod.Database, t: tmod.Target, config_id: int | None = None) -> dict:
@@ -178,10 +170,7 @@ def check(cfg: Config, db: dbmod.Database, t: tmod.Target, config_id: int | None
     if urls != draft["urls"] or include != draft["include"]:
         raise ZapRunError("the scope record changed since the plan was approved; generate the plan again and "
                           "approve it")
-    try:
-        add_host = origin_host(db, t, scope)
-    except (ValueError, tagmod.TagError) as e:
-        raise ZapRunError(str(e)) from None
+    add_host = origin_host(db, t, scope)
     return {"plan": row, "yaml": text, "add_host": add_host}
 
 

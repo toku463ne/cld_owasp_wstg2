@@ -1,0 +1,143 @@
+{% extends "target_base.html" %}
+{% block head_extra %}{% if running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<h3><a href="{{ url_for('scanners_tab', name=target.name) }}">Scanners</a> › Nuclei</h3>
+<p class="muted">A Nuclei template scan for the selected tag (<b>{{ tag or 'no tag' }}</b>). The plan is a Nuclei config
+  file: the target comes from <a href="{{ url_for('target_settings', name=target.name) }}">Settings and scope</a> only;
+  template folders <code>http/</code> and <code>ssl/</code> without the tags that hit third-party hosts, lock accounts
+  out, fuzz or flood; redirects followed on the same host only; no out-of-band server. The plan is a <b>proposal</b>
+  until an admin approves it after reading it, and only the approved plan runs. Nuclei sends attack-like requests: run
+  it only by agreement, at an agreed time. Template: <code>{{ template }}</code>.</p>
+
+{% if problem %}<div class="warnbox">Cannot build a plan: {{ problem }}.</div>{% endif %}
+{% if templates_problem %}<div class="warnbox">Templates: {{ templates_problem }}.</div>{% endif %}
+
+{% if not problem %}
+<div class="okbox"><b>Next step:</b>
+{% if running %}
+  Nuclei is running (job {{ run_job.id }}): follow its log in <a href="#run">2. Run Nuclei</a>; Stop is there too.
+{% elif proposed %}
+  read proposal #{{ proposed.id }} below, and if it is right press <b>Approve this proposal</b>.
+  {% if approved %}It replaces the approved plan #{{ approved.id }}.{% endif %}
+{% elif approved %}
+  start it in <a href="#run">2. Run Nuclei</a>.{% if report %} The latest results are in <a href="#results">3. Results</a>.{% endif %}
+{% else %}
+  choose the severities and the rate limit, and press <b>Generate a proposal</b>.
+{% endif %}
+</div>
+{% endif %}
+
+<h4 id="plan">1. Plan</h4>
+{% if approved %}
+<div class="okbox">Approved plan #{{ approved.id }} · {{ approved.approved_at }} by {{ approved.approved_by }} ·
+  sha256 <code>{{ approved.sha256[:12] }}</code> ·
+  <a href="{{ url_for('scanner_nuclei_download', name=target.name) }}">Download the approved YAML</a></div>
+{% else %}
+<p class="muted">No approved plan for this tag yet.</p>
+{% endif %}
+
+{% if can_write and not problem %}
+{% set cur = proposed.plan.draft if proposed else (approved.plan.draft if approved else None) %}
+<form method="post" class="inline" action="{{ url_for('scanner_nuclei_generate', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  Severities
+  {% for s in severities %}<label><input type="checkbox" name="severity" value="{{ s }}"
+    {{ 'checked' if (s in cur.severities if cur else s in default_severities) }}> {{ s }}</label> {% endfor %}
+  <label>Rate limit <input type="number" name="rate_limit" min="1" max="{{ max_rate }}"
+    value="{{ cur.rate_limit if cur else default_rate }}" style="width: 5em"> requests/s</label>
+  <button>Generate a proposal</button></form>
+{% endif %}
+
+{% if proposed %}
+<p>Proposal #{{ proposed.id }} · {{ proposed.created_at }} by {{ proposed.created_by }} · sha256
+  <code>{{ proposed.sha256[:12] }}</code></p>
+{% for w in proposed.plan.draft.warnings %}<div class="warnbox">{{ w }}</div>{% endfor %}
+{% if can_write %}
+<form method="post" action="{{ url_for('scanner_nuclei_approve', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="plan" value="{{ proposed.id }}">
+  <input type="hidden" name="sha256" value="{{ proposed.sha256 }}">
+  <button data-confirm="Approve proposal #{{ proposed.id }}? It replaces the approved plan of this tag.">Approve this proposal</button>
+</form>
+{% endif %}
+<h5>The plan to approve</h5>
+<pre class="small" style="max-height: 40em; overflow: auto">{{ proposed.text }}</pre>
+{% if diff_label %}
+<details><summary>Changes from the plan it replaces ({{ diff_label }}; {{ diff_lines | length }} lines)</summary>
+<pre class="diff">{% for kind, line in diff_lines %}<span class="d-{{ kind }}">{{ line }}</span>
+{% endfor %}{% if not diff_lines %}(no change){% endif %}</pre>
+</details>
+{% endif %}
+{% elif approved %}
+<details><summary>The approved plan</summary><pre class="small">{{ approved.text }}</pre></details>
+{% endif %}
+
+<h4 id="run">2. Run Nuclei</h4>
+<p class="muted small">Runs the <b>approved</b> plan of this tag in docker (<code>{{ image }}</code>, memory {{ memory }},
+  stopped after {{ timeout // 3600 }} h {{ (timeout % 3600) // 60 }} min) as a worker job, with the templates of
+  <code>{{ templates_dir }}</code> mounted read-only. Whatever the plan says, the run checks for no update and uses no
+  out-of-band server. When it ends, its results become a new version of nuclei-report and are read into
+  <a href="#results">3. Results</a> by themselves.</p>
+{% if run_job %}
+<div class="{{ 'okbox' if running else 'muted' }}">Job {{ run_job.id }} · <b>{{ run_job.status }}</b> · queued {{ run_job.created_at }}
+  by {{ run_job.created_by }}{% if run_job.started_at %} · started {{ run_job.started_at }}{% endif %}
+  {% if run_item %} · item: {{ run_item.status }}{% if run_item.message %} ({{ run_item.message }}){% endif %}{% endif %}
+  {% if running %} · this page refreshes every 5 s{% endif %}</div>
+{% if running and can_write %}
+<form method="post" class="inline" action="{{ url_for('scanner_nuclei_stop', name=target.name, job_id=run_job.id) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button data-confirm="Stop the Nuclei run? The container is stopped; the run is stored as failed.">Stop</button></form>
+{% endif %}
+{% if run_log %}<pre class="small" style="max-height: 24em; overflow: auto">{{ run_log }}</pre>{% endif %}
+{% endif %}
+{% if not running and not problem %}
+{% if other_job %}<div class="warnbox">Job {{ other_job.id }} of this target is {{ other_job.status }}; a Nuclei run can be queued after it ends.</div>{% endif %}
+<ul class="small">{% for c in run_checks %}<li><span class="status s-{{ 'pass' if c.ok else 'fail' }}">{{ 'ok' if c.ok else 'no' }}</span>
+  {{ c.label }}: {{ c.detail }}</li>{% endfor %}</ul>
+{% if can_write and run_checks and run_checks | rejectattr('ok') | list | length == 0 %}
+<form method="post" class="stack" action="{{ url_for('scanner_nuclei_run', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label><input type="checkbox" name="agree" value="1" required> The owner agreed to this scan, at this time
+    (it sends attack-like requests to {{ target.name }}).</label>
+  <p><button>Run the approved plan</button></p>
+</form>
+{% endif %}
+{% endif %}
+
+<h4 id="results">3. Results</h4>
+<p class="muted small">The hits of the latest run, kept as a version of
+  <a href="{{ url_for('evidence_page', name=target.name, eid='nuclei-report') }}">nuclei-report</a>. Each hit is linked
+  to WSTG tests by <code>catalog/nuclei/wstg.yaml</code> (template tags, id, matcher); a hit is material for the judge,
+  never a pass, and a test without hits was not shown to be safe.</p>
+{% if can_write %}
+<details><summary>Import the JSONL of a run outside this tool (nuclei -jle FILE with the downloaded YAML)</summary>
+<form method="post" enctype="multipart/form-data" class="inline" action="{{ url_for('scanner_nuclei_import', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="file" name="results" accept=".jsonl,.json,application/json"> <button>Import results</button></form>
+</details>
+{% endif %}
+{% if not report %}<p class="muted">No results yet.</p>{% else %}
+<p>Results #{{ report.id }} · {{ report.file_name }} · {{ report.imported_at }} by {{ report.imported_by }} ·
+  {{ report.hits }} hit(s) · nuclei-report v{{ report.evidence_ver }}{% if report.job_id %} · job {{ report.job_id }}{% endif %}</p>
+{% for w in report.warnings %}<div class="warnbox">{{ w }}</div>{% endfor %}
+<table class="small">
+  <tr><th>Severity</th><th>Template</th><th>URL</th><th>Matcher / extracted</th><th>WSTG</th><th>Verdict</th></tr>
+  {% for h in hits %}
+  <tr id="h{{ h.id }}">
+    <td>{{ h.severity }}</td>
+    <td>{{ h.rule_id }}<br>{{ h.name }}<br><span class="muted">{{ h.tags }}</span></td>
+    <td>{{ h.url }}</td>
+    <td>{{ h.matcher }}{% if h.extracted %}<br><span class="muted">{{ h.extracted }}</span>{% endif %}</td>
+    <td>{% for w in h.wstg %}<a href="{{ url_for('wstg_page', name=target.name, test_id=w) }}">{{ w }}</a> {% else %}<span class="muted">not linked</span>{% endfor %}</td>
+    <td>{% if can_write %}
+      <form method="post" class="inline" action="{{ url_for('scanner_nuclei_hit', name=target.name, hit_id=h.id) }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <select name="verdict" data-autosubmit aria-label="Verdict of hit {{ h.id }}">
+          {% for v in verdicts %}<option value="{{ v }}" {{ 'selected' if h.verdict == v }}>{{ v }}</option>{% endfor %}
+        </select><noscript><button>Set</button></noscript></form>
+      {% else %}{{ h.verdict }}{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% endblock %}

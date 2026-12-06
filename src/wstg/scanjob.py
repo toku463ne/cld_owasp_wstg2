@@ -26,6 +26,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import db as dbmod
+from . import tags as tagmod
 from . import targets as tmod
 from .config import Config
 
@@ -120,6 +121,24 @@ def add_host_args(add_host: tuple[str, str]) -> list[str]:
     if not host:
         return []
     return ["--add-host", f"{host}:{ip}" if ":" not in ip else f"{host}=[{ip}]"]
+
+
+def origin_host(db: dbmod.Database, t: tmod.Target, scope: tmod.Scope) -> tuple[str, str]:
+    """(fqdn, ip) for --add-host when the selected tag runs origin-direct, else ("", "")."""
+    tag = tagmod.selected(db, t)
+    if not tag or not (tag.get("origin") or ""):
+        return "", ""
+    try:
+        ip, port = tagmod.parse_origin(tag["origin"])
+    except (ValueError, tagmod.TagError) as e:
+        raise ScanJobError(str(e)) from None
+    if not scope.origin_authorized(ip):
+        raise ScanJobError(f"tag {tag['name']} runs against origin {ip}, which is not an authorized origin IP "
+                           f"of {t.name}; add it to the scope record's origin IPs")
+    if port and port != scope.base_port:
+        raise ScanJobError(f"the origin {tag['origin']} uses another port than the base URL; a scanner can only be "
+                           "pointed at another IP (--add-host), not another port")
+    return t.name, ip
 
 
 def proxy_endpoint(proxy: str) -> tuple[list[str], str, int]:

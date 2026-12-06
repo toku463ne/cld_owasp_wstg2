@@ -63,6 +63,13 @@ repository. Explicit environment variables win over the file.
     WSTG_ZAP_MEMORY         memory limit of the ZAP container, docker syntax (default 4g); the JVM
                             heap gets 60 %, the rest the JVM itself and the spiderAjax browser.
                             A run killed with "out of memory" needs more (e.g. 8g)
+    WSTG_NUCLEI_IMAGE       docker image `wstg nuclei-run` starts, pinned to a tag or digest
+                            (default projectdiscovery/nuclei:v3.11.1; setup-kali.sh pulls it)
+    WSTG_NUCLEI_TEMPLATES   folder of nuclei-templates, mounted read-only into the run
+                            (default <evidence root>/../nuclei-templates; setup-kali.sh fills it)
+    WSTG_NUCLEI_TEMPLATE    Jinja template of the Nuclei plan (default catalog/nuclei/plan.yaml.j2)
+    WSTG_NUCLEI_TIMEOUT     seconds a Nuclei run may take before it is stopped (default 7200 = 2 h)
+    WSTG_NUCLEI_MEMORY      memory limit of the Nuclei container, docker syntax (default 2g)
     WSTG_VERTEX_TIMEOUT     seconds to wait for one Vertex request before giving up, so a stalled
                             upload fails instead of hanging (default 180)
 """
@@ -82,6 +89,7 @@ DEFAULT_ALLOWED_NETWORKS = "192.168.0.0/16,127.0.0.0/8"
 DEFAULT_VERTEX_LOCATION = "us-central1"
 DEFAULT_VERTEX_MODEL = "gemini-2.5-flash"
 DEFAULT_ZAP_IMAGE = "zaproxy/zap-stable:2.17.1"
+DEFAULT_NUCLEI_IMAGE = "projectdiscovery/nuclei:v3.11.1"
 
 
 class ConfigError(Exception):
@@ -141,6 +149,13 @@ def load_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+def pinned_image(image: str) -> bool:
+    """A docker image reference with a version tag or a digest (never latest/stable/weekly)."""
+    return bool(re.fullmatch(r"[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]{64})?", image)) \
+        and (":" in image.rsplit("/", 1)[-1] or "@" in image) \
+        and not image.endswith((":latest", ":stable", ":weekly", ":v3", ":v2"))
+
+
 @dataclass(frozen=True)
 class Config:
     evidence_root: Path
@@ -171,6 +186,16 @@ class Config:
     zap_image: str = DEFAULT_ZAP_IMAGE
     zap_timeout: int = 21600
     zap_memory: str = "4g"
+    nuclei_image: str = DEFAULT_NUCLEI_IMAGE
+    nuclei_templates: str = ""
+    nuclei_template: str = ""
+    nuclei_timeout: int = 7200
+    nuclei_memory: str = "2g"
+
+    def nuclei_templates_dir(self) -> Path:
+        if self.nuclei_templates:
+            return Path(self.nuclei_templates).expanduser()
+        return self.evidence_root.parent / "nuclei-templates"
 
     def guarded_paths(self) -> dict[str, Path]:
         return {"evidence root": self.evidence_root, "database": self.db_path}
@@ -289,18 +314,25 @@ def load(env: dict[str, str] | None = None, check_repo: bool = True) -> Config:
         zap_image=env.get("WSTG_ZAP_IMAGE", "").strip() or DEFAULT_ZAP_IMAGE,
         zap_timeout=_int(env, "WSTG_ZAP_TIMEOUT", 21600),
         zap_memory=env.get("WSTG_ZAP_MEMORY", "").strip().lower() or "4g",
+        nuclei_image=env.get("WSTG_NUCLEI_IMAGE", "").strip() or DEFAULT_NUCLEI_IMAGE,
+        nuclei_templates=env.get("WSTG_NUCLEI_TEMPLATES", "").strip(),
+        nuclei_template=env.get("WSTG_NUCLEI_TEMPLATE", "").strip(),
+        nuclei_timeout=_int(env, "WSTG_NUCLEI_TIMEOUT", 7200),
+        nuclei_memory=env.get("WSTG_NUCLEI_MEMORY", "").strip().lower() or "2g",
     )
     if not 0 <= cfg.pause <= 60:
         raise ConfigError("WSTG_PAUSE must be 0..60 seconds")
-    if not re.fullmatch(r"\d+[kmg]", cfg.zap_memory):
-        raise ConfigError("WSTG_ZAP_MEMORY must be a docker memory size such as 4g or 4096m")
-    if cfg.zap_timeout < 60:
-        raise ConfigError("WSTG_ZAP_TIMEOUT must be at least 60 seconds")
-    if not re.fullmatch(r"[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]{64})?", cfg.zap_image) \
-            or (":" not in cfg.zap_image.rsplit("/", 1)[-1] and "@" not in cfg.zap_image) \
-            or cfg.zap_image.endswith((":latest", ":stable", ":weekly")):
-        raise ConfigError("WSTG_ZAP_IMAGE must be pinned to a version tag or a digest "
-                          "(e.g. zaproxy/zap-stable:2.17.1), not latest/stable/weekly")
+    for key, value in (("WSTG_ZAP_MEMORY", cfg.zap_memory), ("WSTG_NUCLEI_MEMORY", cfg.nuclei_memory)):
+        if not re.fullmatch(r"\d+[kmg]", value):
+            raise ConfigError(f"{key} must be a docker memory size such as 4g or 4096m")
+    for key, value in (("WSTG_ZAP_TIMEOUT", cfg.zap_timeout), ("WSTG_NUCLEI_TIMEOUT", cfg.nuclei_timeout)):
+        if value < 60:
+            raise ConfigError(f"{key} must be at least 60 seconds")
+    for key, value, example in (("WSTG_ZAP_IMAGE", cfg.zap_image, DEFAULT_ZAP_IMAGE),
+                                ("WSTG_NUCLEI_IMAGE", cfg.nuclei_image, DEFAULT_NUCLEI_IMAGE)):
+        if not pinned_image(value):
+            raise ConfigError(f"{key} must be pinned to a version tag or a digest (e.g. {example}), "
+                              "not latest/stable/weekly")
     if check_repo:
         check_outside_repo(cfg)
     return cfg

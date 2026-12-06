@@ -1,4 +1,4 @@
-"""Scanners tab: the outside scanners (ZAP, Nuclei next) the tool plans, runs and reads back.
+"""Scanners tab: the outside scanners (ZAP, Nuclei; Interactsh planned) the tool plans, runs and reads back.
 
 The Tools tab keeps the helpers that move one WSTG test forward; a scanner here runs from an
 approved plan as a worker job (scanjob.py) and its results link to the WSTG tests.
@@ -19,9 +19,11 @@ SCANNERS = [
                 "login or a person's session), approved, then run here in docker or by hand. The JSON report is "
                 "read back: alerts link to their WSTG tests, false positives become alert filters with a review "
                 "date."},
-    {"endpoint": None, "mode": "nuclei", "title": "Nuclei",
-     "summary": "Template scan for known vulnerabilities and misconfigurations, from an approved plan (template tags, "
-                "severities, rate limit). Planned (S2)."},
+    {"endpoint": "scanner_nuclei", "mode": "nuclei", "title": "Nuclei",
+     "summary": "Template scan for known vulnerabilities, exposures and misconfigurations: a plan from the scope record "
+                "(template folders, excluded tags, severities, rate limit, no out-of-band server), approved, then run "
+                "here in docker. Each hit links to WSTG tests through catalog/nuclei/wstg.yaml and is marked confirmed "
+                "or false positive by a person."},
     {"endpoint": None, "mode": "interactsh", "title": "Interactsh",
      "summary": "Self-hosted out-of-band receiver for blind SSRF / XXE / injection checks; the interactions are "
                 "listed here. Planned (S4)."},

@@ -1,0 +1,47 @@
+<# Nuclei plan: a Nuclei config file (-config); keys are Nuclei's long flag names.
+   Jinja delimiters as in catalog/zap/full-auth.yaml.j2 (angle-bracket pairs); the q filter quotes a value.
+   `wstg nuclei-gen` renders this file; the target list must stay exactly the one given (the
+   scope record's base URL), and the safety keys at the end are checked after rendering. #>
+# Nuclei plan for << target | q >><% if tag %> (tag << tag | q >>)<% endif %>, generated << generated >>
+# Targets come from the scope record only. Approve this text; a run reads it after the sha256 check.
+<% for w in warnings %>
+# WARNING: << w >>
+<% endfor %>
+target:
+<% for u in targets %>
+  - << u | q >>
+<% endfor %>
+
+# Template folders (inside the read-only templates mount) and what is left out of them.
+templates:
+<% for d in templates %>
+  - << d | q >>
+<% endfor %>
+<% if exclude_templates %>
+exclude-templates:
+<% for d in exclude_templates %>
+  - << d | q >>
+<% endfor %>
+<% endif %>
+exclude-tags:
+<% for x in exclude_tags %>
+  - << x | q >>
+<% endfor %>
+severity:
+<% for s in severities %>
+  - << s | q >>
+<% endfor %>
+
+# Load on the target.
+rate-limit: << rate_limit >>
+concurrency: << concurrency >>
+bulk-size: 1
+timeout: 10
+retries: 1
+max-host-error: 30
+
+# Safety: no out-of-band server (the self-hosted one comes with S4; never a public one),
+# redirects followed on the same host only, no update check or template download.
+no-interactsh: true
+follow-host-redirects: true
+disable-update-check: true

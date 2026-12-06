@@ -181,6 +181,11 @@ def cmd_tools_check(args) -> int:
             cfg = config.Config(evidence_root=Path("/nonexistent"), db_path=Path("/nonexistent"))
         ok, detail = zap_run.image_present(cfg)
         print(f"{'ok     ' if ok else 'MISSING'} {'zap image':<14} {detail}")
+        from . import nuclei, nuclei_run
+        ok, detail = nuclei_run.image_present(cfg)
+        print(f"{'ok     ' if ok else 'MISSING'} {'nuclei image':<14} {detail}")
+        prob = nuclei.templates_problem(cfg)
+        print(f"{'MISSING' if prob else 'ok     '} {'nuclei tmpl':<14} {prob or cfg.nuclei_templates_dir()}")
     if missing:
         print(f"{len(missing)} missing; install with scripts/setup-kali.sh (without --no-packages)")
         return 1 if args.strict else 0
@@ -719,6 +724,85 @@ def cmd_zap_import_report(args) -> int:
         print(f"  WARNING: {w}")
     return 0
 
+# ---- Nuclei ---------------------------------------------------------------------
+
+def _nuclei_errors():
+    from . import nuclei, nuclei_run, scanplan
+    from . import evidence as evmod, targets as tmod
+    return (nuclei.NucleiError, nuclei_run.NucleiRunError, scanplan.PlanError, evmod.EvidenceError, tmod.TargetError)
+
+
+def cmd_nuclei_gen(args) -> int:
+    from . import nuclei, scanplan, zapgen
+    r, t = _zap(args)
+    try:
+        row = nuclei.generate(r.cfg, r.db, t, args.actor, severities=args.severity.split(","), rate_limit=args.rate)
+    except _nuclei_errors() as e:
+        raise config.ConfigError(str(e)) from None
+    for w in row["plan"]["draft"]["warnings"]:
+        print(f"  note: {w}")
+    old, label = scanplan.baseline(r.db, t, nuclei.SCANNER)
+    if label and not args.full:
+        for _, line in zapgen.diff(old, row["text"], label, f"proposal #{row['id']}"):
+            print(line)
+    else:
+        print(row["text"], end="")
+    print(f"{t.name}: proposal #{row['id']} saved (sha256 {row['sha256'][:12]}); approve it with "
+          f"`wstg nuclei-approve {t.name} {row['id']} {row['sha256'][:12]}` or on Scanners > Nuclei")
+    return 0
+
+
+def cmd_nuclei_approve(args) -> int:
+    from . import nuclei, scanplan
+    r, t = _zap(args)
+    prop = scanplan.current(r.db, t, nuclei.SCANNER, "proposed")
+    if not prop or prop["id"] != args.id or not prop["sha256"].startswith(args.sha or "-"):
+        raise config.ConfigError("give the id and the sha256 (or its first 12 characters) of the current proposal "
+                                 "(shown by `wstg nuclei-gen`)")
+    try:
+        scanplan.approve(r.db, t, nuclei.SCANNER, prop["id"], prop["sha256"], args.actor)
+    except scanplan.PlanError as e:
+        raise config.ConfigError(str(e)) from None
+    print(f"{t.name}: Nuclei plan #{prop['id']} approved")
+    return 0
+
+
+def cmd_nuclei_run(args) -> int:
+    """Queue (and with --run, run now) the approved Nuclei plan of the selected tag in docker."""
+    from . import nuclei_run
+    r, t = _zap(args)
+    try:
+        job = nuclei_run.enqueue(r.cfg, r.db, r.cat, t, args.actor, agree=args.agree)
+    except _nuclei_errors() as e:
+        raise config.ConfigError(str(e)) from None
+    print(f"{t.name}: Nuclei run queued as job {job} ({r.cfg.nuclei_image})")
+    if not args.run:
+        print("the worker starts it (`uv run wstg worker`); the Scanners tab > Nuclei shows its log")
+        return 0
+    if r.claim(job) is None:
+        print(f"job {job} was taken by the worker")
+        return 0
+    final = r.run_job(job)
+    item = r.db.one("SELECT status, message, version FROM job_items WHERE job_id = ?", (job,))
+    print(f"job {job}: {final}; {item['status']}" + (f" (nuclei-report v{item['version']})" if item["version"] else "")
+          + (f": {item['message']}" if item["message"] else ""))
+    return 0 if item["status"] == "complete" else 1
+
+
+def cmd_nuclei_import(args) -> int:
+    from . import nuclei
+    r, t = _zap(args)
+    p = Path(args.file)
+    try:
+        rep = nuclei.import_report(r.db, r.store, r.cat, t, p.read_bytes(), p.name, args.actor)
+    except _nuclei_errors() as e:
+        raise config.ConfigError(str(e)) from None
+    print(f"{t.name}: results #{rep['id']} imported, {rep['hits']} hit(s), nuclei-report v{rep['evidence_ver']}")
+    for w in rep["warnings"]:
+        print(f"  WARNING: {w}")
+    return 0
+
+
 
 def cmd_ai_anonymize(args) -> int:
     from . import ai_files
@@ -1108,6 +1192,40 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--tag", help="select this tag of the target first")
     s.add_argument("--actor", default="cli")
     s.set_defaults(func=cmd_zap_import_report)
+
+    s = sub.add_parser("nuclei-gen", help="build a Nuclei plan (a -config file) from the scope record: a proposal, "
+                       "approved before it can run")
+    s.add_argument("target")
+    s.add_argument("--severity", default="low,medium,high,critical",
+                   help="comma-separated: info,low,medium,high,critical (default: low..critical)")
+    s.add_argument("--rate", type=int, default=None, help="requests per second (default 20, at most 150)")
+    s.add_argument("--full", action="store_true", help="print the whole plan even when an approved one exists")
+    s.add_argument("--tag", help="select this tag of the target first")
+    s.add_argument("--actor", default="cli")
+    s.set_defaults(func=cmd_nuclei_gen)
+
+    s = sub.add_parser("nuclei-approve", help="approve the current Nuclei plan proposal (id and sha256 from nuclei-gen)")
+    s.add_argument("target")
+    s.add_argument("id", type=int)
+    s.add_argument("sha", help="sha256 of the proposal, or its first 12 characters")
+    s.add_argument("--tag", help="select this tag of the target first")
+    s.add_argument("--actor", default="cli")
+    s.set_defaults(func=cmd_nuclei_approve)
+
+    s = sub.add_parser("nuclei-run", help="run the approved Nuclei plan in docker as a worker job (needs --agree)")
+    s.add_argument("target")
+    s.add_argument("--agree", action="store_true", help="confirm the owner agreed to this scan")
+    s.add_argument("--run", action="store_true", help="run it now in this process instead of the worker")
+    s.add_argument("--tag", help="select this tag of the target first")
+    s.add_argument("--actor", default="cli")
+    s.set_defaults(func=cmd_nuclei_run)
+
+    s = sub.add_parser("nuclei-import", help="import the JSONL export of a Nuclei run (-jle FILE) into nuclei-report")
+    s.add_argument("target")
+    s.add_argument("file")
+    s.add_argument("--tag", help="select this tag of the target first")
+    s.add_argument("--actor", default="cli")
+    s.set_defaults(func=cmd_nuclei_import)
 
     s = sub.add_parser("ai-anonymize",
                        help="make a zip of anonymized AI prompts (identifiers replaced) to hand to a cloud AI")
