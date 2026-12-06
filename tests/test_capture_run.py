@@ -262,3 +262,25 @@ def test_warm_up_done_button(admin_client, cfg, site, tmp_path):
         f.write("  launching chrome with a debugging port (profile p)\n")
     with pytest.raises(crun.CaptureRunError):
         crun.request_proceed(cfg, site)
+
+
+def test_kill_is_offered_only_when_the_capture_stopped_progressing(admin_client, cfg, site, monkeypatch):
+    d = crun.folder(cfg, site)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "state.json").write_text(json.dumps({"pid": os.getpid(), "role": "user", "started_ts": 0}))
+    (d / "capture.log").write_text("  A browser window has opened.\n  > stop: writing the HAR\n"
+                                   "  > stop: storing the HAR (31.0 MB) as har-browse\n")
+    (d / "stop").write_text("save")
+    old = time.time() - 120
+    os.utime(d / "stop", (old, old))
+    st = crun.status(cfg, site)                  # 2 min after Stop, the log just moved: storing
+    assert st["step"].startswith("storing the HAR") and not st["can_kill"]
+    page = admin_client.get("/t/www.example.com/tools/capture").get_data(as_text=True)
+    assert "Now:</b> storing the HAR" in page and 'value="kill"' not in page
+    stale = time.time() - 900                    # no log line and no CPU time for 15 min: stuck
+    os.utime(d / "capture.log", (stale, stale))
+    monkeypatch.setattr(crun, "_cpu_ticks", lambda pid: 42)
+    (d / "cpu.json").write_text(json.dumps({"pid": os.getpid(), "cpu": 42, "at": stale}))
+    assert crun.status(cfg, site)["can_kill"]
+    monkeypatch.setattr(crun, "_cpu_ticks", lambda pid: 43)   # it used CPU since: working again
+    assert not crun.status(cfg, site)["can_kill"]

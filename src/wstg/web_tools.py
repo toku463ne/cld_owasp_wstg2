@@ -308,7 +308,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
                                job_active=rmod.active_job(db, t) is not None,
                                roles=crun.ROLES, role=role, display=crun.display_env(cfg)["DISPLAY"],
                                warmed={r: capmod.profile_warmed(capmod.profile_for(cfg, t, r)) for r, _, _ in crun.ROLES},
-                               kill_after=crun.KILL_AFTER)
+                               kill_after=crun.KILL_AFTER, stall_after=crun.STALL_AFTER)
 
     @app.post("/t/<name>/tools/capture/start")
     @admin_required

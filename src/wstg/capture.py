@@ -390,6 +390,7 @@ def _drive_cdp(start_url: str, har_path: Path, state_path: Path, *, headless: bo
                     pages[0].wait_for_timeout(DOM_EVERY_S * 1000)
                 except Exception:   # noqa: BLE001 - no page open, or it is closing
                     time.sleep(DOM_EVERY_S)
+            print(f"{PROGRESS} saving the open pages (DOM) and the browser storage state", flush=True)
             for pg in [p for p in context.pages if not p.is_closed()]:
                 dom.snap(pg)
             dom.write(dom_path_for(har_path))
@@ -397,12 +398,17 @@ def _drive_cdp(start_url: str, har_path: Path, state_path: Path, *, headless: bo
                 context.storage_state(path=str(state_path))
             except Exception as e:   # noqa: BLE001
                 print(f"  (could not save storage state: {e})")
+            print(f"{PROGRESS} writing the HAR", flush=True)
             har.write(har_path)
+            print(f"{PROGRESS} HAR written ({har_path.stat().st_size / 1e6:.1f} MB); closing the browser", flush=True)
         finally:
             try:
                 browser.close()   # detaches the CDP connection; leaves the tester's Chrome running
             except Exception:   # noqa: BLE001
                 pass
+
+
+PROGRESS = "  > stop:"   # progress lines after Stop and save; the web page shows the last one
 
 
 CHROME_BINARIES = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome")
@@ -667,6 +673,7 @@ def record_session(cfg: Config, db: dbmod.Database, store: evmod.Store, target: 
         eid = evidence_for_role(role)
         har_bytes = har_path.read_bytes()
         if len(har_bytes) > evmod.MAX_FILE_BYTES:
+            print(f"{PROGRESS} slimming the HAR ({len(har_bytes) / 1e6:.1f} MB) to fit the evidence limit", flush=True)
             # A long walk (above all, the launch path, which embeds image/font/media bodies)
             # can exceed the evidence limit; slim it (binary bodies dropped, text bodies cut)
             # rather than fail. Still a loadable HAR for wstg-har.
@@ -675,7 +682,10 @@ def record_session(cfg: Config, db: dbmod.Database, store: evmod.Store, target: 
             if slim is not None:
                 har_bytes = slim
                 caption += "; slimmed to fit (binary bodies dropped, text bodies cut)"
+        print(f"{PROGRESS} storing the HAR ({len(har_bytes) / 1e6:.1f} MB) as {eid}, after a scan for WAF/CDN "
+              "block pages (a big HAR takes a few minutes)", flush=True)
         har_ver = store.add_file(target, eid, har_bytes, har_path.name, caption, actor)
+        print(f"{PROGRESS} HAR stored as {eid} v{har_ver.version}; storing the storage state and the pages", flush=True)
         state_ver = None
         if state_path.is_file() and state_path.stat().st_size:
             state_ver = store.add_file(target, eid, state_path.read_bytes(), state_path.name,

@@ -140,6 +140,14 @@ between writing its HAR into the temp folder and the rename (the WAF/CDN scan of
 writer lives (any folder after a day; old names by age as before). A recorded walk whose storing
 fails is kept in `<target>/_capture/unsaved-<role>-<stamp>/` instead of being deleted.
 
+Capture storing progress (2026-12-06, owner request): after Stop and save the browser closes
+first and storing a long walk then takes minutes with nothing on the page, while Kill was offered
+60 s after Stop. The capture now prints `  > stop:` progress lines (saving the pages, writing the
+HAR with its size, slimming, storing it after the WAF/CDN scan, stored as vN) and the page shows
+the last one ("Now: ..."). Kill is offered only when neither the capture log nor the process's
+CPU time (sampled from /proc at each refresh into `_capture/cpu.json`) has moved for 5 minutes
+(`STALL_AFTER`).
+
 S3 delivered (2026-12-06):
 - Evidence `hidden-params` (catalog/evidence/info.yaml): level active, heavy, not mutating (GET
   only), inputs katana-crawl + har-browse; `wstg-arjun` (`arjunrun.py`) picks up to 25 GET

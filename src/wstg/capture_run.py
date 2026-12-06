@@ -31,7 +31,8 @@ ROLES = [("user", "har-browse", "main walk, logged in as an ordinary user (do no
          ("logout", "har-logout", "log in, open one page, log out (WSTG-SESS-06)"),
          ("timeout", "har-timeout", "log in, open one page, do not log out; collect session-timeout right after (WSTG-SESS-07)"),
          ("timeout-active", "har-timeout", "log in and keep clicking for the active-session timeout check")]
-KILL_AFTER = 60          # seconds after a stop request before a kill is offered
+KILL_AFTER = 60          # seconds after a stop request before a kill can be offered
+STALL_AFTER = 300        # ... and only once the capture has shown no progress for this long
 
 
 class CaptureRunError(Exception):
@@ -40,6 +41,39 @@ class CaptureRunError(Exception):
 
 def folder(cfg: Config, t: tmod.Target) -> Path:
     return tmod.evidence_dir(cfg, t) / FOLDER
+
+
+def _cpu_ticks(pid: int) -> int | None:
+    """User + system CPU time of a process (clock ticks), None when it cannot be read."""
+    try:
+        f = Path(f"/proc/{pid}/stat").read_text().split(") ", 1)[1].split()
+        return int(f[11]) + int(f[12])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def _idle_seconds(d: Path, pid: int) -> float:
+    """Seconds since the capture last showed progress: a log line, or CPU time used (sampled at
+    each page refresh into cpu.json)."""
+    now = time.time()
+    try:
+        last = (d / "capture.log").stat().st_mtime
+    except OSError:
+        last = 0.0
+    cpu = _cpu_ticks(pid) if pid else None
+    if cpu is not None:
+        try:
+            seen = json.loads((d / "cpu.json").read_text())
+        except (OSError, ValueError):
+            seen = {}
+        if seen.get("pid") != pid or seen.get("cpu") != cpu:
+            seen = {"pid": pid, "cpu": cpu, "at": now}
+            try:
+                (d / "cpu.json").write_text(json.dumps(seen))
+            except OSError:
+                pass
+        last = max(last, float(seen.get("at") or 0))
+    return max(0.0, now - last) if last else now - (d / "state.json").stat().st_mtime
 
 
 def _alive(pid: int) -> bool:
@@ -72,11 +106,18 @@ def status(cfg: Config, t: tmod.Target) -> dict | None:
     stop = d / "stop"
     st["stop_request"] = stop.read_text().strip() if stop.is_file() else ""
     st["stop_age"] = time.time() - stop.stat().st_mtime if stop.is_file() else 0
-    st["can_kill"] = st["running"] and st["stop_request"] and st["stop_age"] > KILL_AFTER
     try:
         lines = (d / "capture.log").read_text(errors="replace").splitlines()
     except OSError:
         lines = []
+    # Storing a long walk takes minutes with nothing to see (the browser is already closed), so
+    # Kill is offered only when neither the log nor the process's CPU time has moved for a while.
+    st["idle"] = _idle_seconds(d, int(st.get("pid") or 0)) if st["running"] else 0
+    st["can_kill"] = bool(st["running"] and st["stop_request"] and st["stop_age"] > KILL_AFTER
+                          and st["idle"] > STALL_AFTER)
+    from .capture import PROGRESS
+    steps = [ln[len(PROGRESS):].strip() for ln in lines if ln.startswith(PROGRESS)]
+    st["step"] = steps[-1] if st["stop_request"] and steps else ""
     st["log"] = "\n".join(lines[-40:])
     text = "\n".join(lines)
     # Warm-up (no recording) until the recorded browser is launched or attached.
