@@ -96,6 +96,17 @@ class DomRecorder:
             self.add(page.url, page.content())
         except Exception:   # noqa: BLE001 - the page may be navigating or closed
             pass
+        # Frames: an older application shows its screens in (i)frames, whose content is not
+        # in the main page's DOM; each frame of the target host is kept under its own URL.
+        try:
+            frames = list(page.frames)[1:]
+        except Exception:   # noqa: BLE001
+            frames = []
+        for fr in frames:
+            try:
+                self.add(fr.url, fr.content())
+            except Exception:   # noqa: BLE001 - detached or navigating
+                pass
 
     def write(self, path: Path) -> bool:
         if not self.pages:
@@ -204,6 +215,15 @@ def _drive(start_url: str, har_path: Path, state_path: Path, *, headless: bool,
 _BODY_TEXT_CAP = 10_000_000       # bytes of one text body kept in the HAR
 HAR_BODY_BUDGET = 20_000_000      # bytes of response text kept across the whole HAR (JSON escaping
 #                                   inflates it, headers add more, and the evidence limit is 45 MB)
+# A long walk loads the same scripts and styles on every screen; spent first come, first served
+# they used up the budget and the later screens (the ones showing stored values) were kept
+# without a body. So: a body seen before is kept once; scripts, styles and other hosts' bodies
+# get a smaller share; and once the budget is spent, pages and data responses of the target
+# still keep their first part from a reserve.
+HAR_ASSET_SHARE = 6_000_000       # of the budget, at most this for scripts / styles / other hosts
+HAR_RESERVE = 8_000_000           # after the budget: the first HAR_RESERVE_EACH of each page / data body
+HAR_RESERVE_EACH = 100_000
+_ASSET_RE = re.compile(r"(javascript|ecmascript|css)", re.I)
 _TEXTY_RE = re.compile(r"(html|json|xml|javascript|ecmascript|css|text/|urlencoded|svg)", re.I)
 
 
@@ -229,6 +249,40 @@ def _headers_array(obj) -> list[dict]:
             return [{"name": k, "value": v} for k, v in (obj.headers or {}).items()]
         except Exception:   # noqa: BLE001
             return []
+
+
+def _keep_text(text: str, url: str, mime: str, budget: dict | None) -> tuple[str, str]:
+    """(text to keep, why not) for one response body under the HAR budget (see HAR_ASSET_SHARE).
+    `budget` is shared across the HAR: {"left", "assets", "reserve", "seen", "host"}."""
+    if not text:
+        return "", ""
+    if budget is None:
+        return text, ""
+    import hashlib
+    digest = hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()
+    seen = budget.setdefault("seen", set())
+    if digest in seen:
+        return "", "the same body was kept for an earlier response"
+    host = (urlsplit(url).hostname or "").lower()
+    own = budget.get("host") or host
+    budget.setdefault("host", own)
+    ours = host == own or host.endswith("." + own) or own.endswith("." + host)
+    asset = bool(_ASSET_RE.search(mime)) or not ours
+    n = len(text)
+    if n <= budget["left"] and (not asset or n <= budget.setdefault("assets", HAR_ASSET_SHARE)):
+        budget["left"] -= n
+        if asset:
+            budget["assets"] -= n
+        seen.add(digest)
+        return text, ""
+    if asset:
+        return "", "over the HAR size share for scripts, styles and other hosts"
+    part = text[:min(HAR_RESERVE_EACH, budget.setdefault("reserve", HAR_RESERVE))]
+    if part:
+        budget["reserve"] -= len(part)
+        seen.add(digest)
+        return part, ""
+    return "", "over the HAR size budget"
 
 
 def _har_entry(response, body_budget: dict | None = None) -> dict:
@@ -272,15 +326,15 @@ def _har_entry(response, body_budget: dict | None = None) -> dict:
                 text = body[:_BODY_TEXT_CAP].decode("utf-8")
             except UnicodeDecodeError:
                 text = ""
-            left = body_budget["left"] if body_budget is not None else len(text)
-            if text and len(text) <= left:
-                content["text"] = text
-                if body_budget is not None:
-                    body_budget["left"] -= len(text)
-                if len(body) > _BODY_TEXT_CAP:
+            kept, note = _keep_text(text, url, mime, body_budget)
+            if kept:
+                content["text"] = kept
+                if len(kept) < len(text):
+                    content["comment"] = f"body cut: first {len(kept)} of {len(body)} bytes (HAR size budget)"
+                elif len(body) > _BODY_TEXT_CAP:
                     content["comment"] = f"body cut: first {_BODY_TEXT_CAP} of {len(body)} bytes"
-            elif text:
-                content["comment"] = f"body not included (over the HAR size budget; {len(body)} bytes, {mime})"
+            elif note:
+                content["comment"] = f"body not included ({note}; {len(body)} bytes, {mime})"
         else:
             content["comment"] = f"body not included ({len(body)} bytes, {mime or 'no type'})"
     return {

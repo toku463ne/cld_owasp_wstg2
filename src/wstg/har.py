@@ -1288,12 +1288,41 @@ def _sent_text(req: dict) -> str:
     return unquote_plus("\n".join(parts))
 
 
+_DOM_FILE_RE = re.compile(r"^(?:\d{3}-)?dom-(.+)\.jsonl$")      # items/NNN-dom-<role>-<stamp>.jsonl
+
+
+def _dom_shows(doms: list[Path], word: str) -> list[tuple[str, str]]:
+    """(page URL, role) of each DOM snapshot whose rendered page contains `word`."""
+    out = []
+    for p in doms:
+        role = _role(_DOM_FILE_RE.match(p.name).group(1))
+        try:
+            lines = p.read_text(errors="replace").splitlines()
+        except OSError:
+            continue
+        for ln in lines:
+            try:
+                snap = json.loads(ln)
+            except ValueError:
+                continue
+            if isinstance(snap, dict) and word in str(snap.get("html", "")).lower():
+                _, _, path, _ = _url_parts(str(snap.get("url", "")))
+                out.append((_template(path), role))
+    return sorted(set(out))
+
+
 def view_stored(files: list[Path], host: str = "") -> None:
     """Where the markers the tester saved during the capture were displayed, and whether
     the characters < " ' > came back encoded for their output context (WSTG-INPV-02). Read
     from the captures only; markers saved under one role and shown in another role's
     capture are shown too (a value displayed to another user or an admin)."""
     from . import reflect
+    # The capture's DOM snapshots (dom-<har stem>.jsonl: the rendered page after JavaScript)
+    # are read apart: a value a script inserts is in the DOM, not in any raw response.
+    doms = [p for p in files if _DOM_FILE_RE.match(p.name)]
+    files = [p for p in files if p not in doms]
+    for folder in sorted({p.parent for p in files}):       # a folder argument gives the HARs only
+        doms += [d for d in sorted(folder.glob("*dom-*.jsonl")) if _DOM_FILE_RE.match(d.name) and d not in doms]
     hars = [(p, _role(p.name)) for p in files if _storage_state(p) is None]
     loaded = [(role, name, ents) for (p, role), (name, ents) in
               zip(hars, _iter([p for p, _ in hars]))]
@@ -1338,8 +1367,15 @@ def view_stored(files: list[Path], host: str = "") -> None:
                     print(f"  - {str(req.get('method', '')).upper()} {_template(p)} -> {resp.get('status')}{who}: "
                           f"encoded ({ctxs})")
                 shown += 1
-        if not shown:
-            print("  - not displayed in any captured response (open the page that shows it during the capture)")
+        dom_shown = _dom_shows(doms, w)
+        for url, r in dom_shown:
+            who = "" if r == role else f" (shown to {r})"
+            print(f"  - rendered page {url}{who}: displayed in the DOM after JavaScript (inserted by a script; the "
+                  "DOM serialisation re-encodes text, so check in the browser whether < \" ' > show as characters "
+                  "or break the markup - WSTG-CLNT-01 for script sinks)")
+        if not shown and not dom_shown:
+            print("  - not displayed in any captured response or rendered page (open the page that shows it "
+                  "during the capture)")
     print(f"\n# verdict: {unencoded} display(s) STORED-UNENCODED; read from the capture only, no request sent")
 
 

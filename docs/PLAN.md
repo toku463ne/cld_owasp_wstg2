@@ -177,6 +177,21 @@ Save AI prompt that opens the existing "Import an AI answer" form (folded once a
 and focuses it; the whole reply or only the JSON is accepted. One test round-trip without the
 prompt/answer files.
 
+`wstg-har stored` reads the rendered pages (2026-12-06, owner: WSTG-INPV-02 after a new capture):
+the capture's DOM snapshots (`NNN-dom-<role>-<stamp>.jsonl`) were fed to the HAR reader and
+printed "not a readable HAR file". They are now read apart: a marker found in a rendered page is
+reported as displayed in the DOM (inserted by a script - a value an Ajax app shows is often only
+there), also when a folder is given.
+
+Long captures kept their later screens (2026-12-06, owner: WSTG-INPV-02 found no display of a
+marker that the list screen showed): the 12/06 capture had 1596 responses and 1459 without a
+body - the 20 MB text budget of the attach path was spent first come, first served, mostly on
+the scripts every screen loads again, so the later screens were stored without a body; and the
+DOM snapshots read only the main frame. Now a body seen before is kept once, scripts / styles /
+other hosts get at most 6 MB of the budget, and once it is spent a page or data response of the
+target keeps its first 100 KB from an 8 MB reserve; the DOM recorder also snapshots each frame of
+the target host under its own URL. An earlier capture stays as it is: capture again.
+
 S3 delivered (2026-12-06):
 - Evidence `hidden-params` (catalog/evidence/info.yaml): level active, heavy, not mutating (GET
   only), inputs katana-crawl + har-browse; `wstg-arjun` (`arjunrun.py`) picks up to 25 GET

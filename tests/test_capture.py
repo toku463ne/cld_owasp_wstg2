@@ -225,7 +225,55 @@ def test_har_builder_keeps_the_har_under_its_body_budget(tmp_path):
     e = harmod._load(har)
     assert harmod._body_text(e[0]["response"]) == "abc"           # within budget: kept
     assert "text" not in e[1]["response"]["content"]              # over budget: dropped
-    assert "over the HAR size budget" in e[1]["response"]["content"]["comment"]
+    assert "over the HAR size" in e[1]["response"]["content"]["comment"]
+
+
+def test_har_builder_keeps_the_later_screens_of_a_long_walk(tmp_path, monkeypatch):
+    """The scripts every screen loads again are kept once and get only a share of the budget,
+    and once the budget is spent a page or data response of the target still keeps its first
+    part - so the screen that shows a stored value at the end of a long walk has a body."""
+    from wstg import har as harmod
+    monkeypatch.setattr(cap, "HAR_ASSET_SHARE", 10)
+    monkeypatch.setattr(cap, "HAR_RESERVE", 8)
+    monkeypatch.setattr(cap, "HAR_RESERVE_EACH", 6)
+    b = cap.HarBuilder(body_budget=30)
+    js = _FakeReq("GET", "https://www.example.com/lib.js", [])
+    for _ in range(20):                                           # the same script on every screen
+        b.on_response(_FakeResp(js, 200, [("Content-Type", "application/javascript")], body=b"var a=1;"))
+    cdn = _FakeReq("GET", "https://cdn.example.net/x.js", [])
+    b.on_response(_FakeResp(cdn, 200, [("Content-Type", "application/javascript")], body=b"var bb=22;"))
+    page = _FakeReq("GET", "https://www.example.com/list", [])
+    b.on_response(_FakeResp(page, 200, [("Content-Type", "text/html")], body=b"<td>first page</td>"))
+    data = _FakeReq("POST", "https://www.example.com/ajax.ashx", [])
+    b.on_response(_FakeResp(data, 200, [("Content-Type", "text/plain")], body=b"wstg02 shown here, long"))
+    har = tmp_path / "s.har"
+    b.write(har)
+    e = harmod._load(har)
+    assert harmod._body_text(e[0]["response"]) == "var a=1;"
+    assert "earlier response" in e[1]["response"]["content"]["comment"]          # kept once
+    assert "share for scripts" in e[20]["response"]["content"]["comment"]        # share used up
+    assert harmod._body_text(e[21]["response"]) == "<td>first page</td>"         # pages not starved
+    assert harmod._body_text(e[22]["response"]) == "wstg02"                      # reserve: first part
+    assert "body cut" in e[22]["response"]["content"]["comment"]
+
+
+def test_dom_recorder_keeps_frames():
+    class Frame:
+        def __init__(self, url, html):
+            self.url, self._html = url, html
+
+        def content(self):
+            return self._html
+
+    class Page(Frame):
+        frames = []
+    page = Page("https://www.example.com/main", "<frameset></frameset>")
+    page.frames = [page, Frame("https://www.example.com/speed.aspx", "<td>wstg01</td>"),
+                   Frame("https://ads.example.net/x", "<p>ad</p>")]
+    rec = cap.DomRecorder("https://www.example.com/")
+    rec.snap(page)
+    assert rec.pages == {"https://www.example.com/main": "<frameset></frameset>",
+                         "https://www.example.com/speed.aspx": "<td>wstg01</td>"}
 
 
 def test_har_builder_writes_nothing_when_no_traffic(tmp_path):

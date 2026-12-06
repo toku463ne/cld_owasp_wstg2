@@ -602,3 +602,23 @@ def test_stored_accepts_a_capture_directory(tmp_path, capsys):
     rc = har.main(["stored", str(tmp_path / "cap")])      # directory, not a file
     out = capsys.readouterr().out
     assert rc == 0 and "wstg01" in out and "STORED-UNENCODED" in out
+
+
+def test_stored_reads_the_rendered_pages_and_skips_them_as_hars(tmp_path, capsys):
+    """A value a script inserts is only in the DOM snapshot; the snapshots are not HARs."""
+    items = tmp_path / "cap" / "items"
+    items.mkdir(parents=True)
+    save = {"request": {"method": "POST", "url": "https://www.example.com/ajax/save", "cookies": [], "headers": [],
+                        "postData": {"mimeType": "application/json", "text": '{"name": "wstg07<\\"\'>"}'}},
+            "response": {"status": 200, "headers": [{"name": "Content-Type", "value": "application/json"}],
+                         "content": {"text": '{"value":0}'}}}
+    (items / "001-user-20261206-063635.har").write_text(json.dumps({"log": {"version": "1.2", "entries": [save]}}))
+    (items / "002-dom-user-20261206-063635.jsonl").write_text(json.dumps(
+        {"url": "https://www.example.com/profile?id=3", "html": "<td>wstg07&lt;\"'&gt;</td>"}) + "\n")
+    assert har.main(["stored", str(items / "001-user-20261206-063635.har"),
+                     str(items / "002-dom-user-20261206-063635.jsonl")]) == 0
+    out = capsys.readouterr().out
+    assert "not a readable HAR file" not in out
+    assert "rendered page /profile: displayed in the DOM" in out
+    assert har.main(["stored", str(tmp_path / "cap")]) == 0          # folder: the snapshots are found too
+    assert "rendered page /profile" in capsys.readouterr().out
