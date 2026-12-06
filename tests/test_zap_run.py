@@ -304,7 +304,7 @@ def test_web_run_and_stop(world, fake_docker):
     login(admin, "admin", ADMIN_PW)
     login(guest, "guest", GUEST_PW)
     approve(world)
-    base = "/t/www.example.com/tools/zap"
+    base = "/t/www.example.com/scanners/zap"
     page = admin.get(base).get_data(as_text=True)
     assert page.index("3. Run ZAP") < page.index("4. ZAP report") < page.index("5. Alert filters") and 'name="zap_pass"' in page
     assert guest.post(base + "/run", data={"csrf": csrf_of(guest), "agree": "1"}).status_code == 403
@@ -397,11 +397,11 @@ def test_session_run_page_shows_the_capture_not_the_value(world, fake_docker):
     admin = app.test_client()
     login(admin, "admin", ADMIN_PW)
     session_world(world)
-    page = admin.get("/t/www.example.com/tools/zap").get_data(as_text=True)
+    page = admin.get("/t/www.example.com/scanners/zap").get_data(as_text=True)
     assert "Next step:" in page and "Browser capture</a>" in page and "From the latest browser capture" in page
     assert 'name="zap_cookie"' in page and "role <b>user</b>" in page and 'name="zap_pass"' not in page
     assert SESSION_VALUE not in page and CSRF_VALUE not in page
-    admin.post("/t/www.example.com/tools/zap/run", data={"csrf": csrf_of(admin), "agree": "1",
+    admin.post("/t/www.example.com/scanners/zap/run", data={"csrf": csrf_of(admin), "agree": "1",
                                                           "cookie_source": "capture"})
     job = zap_run.active(db, world["t"])
     assert job and job["status"] == "queued"

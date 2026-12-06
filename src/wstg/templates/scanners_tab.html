@@ -1,0 +1,16 @@
+{% extends "target_base.html" %}
+{% block content %}
+<p class="muted">Outside scanners the tool plans, runs and reads back: each one runs only from a plan an admin
+  approved, by the owner's agreement, inside the scope record. Their results link to the WSTG tests as material for
+  the judge, never as a pass. The tools that move a WSTG test forward step by step are on the
+  <a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> tab.</p>
+<table class="index">
+  <tr><th>Scanner</th><th>What it does</th><th>Latest run</th></tr>
+  {% for s in scanners %}
+  <tr><td class="nowrap">{% if s.endpoint %}<a href="{{ url_for(s.endpoint, name=target.name) }}"><b>{{ s.title }}</b></a>
+    {% else %}<b class="muted">{{ s.title }}</b> <span class="muted small">(planned)</span>{% endif %}</td>
+    <td>{{ s.summary }}</td>
+    <td class="nowrap small">{% set j = jobs.get(s.mode) %}{% if j %}job {{ j.id }} · {{ j.status }} · {{ j.created_at }}{% else %}-{% endif %}</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

@@ -1,4 +1,4 @@
-"""Run the approved ZAP plan as a worker job, in docker (`wstg zap-run`, Tools > ZAP plan > Run).
+"""Run the approved ZAP plan as a worker job, in docker (`wstg zap-run`, Scanners > ZAP > Run).
 
     docker run --rm --name wstg-zap-<job> --memory M --memory-swap M --user UID:GID
         -v <temp version folder>:/zap/wrk:rw -e HOME=/zap/wrk/.home -e ZAP_USER -e ZAP_PASS
@@ -33,8 +33,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
-import threading
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -44,47 +42,28 @@ from . import db as dbmod
 from . import evidence as evmod
 from . import tags as tagmod
 from . import targets as tmod
-from . import zap_report, zapgen
+from . import scanjob, zap_report, zapgen
 from .config import Config
 
 EVIDENCE_ID = zap_report.EVIDENCE_ID
-DOCKER = "docker"
+SCANNER = "zap"            # jobs.mode, container wstg-zap-<job>, log _zap-run/, secrets zap-<job>.json
+DOCKER = scanjob.DOCKER
 WORKDIR = "/zap/wrk"
-STOP_GRACE = 30            # seconds docker stop waits before it kills
-POLL_SECONDS = 1.0
 HEAP_SHARE = 0.75          # JVM heap as a share of the container memory limit
-LOG_TAIL = 40
-_LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 
-class ZapRunError(Exception):
+class ZapRunError(scanjob.ScanJobError):
     pass
 
 
 # ---- preconditions ---------------------------------------------------------------------
 
 def docker_env() -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "DOCKER_HOST", "DOCKER_CONFIG",
-                                                          "XDG_RUNTIME_DIR", "USER")}
-    env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
-    return env
+    return scanjob.docker_env()
 
 
 def image_present(cfg: Config) -> tuple[bool, str]:
-    exe = shutil.which(DOCKER)
-    if not exe:
-        return False, "docker is not installed"
-    try:
-        r = subprocess.run([exe, "image", "inspect", "--format", "{{.Id}}", cfg.zap_image], capture_output=True,
-                           text=True, timeout=30, env=docker_env())
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return False, f"docker did not answer: {e}"
-    if r.returncode != 0:
-        err = (r.stderr or "").strip().splitlines()[-1:] or [""]
-        if "permission denied" in err[0].lower():
-            return False, "this user may not use docker (add it to the docker group, then log in again)"
-        return False, f"image {cfg.zap_image} is not pulled (scripts/setup-kali.sh pulls it)"
-    return True, cfg.zap_image
+    return scanjob.image_present(cfg.zap_image)
 
 
 def credential_kind(plan_row: dict) -> str:
@@ -228,44 +207,24 @@ def preconditions(cfg: Config, db: dbmod.Database, t: tmod.Target) -> list[dict]
 # ---- credentials hand-over -------------------------------------------------------------
 
 def runtime_dir() -> Path:
-    base = os.environ.get("XDG_RUNTIME_DIR", "")
-    root = Path(base) if base and Path(base).is_dir() else Path("/dev/shm")
-    if not root.is_dir():
-        raise ZapRunError("no RAM-backed folder for the credentials ($XDG_RUNTIME_DIR or /dev/shm)")
-    d = root / "wstg2"
-    d.mkdir(mode=0o700, exist_ok=True)
-    os.chmod(d, 0o700)
-    return d
+    return scanjob.runtime_dir()
 
 
 def _cred_path(job_id: int) -> Path:
-    return runtime_dir() / f"zap-{job_id}.json"
+    return scanjob.secrets_path(SCANNER, job_id)
 
 
 def put_credentials(job_id: int, user: str = "", password: str = "", cookie: str = "") -> None:
-    p = _cred_path(job_id)
-    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump({"user": user, "password": password, "cookie": cookie}, f)
+    scanjob.put_secrets(SCANNER, job_id, {"user": user, "password": password, "cookie": cookie})
 
 
 def take_credentials(job_id: int) -> dict | None:
     """Read and delete the credentials of a job (None when there are none)."""
-    try:
-        p = _cred_path(job_id)
-        data = json.loads(p.read_text())
-    except (OSError, ValueError, ZapRunError):
-        return None
-    finally:
-        drop_credentials(job_id)
-    return data
+    return scanjob.take_secrets(SCANNER, job_id)
 
 
 def drop_credentials(job_id: int) -> None:
-    try:
-        _cred_path(job_id).unlink(missing_ok=True)
-    except (OSError, ZapRunError):
-        pass
+    scanjob.drop_secrets(SCANNER, job_id)
 
 
 # ---- queueing --------------------------------------------------------------------------
@@ -320,7 +279,7 @@ def cancel(db: dbmod.Database, job_id: int, actor: str) -> None:
 # ---- the docker command ----------------------------------------------------------------
 
 def container_name(job_id: int) -> str:
-    return f"wstg-zap-{job_id}"
+    return scanjob.container_name(SCANNER, job_id)
 
 
 def _heap(memory: str) -> str:
@@ -331,17 +290,12 @@ def _heap(memory: str) -> str:
 
 def proxy_args(proxy: str) -> tuple[list[str], list[str]]:
     """(docker args, zap.sh args) for an upstream proxy URL (WSTG_HTTP_PROXY)."""
-    if not proxy:
+    try:
+        docker, host, port = scanjob.proxy_endpoint(proxy)
+    except scanjob.ScanJobError as e:
+        raise ZapRunError(str(e)) from None
+    if not host:
         return [], []
-    sp = urlsplit(proxy if "://" in proxy else f"http://{proxy}")
-    if sp.username or sp.password:
-        raise ZapRunError("WSTG_HTTP_PROXY carries credentials; ZAP would get them on its command line. "
-                          "Use a proxy without credentials for the ZAP run")
-    host, port = sp.hostname or "", sp.port or 8080
-    docker: list[str] = []
-    if host in _LOOPBACK:
-        host = "host.docker.internal"
-        docker = ["--add-host", "host.docker.internal:host-gateway"]
     return docker, ["-config", "network.connection.httpProxy.enabled=true",
                     "-config", f"network.connection.httpProxy.host={host}",
                     "-config", f"network.connection.httpProxy.port={port}"]
@@ -358,9 +312,7 @@ def build_argv(cfg: Config, job_id: int, workdir: Path, add_host: tuple[str, str
         argv += ["-e", "ZAP_USER", "-e", "ZAP_PASS"]
     elif kind == "session":
         argv += ["-e", "ZAP_SESSION_COOKIE"]
-    if add_host[0]:
-        host, ip = add_host
-        argv += ["--add-host", f"{host}:{ip}" if ":" not in ip else f"{host}=[{ip}]"]
+    argv += scanjob.add_host_args(add_host)
     argv += d_proxy
     argv += [cfg.zap_image, "zap.sh", "-cmd", "-autorun", f"{WORKDIR}/plan.yaml", *z_proxy]
     return argv
@@ -369,66 +321,20 @@ def build_argv(cfg: Config, job_id: int, workdir: Path, add_host: tuple[str, str
 # ---- running ---------------------------------------------------------------------------
 
 def log_path(cfg: Config, t: tmod.Target, job_id: int) -> Path:
-    return tmod.evidence_dir(cfg, t.name) / "_zap-run" / f"job-{job_id}.log"
+    return scanjob.log_path(cfg, t, SCANNER, job_id)
 
 
-def log_tail(cfg: Config, t: tmod.Target, job_id: int, lines: int = LOG_TAIL) -> str:
-    p = log_path(cfg, t, job_id)
-    try:
-        with p.open("rb") as f:
-            f.seek(0, os.SEEK_END)
-            f.seek(max(0, f.tell() - 64 * 1024))
-            return "\n".join(f.read().decode("utf-8", "replace").splitlines()[-lines:])
-    except OSError:
-        return ""
-
-
-def _mask(line: str, secrets: list[str]) -> str:
-    for s in secrets:
-        if s:
-            line = line.replace(s, "********")
-    return line
-
-
-def _pump(stream, out_path: Path, secrets: list[str]) -> None:
-    with out_path.open("a", encoding="utf-8") as out:
-        for raw in iter(stream.readline, b""):
-            out.write(_mask(raw.decode("utf-8", "replace"), secrets))
-            out.flush()
-
-
-def _docker(*args: str) -> None:
-    exe = shutil.which(DOCKER) or DOCKER
-    try:
-        subprocess.run([exe, *args], capture_output=True, timeout=STOP_GRACE + 30, env=docker_env())
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+def log_tail(cfg: Config, t: tmod.Target, job_id: int, lines: int = scanjob.LOG_TAIL) -> str:
+    return scanjob.log_tail(log_path(cfg, t, job_id), lines)
 
 
 def stop_container(job_id: int) -> None:
-    _docker("stop", "--time", str(STOP_GRACE), container_name(job_id))
+    scanjob.stop_container(SCANNER, job_id)
 
 
 def run_job(runner, job_id: int) -> str:
     """Worker entry for a mode='zap' job (runner.Runner.run_job dispatches here)."""
-    from .runner import Outcome
-    db, cfg = runner.db, runner.cfg
-    job = db.one("SELECT * FROM jobs WHERE id = ?", (job_id,))
-    t = tmod.get(db, db.one("SELECT name FROM targets WHERE id = ?", (job["target_id"],))["name"])
-    creds = take_credentials(job_id)          # read once and deleted, whatever happens next
-    runner._set_item(job_id, 1, "running", started=True)
-    try:
-        out = _run(runner, job, t, creds)
-    except Exception as e:                     # never leave the item running
-        out = Outcome("failed", f"error: {e}")
-    status = "cancelled" if out.status in ("cancelled", "stopped") else out.status
-    runner._set_item(job_id, 1, status, message=out.message, version=out.version, exit_code=out.exit_code,
-                     finished=True)
-    final = "cancelled" if status == "cancelled" else "done"
-    with db.tx() as conn:
-        conn.execute("UPDATE jobs SET status = ?, finished_at = ? WHERE id = ?", (final, dbmod.utcnow(), job_id))
-        db.audit(conn, "worker", "job.finish", job=job_id, status=final)
-    return final
+    return scanjob.run_single(runner, job_id, SCANNER, lambda job, t, creds: _run(runner, job, t, creds))
 
 
 def _run(runner, job: dict, t: tmod.Target, creds: dict | None):
@@ -450,7 +356,7 @@ def _run(runner, job: dict, t: tmod.Target, creds: dict | None):
     if not present:
         return Outcome("failed", detail)
     try:
-        d_proxy, _ = proxy_args(cfg.http_proxy)
+        proxy_args(cfg.http_proxy)                 # refuses a proxy URL with credentials
     except ZapRunError as e:
         return Outcome("refused", str(e))
 
@@ -464,57 +370,23 @@ def _run(runner, job: dict, t: tmod.Target, creds: dict | None):
     argv = build_argv(cfg, job_id, tmp, ok["add_host"], kind=kind)
     (tmp / "command.txt").write_text(" ".join(argv) + "\n")
     log = log_path(cfg, t, job_id)
-    log.parent.mkdir(mode=0o700, exist_ok=True)
-    log.write_text("")
-    env = docker_env()
-    secrets = []
+    secret_env, secrets = {}, []
     if kind == "login":
-        env["ZAP_USER"], env["ZAP_PASS"] = creds["user"], creds["password"]
+        secret_env = {"ZAP_USER": creds["user"], "ZAP_PASS": creds["password"]}
         secrets = [creds["password"], creds["user"]] if len(creds["user"]) >= 4 else [creds["password"]]
     elif kind == "session":
-        env["ZAP_SESSION_COOKIE"] = creds["cookie"]
-        secrets = [creds["cookie"]] + sorted({p.split("=", 1)[1].strip() for p in creds["cookie"].split(";")
-                                              if "=" in p and len(p.split("=", 1)[1].strip()) >= 6}, key=len,
-                                             reverse=True)
-    exe = shutil.which(DOCKER, path=env["PATH"])
-    if not exe:
-        shutil.rmtree(tmp, ignore_errors=True)
-        return Outcome("failed", "docker is not installed")
-
-    started, t0 = dbmod.utcnow(), time.monotonic()
-    message, cancelled, exit_code = "", False, None
-    proc = subprocess.Popen([exe, *argv[1:]], cwd=tmp, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, env=env, start_new_session=True)
-    for k in ("ZAP_USER", "ZAP_PASS", "ZAP_SESSION_COOKIE"):
-        env.pop(k, None)
+        secret_env = {"ZAP_SESSION_COOKIE": creds["cookie"]}
+        secrets = scanjob.cookie_secrets(creds["cookie"])
     creds = None
-    pump = threading.Thread(target=_pump, args=(proc.stdout, log, secrets), daemon=True)
-    pump.start()
-    stop_sent, killed = None, False
-    next_beat = 0.0
-    while True:
-        try:
-            exit_code = proc.wait(timeout=POLL_SECONDS)
-            break
-        except subprocess.TimeoutExpired:
-            pass
-        elapsed = time.monotonic() - t0
-        if elapsed >= next_beat:
-            next_beat = elapsed + 2
-            state = runner._heartbeat(job_id, 1)
-            if state in ("cancelling", "stop") and not stop_sent:
-                cancelled, message = True, "stopped by a tester"
-        if elapsed > cfg.zap_timeout and not stop_sent:
-            message = f"timed out after {cfg.zap_timeout} s"
-        if message and not stop_sent:
-            stop_sent = time.monotonic()
-            threading.Thread(target=stop_container, args=(job_id,), daemon=True).start()
-        elif stop_sent and not killed and time.monotonic() - stop_sent > STOP_GRACE + 15:
-            killed = True
-            _docker("kill", container_name(job_id))
-            proc.kill()
-    pump.join(timeout=10)
-    duration = round(time.monotonic() - t0, 1)
+    try:
+        res = scanjob.run_container(runner, SCANNER, job_id, argv, cwd=tmp, log=log, secret_env=secret_env,
+                                    secrets=secrets, timeout=cfg.zap_timeout)
+    except scanjob.ScanJobError as e:
+        shutil.rmtree(tmp, ignore_errors=True)
+        return Outcome("failed", str(e))
+    secret_env = {}
+    message, cancelled, exit_code = res.message, res.cancelled, res.exit_code
+    started, duration = res.started_at, res.duration_s
 
     shutil.rmtree(tmp / ".home", ignore_errors=True)    # ZAP's home: session data, not evidence
     shutil.copyfile(log, tmp / "zap.log")
@@ -561,4 +433,4 @@ def recover_containers(db: dbmod.Database, job_ids: list[int]) -> None:
 
 
 def active(db: dbmod.Database, t: tmod.Target) -> dict | None:
-    return db.one("SELECT * FROM jobs WHERE target_id = ? AND mode = 'zap' ORDER BY id DESC LIMIT 1", (t.id,))
+    return scanjob.latest_job(db, t, SCANNER)

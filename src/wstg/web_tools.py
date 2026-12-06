@@ -81,11 +81,6 @@ PENDING_TTL = 86400
 _TOKEN_RE = re.compile(r"[0-9a-f]{32}")
 
 TOOLS = [
-    {"endpoint": "tool_zap", "title": "ZAP plan",
-     "summary": "Build an OWASP ZAP Automation Framework plan (scope, excluded URLs, technologies, login) from the "
-                "evidence already collected, review it as a diff, approve it, then download it. Import the ZAP "
-                "report afterwards: alerts link to their WSTG tests, and false positives become alert filters "
-                "with a review date."},
     {"endpoint": "tool_capture", "title": "Browser capture",
      "summary": "Record a browsing session (HAR, storage state, and the pages after JavaScript) into har-browse, "
                 "har-logout, or har-timeout: start it here, walk the target in the Chromium window that opens on "

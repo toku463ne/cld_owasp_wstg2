@@ -26,8 +26,8 @@ Last updated: 2026-12-06
 | T4b | Origin-direct run (around the WAF/CDN) | **Done** | `resolve.py` seam (`WSTG_RESOLVE`), `tags.origin` + scope `origin_ips`, `wstg tag-origin`, shown on the Tags page and in Compare |
 | Z1 | ZAP alongside the tool: plan from evidence, approval, report import | **Done** (stages a-c) | `zapgen.py`, `zap_ai.py`, `zap_report.py`, Tools > ZAP plan, `wstg zap-*`, migration 0022 |
 | Z2 | ZAP run from the tool (docker, worker job) | **Done** (to be checked on Kali with the real image) | `zap_run.py`, `wstg zap-run`, Run section, migration 0023, setup pulls the image |
-| S1 | Scanners tab: ZAP moved out of Tools, shared scanner parts | **Next** | see "Scanners tab" below |
-| S2 | Nuclei: plan -> approval -> run, results linked to WSTG | Planned | |
+| S1 | Scanners tab: ZAP moved out of Tools, shared scanner parts | **Done** | `web_scanners.py`, `scanjob.py`, `/t/<target>/scanners/zap` |
+| S2 | Nuclei: plan -> approval -> run, results linked to WSTG | **Next** | |
 | S3 | Arjun: hidden-parameter discovery as automatic evidence | Planned | |
 | S4 | Interactsh (plan A, HTTP only) on the Kali host | Planned (waits for the owner's proxy/DNS/cert) | |
 
@@ -73,6 +73,22 @@ Order (each step committed on its own, PLAN updated with it):
 
 Waiting on the owner for S4: the OOB domain, the proxy's public address, the wildcard
 certificate.
+
+S1 delivered (2026-12-06):
+- Scanners tab (`web_scanners.py`, `scanners_tab.html`) between Tools and Compare: ZAP live,
+  Nuclei and Interactsh listed as planned, the latest job of each.
+- ZAP moved: `/t/<target>/scanners/zap` (endpoints `scanner_zap*`, template `scanner_zap.html`);
+  the old GET URLs `/t/<target>/tools/zap[/approved.yaml]` answer 301 to the new place; the
+  WSTG page links to Scanners > ZAP; the Tools tab no longer lists it.
+- `scanjob.py`: the docker-job plumbing taken out of `zap_run.py` (docker env, image check,
+  container name `wstg-<scanner>-<job>`, stop/kill, `--add-host`, proxy endpoint refusing
+  credentials, one-time secrets file `<scanner>-<job>.json`, cookie masking, live log
+  `_<scanner>-run/job-N.log` + tail, `run_container` loop, `run_single` job end,
+  `latest_job`). `zap_run.py` keeps its public names as thin wrappers; ZAP behaviour unchanged.
+- Left for S2, where Nuclei's needs are concrete: the plan approval (`zap_configs`: proposal,
+  sha256, approve, hash-checked read) and the report import -> WSTG links / filters are still
+  ZAP-specific; generalise them (a `scanner` column or a shared table, new migration) when
+  Nuclei's plan is built.
 
 ### ZAP run from the tool (owner request, 2026-12-06): Z2 delivered
 Stage (d) of the ZAP work: the approved plan runs as a worker job in docker.

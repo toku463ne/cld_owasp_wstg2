@@ -72,7 +72,7 @@
 {% if zap_report %}
 <section class="findings-box" id="zap">
   <div class="step-head"><h3>ZAP <span class="status s-started">run</span></h3><span class="sp"></span>
-    <a href="{{ url_for('tool_zap', name=target.name) }}#report">ZAP plan</a></div>
+    <a href="{{ url_for('scanner_zap', name=target.name) }}#report">Scanners &gt; ZAP</a></div>
   <p class="small">Report #{{ zap_report.id }} ({{ zap_report.generated or zap_report.imported_at }}), evidence
     <a href="{{ url_for('evidence_page', name=target.name, eid='zap-report') }}">zap-report v{{ zap_report.evidence_ver }}</a>:
     {{ zap_alerts | length }} alert instance(s) tagged {{ test.id }}. Material for the judge; not a pass or fail by itself.</p>

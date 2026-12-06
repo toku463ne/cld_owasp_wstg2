@@ -1,7 +1,7 @@
-"""Tools tab > ZAP plan: generate, review the diff, approve, download; import a report,
-decide its alerts, make alertFilter entries.
+"""Scanners tab > ZAP: generate the plan, approve it, run it, read the report, decide its
+alerts, make alertFilter entries.
 
-URLs under /t/<target>/tools/zap. Every POST is admin-only (and CSRF-checked by the app);
+URLs under /t/<target>/scanners/zap (the old /t/<target>/tools/zap pages redirect here). Every POST is admin-only (and CSRF-checked by the app);
 the approved plan can be downloaded by any signed-in user, nothing else can.
 """
 from __future__ import annotations
@@ -34,11 +34,19 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         return t
 
     def back(t: tmod.Target, anchor: str = ""):
-        return redirect(url_for("tool_zap", name=t.name) + (f"#{anchor}" if anchor else ""))
+        return redirect(url_for("scanner_zap", name=t.name) + (f"#{anchor}" if anchor else ""))
 
     @app.get("/t/<name>/tools/zap")
+    @app.get("/t/<name>/tools/zap/approved.yaml")
+    def scanner_zap_moved(name: str):
+        """ZAP moved from Tools to Scanners (2026-12-06): keep old links and bookmarks working."""
+        rest = request.path.split("/tools/zap", 1)[1]
+        return redirect(f"/t/{name}/scanners/zap{rest}" + (f"?{request.query_string.decode()}"
+                                                            if request.query_string else ""), code=301)
+
+    @app.get("/t/<name>/scanners/zap")
     @login_required
-    def tool_zap(name: str):
+    def scanner_zap(name: str):
         t = load_target(name)
         problem, prompt, prompt_error = "", "", ""
         if t.type != "fqdn":
@@ -80,7 +88,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         running = bool(run_job and run_job["status"] in rmod.ACTIVE)
         run_item = rmod.job_items(db, run_job["id"])[0] if run_job else None
         return render_template(
-            "tool_zap.html", tab="tools", problem=problem, proposed=proposed, approved=approved,
+            "scanner_zap.html", tab="tools", problem=problem, proposed=proposed, approved=approved,
             run_job=run_job, run_item=run_item, running=running,
             run_log=zap_run.log_tail(cfg, t, run_job["id"]) if run_job else "",
             run_checks=[] if (problem or running) else zap_run.preconditions(cfg, db, t),
@@ -94,9 +102,9 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             suggested=zap_report.suggested_regex, review_days=zap_report.FILTER_REVIEW_DAYS,
             template=zapgen.template_path(cfg))
 
-    @app.post("/t/<name>/tools/zap/generate")
+    @app.post("/t/<name>/scanners/zap/generate")
     @admin_required
-    def tool_zap_generate(name: str):
+    def scanner_zap_generate(name: str):
         t = load_target(name)
         try:
             row = zapgen.generate(cfg, db, store, t, g.user["username"], auth_mode=request.form.get("auth", "auto"))
@@ -105,9 +113,9 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             flash(f"Not generated: {e}")
         return back(t, "plan")
 
-    @app.post("/t/<name>/tools/zap/approve")
+    @app.post("/t/<name>/scanners/zap/approve")
     @admin_required
-    def tool_zap_approve(name: str):
+    def scanner_zap_approve(name: str):
         t = load_target(name)
         try:
             zapgen.approve(db, t, int(request.form.get("config", "0") or 0), request.form.get("sha256", ""),
@@ -117,9 +125,9 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             flash(f"Not approved: {e}")
         return back(t, "plan")
 
-    @app.get("/t/<name>/tools/zap/approved.yaml")
+    @app.get("/t/<name>/scanners/zap/approved.yaml")
     @login_required
-    def tool_zap_download(name: str):
+    def scanner_zap_download(name: str):
         t = load_target(name)
         try:
             text, row = zapgen.approved_yaml(db, t)
@@ -131,9 +139,9 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         return Response(text, mimetype="application/x-yaml",
                         headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
-    @app.post("/t/<name>/tools/zap/ai-plan")
+    @app.post("/t/<name>/scanners/zap/ai-plan")
     @admin_required
-    def tool_zap_ai_plan(name: str):
+    def scanner_zap_ai_plan(name: str):
         t = load_target(name)
         try:
             if request.form.get("clear") == "1":
@@ -149,9 +157,9 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             flash(f"Not saved: {e}")
         return back(t, "ai")
 
-    @app.post("/t/<name>/tools/zap/report")
+    @app.post("/t/<name>/scanners/zap/report")
     @admin_required
-    def tool_zap_report(name: str):
+    def scanner_zap_report(name: str):
         t = load_target(name)
         f = request.files.get("report")
         try:
@@ -168,9 +176,9 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             flash(f"Not imported: {e}")
         return back(t, "report")
 
-    @app.post("/t/<name>/tools/zap/alert/<int:alert_id>")
+    @app.post("/t/<name>/scanners/zap/alert/<int:alert_id>")
     @admin_required
-    def tool_zap_alert(name: str, alert_id: int):
+    def scanner_zap_alert(name: str, alert_id: int):
         t = load_target(name)
         try:
             zap_report.set_verdict(db, t, alert_id, request.form.get("verdict", ""), g.user["username"])
@@ -178,9 +186,9 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             flash(str(e))
         return back(t, f"a{alert_id}")
 
-    @app.post("/t/<name>/tools/zap/ai-alerts")
+    @app.post("/t/<name>/scanners/zap/ai-alerts")
     @admin_required
-    def tool_zap_ai_alerts(name: str):
+    def scanner_zap_ai_alerts(name: str):
         t = load_target(name)
         try:
             res = zap_ai.save_alert_answer(db, t, request.form.get("answer", ""), g.user["username"])
@@ -191,9 +199,9 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             flash(f"Not saved: {e}")
         return back(t, "report")
 
-    @app.post("/t/<name>/tools/zap/filter")
+    @app.post("/t/<name>/scanners/zap/filter")
     @admin_required
-    def tool_zap_filter(name: str):
+    def scanner_zap_filter(name: str):
         t = load_target(name)
         fm = request.form
         try:
@@ -207,9 +215,9 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             flash(f"Not added: {e}")
         return back(t, "filters")
 
-    @app.post("/t/<name>/tools/zap/filter/<int:filter_id>")
+    @app.post("/t/<name>/scanners/zap/filter/<int:filter_id>")
     @admin_required
-    def tool_zap_filter_edit(name: str, filter_id: int):
+    def scanner_zap_filter_edit(name: str, filter_id: int):
         t = load_target(name)
         try:
             if request.form.get("action") == "disable":
@@ -222,9 +230,9 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             flash(str(e))
         return back(t, "filters")
 
-    @app.post("/t/<name>/tools/zap/run")
+    @app.post("/t/<name>/scanners/zap/run")
     @admin_required
-    def tool_zap_run(name: str):
+    def scanner_zap_run(name: str):
         t = load_target(name)
         f = request.form
         try:
@@ -237,9 +245,9 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             flash(f"Not started: {e}")
         return back(t, "run")
 
-    @app.post("/t/<name>/tools/zap/run/<int:job_id>/stop")
+    @app.post("/t/<name>/scanners/zap/run/<int:job_id>/stop")
     @admin_required
-    def tool_zap_stop(name: str, job_id: int):
+    def scanner_zap_stop(name: str, job_id: int):
         t = load_target(name)
         if not db.one("SELECT 1 FROM jobs WHERE id = ? AND target_id = ? AND mode = 'zap'", (job_id, t.id)):
             abort(404)

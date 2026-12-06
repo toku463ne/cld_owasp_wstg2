@@ -91,7 +91,7 @@ def importers_closure(mods: set[str]) -> set[str]:
 
 
 def route_marks(module: str) -> set[str]:
-    """Literal path pieces of a web module's routes (/t/<name>/tools/zap -> /tools/zap),
+    """Literal path pieces of a web module's routes (/t/<name>/scanners/zap -> /scanners/zap),
     to find the tests that request them."""
     p = SRC / f"{module}.py"
     marks = set()

@@ -1,7 +1,7 @@
 {% extends "target_base.html" %}
 {% block head_extra %}{% if running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block content %}
-<h3><a href="{{ url_for('tools_tab', name=target.name) }}">Tools</a> › ZAP plan</h3>
+<h3><a href="{{ url_for('scanners_tab', name=target.name) }}">Scanners</a> › ZAP</h3>
 <p class="muted">Builds an OWASP ZAP Automation Framework plan from the evidence already collected, for the selected
   tag (<b>{{ tag or 'no tag' }}</b>). The scope comes from <a href="{{ url_for('target_settings', name=target.name) }}">Settings
   and scope</a> only; technologies, exclusions and the login come from the evidence; the AI only answers questions in
@@ -42,13 +42,13 @@
 {% if approved %}
 <div class="okbox">Approved plan #{{ approved.id }} · {{ approved.approved_at }} by {{ approved.approved_by }} ·
   sha256 <code>{{ approved.sha256[:12] }}</code> ·
-  <a href="{{ url_for('tool_zap_download', name=target.name) }}">Download the approved YAML</a></div>
+  <a href="{{ url_for('scanner_zap_download', name=target.name) }}">Download the approved YAML</a></div>
 {% else %}
 <p class="muted">No approved plan for this tag yet: nothing can be downloaded.</p>
 {% endif %}
 
 {% if can_write and not problem %}
-<form method="post" class="inline" action="{{ url_for('tool_zap_generate', name=target.name) }}">
+<form method="post" class="inline" action="{{ url_for('scanner_zap_generate', name=target.name) }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <label>Login method <select name="auth">
     <option value="auto">auto: from the login in the capture (a CAPTCHA or MFA -> session)</option>
@@ -65,7 +65,7 @@
 {% for w in d.auth.warnings %}<div class="warnbox">Login: {{ w }}</div>{% endfor %}
 {% if d.notes %}<p class="muted small">Not used: {{ d.notes | join('; ') }}.</p>{% endif %}
 {% if can_write %}
-<form method="post" action="{{ url_for('tool_zap_approve', name=target.name) }}">
+<form method="post" action="{{ url_for('scanner_zap_approve', name=target.name) }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="config" value="{{ proposed.id }}">
   <input type="hidden" name="sha256" value="{{ proposed.sha256 }}">
@@ -97,7 +97,7 @@
   markers, and the technologies the evidence did not settle. Every value is checked against the offer; the answer is
   merged into the next proposal. The prompt carries URLs and page texts of the target: give it
   only to an AI the engagement allows.</p>
-{% if not problem %}<p><a href="{{ url_for('tool_zap', name=target.name, prompt='plan') }}#ai">Show the plan prompt</a></p>{% endif %}
+{% if not problem %}<p><a href="{{ url_for('scanner_zap', name=target.name, prompt='plan') }}#ai">Show the plan prompt</a></p>{% endif %}
 {% if prompt_error %}<div class="warnbox">{{ prompt_error }}</div>{% endif %}
 {% if prompt %}
 <div class="cmd"><pre id="zap-plan-prompt">{{ prompt }}</pre><button type="button" data-copy="#zap-plan-prompt">Copy</button></div>
@@ -108,7 +108,7 @@
   {{ plan_answer.summary }}</p>
 {% endif %}
 {% if can_write and not problem %}
-<form method="post" class="stack" action="{{ url_for('tool_zap_ai_plan', name=target.name) }}">
+<form method="post" class="stack" action="{{ url_for('scanner_zap_ai_plan', name=target.name) }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <label>Paste the AI's answer (the ```json block)<textarea name="answer" rows="5"></textarea></label>
   <p><button>Save the answer</button>
@@ -128,7 +128,7 @@
   {% if run_item %} · item: {{ run_item.status }}{% if run_item.message %} ({{ run_item.message }}){% endif %}{% endif %}
   {% if running %} · this page refreshes every 5 s{% endif %}</div>
 {% if running and can_write %}
-<form method="post" class="inline" action="{{ url_for('tool_zap_stop', name=target.name, job_id=run_job.id) }}">
+<form method="post" class="inline" action="{{ url_for('scanner_zap_stop', name=target.name, job_id=run_job.id) }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <button data-confirm="Stop the ZAP run? The container is stopped; the run is stored as failed.">Stop</button></form>
 {% endif %}
@@ -139,7 +139,7 @@
 <ul class="small">{% for c in run_checks %}<li><span class="status s-{{ 'pass' if c.ok else 'fail' }}">{{ 'ok' if c.ok else 'no' }}</span>
   {{ c.label }}: {{ c.detail }}</li>{% endfor %}</ul>
 {% if can_write and run_checks and run_checks | rejectattr('ok') | list | length == 0 %}
-<form method="post" class="stack" action="{{ url_for('tool_zap_run', name=target.name) }}" autocomplete="off">
+<form method="post" class="stack" action="{{ url_for('scanner_zap_run', name=target.name) }}" autocomplete="off">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   {% if run_kind == 'login' %}
   <label>Scan user (ZAP_USER) <input name="zap_user" autocomplete="off" required></label>
@@ -172,7 +172,7 @@
   alert is linked to the WSTG tests named in its WSTG tags. A ZAP alert is material for the judge, never a pass.</p>
 {% if can_write %}
 <details><summary>Import a report of a run outside this tool (ZAP run by hand with the downloaded YAML)</summary>
-<form method="post" enctype="multipart/form-data" class="inline" action="{{ url_for('tool_zap_report', name=target.name) }}">
+<form method="post" enctype="multipart/form-data" class="inline" action="{{ url_for('scanner_zap_report', name=target.name) }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="file" name="report" accept=".json,application/json"> <button>Import report</button></form>
 </details>
@@ -185,13 +185,13 @@
   {% if report.checked %}· login state: {{ report.logged_out }} of {{ report.checked }} checked responses logged out{% endif %}</p>
 {% for w in report.warnings %}<div class="warnbox">{{ w }}</div>{% endfor %}
 
-<p class="small"><a href="{{ url_for('tool_zap', name=target.name, prompt='alerts') }}#report">Show the alerts prompt</a>
+<p class="small"><a href="{{ url_for('scanner_zap', name=target.name, prompt='alerts') }}#report">Show the alerts prompt</a>
   (AI draft verdicts: they fill the AI column only; no verdict or filter is set from them)</p>
 {% if alerts_prompt %}
 <div class="cmd"><pre id="zap-alerts-prompt">{{ alerts_prompt }}</pre><button type="button" data-copy="#zap-alerts-prompt">Copy</button></div>
 {% endif %}
 {% if can_write %}
-<form method="post" class="stack" action="{{ url_for('tool_zap_ai_alerts', name=target.name) }}">
+<form method="post" class="stack" action="{{ url_for('scanner_zap_ai_alerts', name=target.name) }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <label>Paste the AI's alert answer<textarea name="answer" rows="3"></textarea></label>
   <p><button>Save as draft</button></p>
@@ -210,7 +210,7 @@
     <td>{% for w in a.wstg %}<a href="{{ url_for('wstg_page', name=target.name, test_id=w) }}">{{ w }}</a> {% endfor %}</td>
     <td>{% if a.ai_verdict %}{{ a.ai_verdict }}<br><span class="muted">{{ a.ai_reason }}</span>{% endif %}</td>
     <td>{% if can_write %}
-      <form method="post" class="inline" action="{{ url_for('tool_zap_alert', name=target.name, alert_id=a.id) }}">
+      <form method="post" class="inline" action="{{ url_for('scanner_zap_alert', name=target.name, alert_id=a.id) }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <select name="verdict" data-autosubmit aria-label="Verdict of alert {{ a.id }}">
           {% for v in verdicts %}<option value="{{ v }}" {{ 'selected' if a.verdict == v }}>{{ v }}</option>{% endfor %}
@@ -218,7 +218,7 @@
       {% else %}{{ a.verdict }}{% endif %}</td>
     <td>{% if can_write and a.verdict == 'false-positive' %}
       <details><summary>Make filter</summary>
-      <form method="post" class="stack" action="{{ url_for('tool_zap_filter', name=target.name) }}">
+      <form method="post" class="stack" action="{{ url_for('scanner_zap_filter', name=target.name) }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="alert" value="{{ a.id }}">
         <input type="hidden" name="rule_id" value="{{ a.rule_id }}">
@@ -245,7 +245,7 @@
     <td>{{ f.hits }}</td><td>{{ f.review_by }}</td>
     <td>{% if not f.active %}<span class="status s-none">disabled</span>{% elif f.expired %}<span class="status s-fail">review overdue</span>{% else %}<span class="status s-pass">in plan</span>{% endif %}</td>
     <td>{% if can_write %}
-      <form method="post" class="inline" action="{{ url_for('tool_zap_filter_edit', name=target.name, filter_id=f.id) }}">
+      <form method="post" class="inline" action="{{ url_for('scanner_zap_filter_edit', name=target.name, filter_id=f.id) }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input name="review_by" placeholder="YYYY-MM-DD" size="10"> <button name="action" value="review">Set review date</button>
         {% if f.active %}<button name="action" value="disable">Disable</button>{% endif %}</form>{% endif %}</td></tr>

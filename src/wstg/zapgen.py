@@ -1,6 +1,6 @@
 """ZAP Automation Framework plan built from the collected evidence.
 
-`wstg zap-gen TARGET` (or Tools tab > ZAP plan) fills a ZAP Automation Framework template
+`wstg zap-gen TARGET` (or Scanners tab > ZAP) fills a ZAP Automation Framework template
 (WSTG_ZAP_TEMPLATE, default catalog/zap/full-auth.yaml.j2, a Jinja template) from what the tool already
 knows about the target, for the selected tag:
 

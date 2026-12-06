@@ -613,7 +613,7 @@ def cmd_zap_run(args) -> int:
         raise config.ConfigError(str(e)) from None
     print(f"{t.name}: ZAP run queued as job {job} ({r.cfg.zap_image})")
     if not args.run:
-        print("the worker starts it (`uv run wstg worker`); the Tools tab > ZAP plan shows its log")
+        print("the worker starts it (`uv run wstg worker`); the Scanners tab > ZAP shows its log")
         return 0
     if r.claim(job) is None:
         print(f"job {job} was taken by the worker")

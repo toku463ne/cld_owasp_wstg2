@@ -37,7 +37,7 @@ def test_importers_are_followed_but_not_through_web_and_cli():
 
 
 def test_a_page_template_selects_the_tests_of_its_routes():
-    sel = tc.select(["src/wstg/templates/tool_zap.html"])[0]
+    sel = tc.select(["src/wstg/templates/scanner_zap.html"])[0]
     assert "test_zap.py" in sel and "test_inject.py" not in sel and len(sel) <= 3
     shared = tc.select(["src/wstg/templates/base.html"])[0]
     assert "test_zap.py" in shared and len(shared) > 10
@@ -49,4 +49,4 @@ def test_catalog_change_selects_catalog_tests():
 
 def test_route_marks_drop_section_prefixes():
     marks = tc.route_marks("web_zap")
-    assert {"/tools/zap", "/tools/zap/generate"} <= marks and "/tools" not in marks
+    assert {"/scanners/zap", "/scanners/zap/generate"} <= marks and "/scanners" not in marks

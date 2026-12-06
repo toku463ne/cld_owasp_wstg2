@@ -591,7 +591,13 @@ def web(world):
 
 def test_web_flow(world, web):
     admin, guest = web
-    base = "/t/www.example.com/tools/zap"
+    base = "/t/www.example.com/scanners/zap"
+    assert "Scanners</a>" in admin.get("/t/www.example.com/").get_data(as_text=True)
+    tab = admin.get("/t/www.example.com/scanners").get_data(as_text=True)
+    assert 'href="/t/www.example.com/scanners/zap"' in tab and "Nuclei" in tab
+    assert "ZAP plan" not in admin.get("/t/www.example.com/tools").get_data(as_text=True)
+    old = admin.get("/t/www.example.com/tools/zap?prompt=plan")
+    assert old.status_code == 301 and old.headers["Location"].endswith("/scanners/zap?prompt=plan")
     assert admin.get(base).status_code == 200
     assert admin.get(base + "/approved.yaml").status_code == 302              # nothing approved yet
     tok = csrf_of(guest)
