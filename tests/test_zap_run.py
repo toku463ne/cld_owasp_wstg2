@@ -398,6 +398,7 @@ def test_session_run_page_shows_the_capture_not_the_value(world, fake_docker):
     login(admin, "admin", ADMIN_PW)
     session_world(world)
     page = admin.get("/t/www.example.com/tools/zap").get_data(as_text=True)
+    assert "Next step:" in page and "Browser capture</a>" in page and "From the latest browser capture" in page
     assert 'name="zap_cookie"' in page and "role <b>user</b>" in page and 'name="zap_pass"' not in page
     assert SESSION_VALUE not in page and CSRF_VALUE not in page
     admin.post("/t/www.example.com/tools/zap/run", data={"csrf": csrf_of(admin), "agree": "1",

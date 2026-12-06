@@ -614,6 +614,7 @@ def login_plan(store: evmod.Store, t: tmod.Target, base_url: str, include: list[
                                         "account and generate again with the login method 'auto'")
             if mfa or cap or cap_urls:
                 plan["method"] = "session"        # nobody but a person gets through: hand ZAP a person's session
+                plan["warnings"] = _session_warnings(plan["warnings"])
             elif csrf:
                 plan["method"] = "browser"
 
@@ -798,6 +799,15 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+_LOGIN_BODY_WARNINGS = ("no user-name field", "CSRF-like field", "query string", "neither a form nor JSON",
+                        "no login request")
+
+
+def _session_warnings(warnings: list[str]) -> list[str]:
+    """With a person's session ZAP sends no login request: warnings about the login body do not apply."""
+    return [w for w in warnings if not any(k in w for k in _LOGIN_BODY_WARNINGS)]
+
+
 def apply_auth_mode(draft: dict, mode: str) -> dict:
     """The login method an admin chose: auto (what the evidence suggests), session (a person's
     session cookie given at run time) or none (scan without logging in)."""
@@ -807,7 +817,7 @@ def apply_auth_mode(draft: dict, mode: str) -> dict:
     a["mode"] = mode
     if mode == "session" and a["method"] != "session":
         a["method"] = "session"
-        a["warnings"] = [w for w in a["warnings"] if "CAPTCHA" not in w and "second factor" not in w]
+        a["warnings"] = [w for w in _session_warnings(a["warnings"]) if "CAPTCHA" not in w and "second factor" not in w]
         a["warnings"].append("login method 'session' chosen: ZAP gets the session of a person's login ("
                              + SESSION_HINT + ")")
     elif mode == "none" and a["method"] != "none":

@@ -11,6 +11,33 @@
 
 {% if problem %}<div class="warnbox">Cannot build a plan: {{ problem }}.</div>{% endif %}
 
+{% if not problem %}
+<div class="okbox"><b>Next step:</b>
+{% if running %}
+  ZAP is running (job {{ run_job.id }}): follow its log in <a href="#run">5. Run ZAP</a>; Stop is there too.
+{% elif proposed %}
+  read proposal #{{ proposed.id }} below (warnings, then the plan), and if it is right press
+  <b>Approve this proposal</b> just under the warnings.{% if approved %} It replaces the approved plan #{{ approved.id }}.{% endif %}
+  To change the login method, choose it and generate again.
+{% elif approved %}
+  {% if run_kind == 'session' %}
+  the plan scans with <b>a person's session</b>.
+  1) Log in to {{ target.name }} in <a href="{{ url_for('tool_capture', name=target.name) }}">Tools &gt; Browser capture</a>
+  (pass the CAPTCHA yourself, browse a few logged-in pages, do <b>not</b> log out, then Stop and save).
+  2) Come back and start it in <a href="#run">5. Run ZAP</a> with "From the latest browser capture", soon after,
+  while the session is still valid.
+  {% elif run_kind == 'login' %}
+  start it in <a href="#run">5. Run ZAP</a> with the scan user's name and password, or download the YAML and run ZAP yourself.
+  {% else %}
+  start it in <a href="#run">5. Run ZAP</a> (no login), or download the YAML and run ZAP yourself.
+  {% endif %}
+  {% if report %}The latest report is in <a href="#report">3. ZAP report</a>.{% endif %}
+{% else %}
+  choose the login method and press <b>Generate a proposal from the evidence</b>.
+{% endif %}
+</div>
+{% endif %}
+
 <h4 id="plan">1. Plan</h4>
 {% if approved %}
 <div class="okbox">Approved plan #{{ approved.id }} · {{ approved.approved_at }} by {{ approved.approved_by }} ·
@@ -37,8 +64,16 @@
   <code>{{ proposed.sha256[:12] }}</code></p>
 {% for w in d.auth.warnings %}<div class="warnbox">Login: {{ w }}</div>{% endfor %}
 {% if d.notes %}<p class="muted small">Not used: {{ d.notes | join('; ') }}.</p>{% endif %}
+{% if can_write %}
+<form method="post" action="{{ url_for('tool_zap_approve', name=target.name) }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="config" value="{{ proposed.id }}">
+  <input type="hidden" name="sha256" value="{{ proposed.sha256 }}">
+  <button data-confirm="Approve proposal #{{ proposed.id }}? It replaces the approved plan of this tag and can then be downloaded.">Approve this proposal</button>
+</form>
+{% endif %}
 
-<h5>The plan to approve</h5>
+<h5>The plan to approve (login: {{ {'session': "a person's session cookie, given at run time", 'none': 'none'}.get(d.auth.method, 'ZAP logs in, ' ~ d.auth.method) }})</h5>
 <pre class="small" style="max-height: 40em; overflow: auto">{{ proposed.yaml }}</pre>
 
 {% if diff_label %}
@@ -55,14 +90,6 @@
 </table>
 </details>
 
-{% if can_write %}
-<form method="post" action="{{ url_for('tool_zap_approve', name=target.name) }}">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <input type="hidden" name="config" value="{{ proposed.id }}">
-  <input type="hidden" name="sha256" value="{{ proposed.sha256 }}">
-  <button data-confirm="Approve proposal #{{ proposed.id }}? It replaces the approved plan of this tag and can then be downloaded.">Approve this proposal</button>
-</form>
-{% endif %}
 {% endif %}
 
 <h4 id="ai">2. AI decisions (optional)</h4>

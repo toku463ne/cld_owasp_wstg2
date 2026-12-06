@@ -279,6 +279,9 @@ def test_session_plan_puts_the_cookie_on_by_replacer(world):
     assert all("user" not in (j.get("parameters") or {}) for j in doc["jobs"])
     p = zapgen.generate(world["cfg"], world["db"], world["store"], world["t"], "admin")
     doc = yaml.safe_load(zapgen.render(p["plan"]["draft"], zapgen.DEFAULT_TEMPLATE.read_text()))
+    text = zapgen.render(p["plan"]["draft"], zapgen.DEFAULT_TEMPLATE.read_text())
+    assert text.splitlines()[0] == "# ZAP Automation Framework: full scan (a person's session)"
+    assert not any("user-name field" in w for w in p["plan"]["draft"]["auth"]["warnings"])
     rep = doc["jobs"][0]
     assert rep["type"] == "replacer"
     assert rep["rules"][0]["replacementString"] == "${ZAP_SESSION_COOKIE}"
@@ -598,7 +601,8 @@ def test_web_flow(world, web):
     assert admin.post(base + "/generate", data={"csrf": tok}).status_code == 302
     prop = zapgen.current(world["db"], world["t"], "proposed")
     page = admin.get(base).get_data(as_text=True)
-    assert f"Proposal #{prop['id']}" in page and "The plan to approve" in page
+    assert f"Proposal #{prop['id']}" in page and "The plan to approve" in page and "Next step:" in page
+    assert page.index("Approve this proposal</button>") < page.index("The plan to approve")
     assert "https://www.example.com/" in page and "Changes from the plan" not in page   # the whole plan, no diff
     assert guest.post(base + "/approve", data={"csrf": csrf_of(guest), "config": prop["id"],
                                                "sha256": prop["sha256"]}).status_code == 403
