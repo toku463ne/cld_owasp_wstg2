@@ -26,6 +26,53 @@ Last updated: 2026-12-06
 | T4b | Origin-direct run (around the WAF/CDN) | **Done** | `resolve.py` seam (`WSTG_RESOLVE`), `tags.origin` + scope `origin_ips`, `wstg tag-origin`, shown on the Tags page and in Compare |
 | Z1 | ZAP alongside the tool: plan from evidence, approval, report import | **Done** (stages a-c) | `zapgen.py`, `zap_ai.py`, `zap_report.py`, Tools > ZAP plan, `wstg zap-*`, migration 0022 |
 | Z2 | ZAP run from the tool (docker, worker job) | **Done** (to be checked on Kali with the real image) | `zap_run.py`, `wstg zap-run`, Run section, migration 0023, setup pulls the image |
+| S1 | Scanners tab: ZAP moved out of Tools, shared scanner parts | **Next** | see "Scanners tab" below |
+| S2 | Nuclei: plan -> approval -> run, results linked to WSTG | Planned | |
+| S3 | Arjun: hidden-parameter discovery as automatic evidence | Planned | |
+| S4 | Interactsh (plan A, HTTP only) on the Kali host | Planned (waits for the owner's proxy/DNS/cert) | |
+
+### Scanners tab: Nuclei, Arjun, Interactsh (owner request, 2026-12-06): planned
+The owner wants Nuclei, Arjun and Interactsh run and collected by the tool. The Tools tab
+stays for the tools that move a WSTG test forward; outside scanners get their own tab.
+
+Decisions (owner, 2026-12-06):
+1. A new main-page tab **Scanners**: WSTG index / Findings / Manual evidence / Automatic
+   evidence / Tools / **Scanners** / Compare.
+2. **ZAP moves** from Tools to Scanners (URLs, links on the WSTG index/page, CLAUDE.md).
+3. **Arjun** is not a Scanners page: it is automatic evidence (Active probes tier, heavy, out
+   of light mode) whose parameter list the existing probes read through `{ev:ID}` (inject,
+   ssrf, forge, ...), so it feeds the WSTG flow.
+4. **Interactsh** server is self-hosted, never a public server (oast.fun etc.). The owner
+   chose to put `interactsh-server` on the Kali host, reached through the organisation's
+   reverse proxy (openresty). **Plan A first: HTTP/HTTPS interactions only** - a wildcard A
+   record `*.<oob domain>` at the usual DNS provider points at the proxy, the proxy
+   terminates TLS with a wildcard certificate and forwards those host names (Host header
+   kept) to the server's HTTP port on Kali; DNS interactions are not seen (the provider
+   answers them). Plan B (NS delegation + DNS forwarded too) is out for now: it has open
+   issues on the owner's side. Expose nothing but the interactsh HTTP port to the proxy; the
+   web app (8083) and SSH stay unreachable from it. Server URL and token in the config
+   (token in a file outside the repo, never in argv/logs/evidence).
+5. **Nuclei** follows the ZAP pattern: plan (template tags, severities, rate limit, targets
+   from the scope record only) -> diff/approval with sha256 -> agreement -> scope check (at
+   queue time and again in the worker) -> docker or binary run as a worker job -> results
+   stored as evidence and linked to WSTG; a scanner hit is material for the judge, never a
+   pass. Templates that may change state or are heavy are left out unless approved.
+
+Order (each step committed on its own, PLAN updated with it):
+- **S1** Scanners tab; move ZAP (`/t/<name>/tools/zap` -> `/t/<name>/scanners/zap`, keep a
+  redirect from the old URL); extract what Nuclei will share from `zapgen`/`zap_run`/
+  `zap_report` (plan approval + sha256, docker job with log tail/stop/timeout, credentials
+  hand-over, report import -> WSTG links, alert filters) without changing ZAP behaviour.
+- **S2** Nuclei (needs the template-to-WSTG mapping table in `catalog/`, like `catalog/zap/`).
+- **S3** Arjun evidence + the probes reading its parameter list.
+- **S4** Interactsh plan A: setup-kali step (server in docker on a dedicated port, token
+  generated, firewall limited to the proxy), `deploy/openresty/interactsh.conf.template`
+  for the network team, a check command (wildcard name resolves, a test interaction comes
+  back), interactions list on Scanners, and the OOB payloads of the existing probes (blind
+  SSRF/XXE, which stay manual today) and Nuclei using it.
+
+Waiting on the owner for S4: the OOB domain, the proxy's public address, the wildcard
+certificate.
 
 ### ZAP run from the tool (owner request, 2026-12-06): Z2 delivered
 Stage (d) of the ZAP work: the approved plan runs as a worker job in docker.
