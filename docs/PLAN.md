@@ -89,6 +89,15 @@ S1 delivered (2026-12-06):
   sha256, approve, hash-checked read) and the report import -> WSTG links / filters are still
   ZAP-specific; generalise them (a `scanner` column or a shared table, new migration) when
   Nuclei's plan is built.
+- Fix after the first real run (killed with exit code 137 after the passive-scan wait, reported
+  only as "no JSON report"): the container runs without `--rm`, so after it exits
+  `docker inspect` tells whether its memory limit killed it (`RunResult.oom`), then
+  `docker rm -f` removes it (also before a start and in `recover`); the item says "out of
+  memory ... raise WSTG_ZAP_MEMORY" or "killed with SIGKILL from outside (host OOM?)". The JVM
+  heap is 60 % of the limit (was 75 %): the spiderAjax browser runs in the same container. The
+  kernel log of that run showed a memcg OOM with java at 1.6 GB resident and Firefox content
+  processes holding the rest, so the template also sets spiderAjax `numberOfBrowsers: 2` (ZAP's
+  default is one per CPU core); 8g is the advice for a large site.
 
 ### ZAP run from the tool (owner request, 2026-12-06): Z2 delivered
 Stage (d) of the ZAP work: the approved plan runs as a worker job in docker.

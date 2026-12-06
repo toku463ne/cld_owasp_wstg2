@@ -79,8 +79,39 @@ def docker(*args: str) -> None:
         pass
 
 
+def docker_out(*args: str) -> str | None:
+    """stdout of a docker command; None when it failed."""
+    exe = shutil.which(DOCKER) or DOCKER
+    try:
+        r = subprocess.run([exe, *args], capture_output=True, text=True, timeout=60, env=docker_env())
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
 def stop_container(scanner: str, job_id: int) -> None:
     docker("stop", "--time", str(STOP_GRACE), container_name(scanner, job_id))
+
+
+def remove_container(scanner: str, job_id: int) -> None:
+    docker("rm", "-f", container_name(scanner, job_id))
+
+
+def oom_killed(scanner: str, job_id: int) -> bool:
+    """Whether the kernel killed the (exited, not yet removed) container for going over its memory limit."""
+    out = docker_out("inspect", "--format", "{{.State.OOMKilled}}", container_name(scanner, job_id))
+    return (out or "").strip().lower() == "true"
+
+
+def exit_reason(res: "RunResult", memory: str, setting: str) -> str:
+    """Why a run that ended on its own failed, from its exit code ("" when nothing is known)."""
+    if res.oom:
+        return (f"out of memory: the container went over its {memory} limit and was killed (exit code "
+                f"{res.exit_code}); raise {setting} (e.g. 8g, if the host has the RAM) or scan less in one run")
+    if res.exit_code == 137:
+        return ("killed with SIGKILL (exit code 137) from outside the container - most often the host ran out "
+                "of memory; check `journalctl -k | grep -i oom` and the host's free memory")
+    return ""
 
 
 def add_host_args(add_host: tuple[str, str]) -> list[str]:
@@ -193,19 +224,22 @@ class RunResult:
     cancelled: bool            # stopped by a tester
     started_at: str
     duration_s: float
+    oom: bool = False          # killed by the container's memory limit
 
 
 def run_container(runner, scanner: str, job_id: int, argv: list[str], *, cwd: Path, log: Path,
                   secret_env: dict[str, str], secrets: list[str], timeout: int) -> RunResult:
     """Run `docker run ...` (argv[0] == "docker") for a job: the secret values ride in the docker
     client's environment only; the output goes to `log` with them masked. Stop/cancel and the
-    time limit stop the container (docker stop, then kill)."""
+    time limit stop the container (docker stop, then kill). The container is run without --rm so
+    that, once it exited, whether the memory limit killed it can be read; it is removed then."""
     env = docker_env()
     exe = shutil.which(DOCKER, path=env["PATH"])
     if not exe:
         raise ScanJobError("docker is not installed")
     log.parent.mkdir(mode=0o700, exist_ok=True)
     log.write_text("")
+    remove_container(scanner, job_id)          # a leftover of a crashed worker would block the name
     env.update(secret_env)
     started, t0 = dbmod.utcnow(), time.monotonic()
     message, cancelled, exit_code = "", False, None
@@ -237,7 +271,9 @@ def run_container(runner, scanner: str, job_id: int, argv: list[str], *, cwd: Pa
             docker("kill", container_name(scanner, job_id))
             proc.kill()
     pump.join(timeout=10)
-    return RunResult(exit_code, message, cancelled, started, round(time.monotonic() - t0, 1))
+    oom = not message and exit_code not in (0, None) and oom_killed(scanner, job_id)
+    remove_container(scanner, job_id)
+    return RunResult(exit_code, message, cancelled, started, round(time.monotonic() - t0, 1), oom)
 
 
 def run_single(runner, job_id: int, scanner: str, body) -> str:

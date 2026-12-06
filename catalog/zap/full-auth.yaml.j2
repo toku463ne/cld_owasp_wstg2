@@ -141,6 +141,8 @@ jobs:
 <% endif %>
       maxDuration: 10
       browserId: "firefox-headless"
+      numberOfBrowsers: 2              # ZAP's default is one per CPU core; each Firefox takes RAM
+                                       # inside the container's memory limit (WSTG_ZAP_MEMORY)
 
   # 4. Let passive scan finish
   - type: passiveScan-wait

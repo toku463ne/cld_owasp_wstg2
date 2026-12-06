@@ -1,6 +1,6 @@
 """Run the approved ZAP plan as a worker job, in docker (`wstg zap-run`, Scanners > ZAP > Run).
 
-    docker run --rm --name wstg-zap-<job> --memory M --memory-swap M --user UID:GID
+    docker run --name wstg-zap-<job> --memory M --memory-swap M --user UID:GID
         -v <temp version folder>:/zap/wrk:rw -e HOME=/zap/wrk/.home -e ZAP_USER -e ZAP_PASS
         [--add-host <fqdn>:<origin ip>] [--add-host host.docker.internal:host-gateway]
         <WSTG_ZAP_IMAGE> zap.sh -cmd -autorun /zap/wrk/plan.yaml [-config network.connection.httpProxy...]
@@ -49,7 +49,8 @@ EVIDENCE_ID = zap_report.EVIDENCE_ID
 SCANNER = "zap"            # jobs.mode, container wstg-zap-<job>, log _zap-run/, secrets zap-<job>.json
 DOCKER = scanjob.DOCKER
 WORKDIR = "/zap/wrk"
-HEAP_SHARE = 0.75          # JVM heap as a share of the container memory limit
+HEAP_SHARE = 0.6           # JVM heap as a share of the container memory limit (the rest: the JVM's own
+                           # memory and the spiderAjax browser, which run in the same container)
 
 
 class ZapRunError(scanjob.ScanJobError):
@@ -304,7 +305,7 @@ def proxy_args(proxy: str) -> tuple[list[str], list[str]]:
 def build_argv(cfg: Config, job_id: int, workdir: Path, add_host: tuple[str, str], *,
                kind: str) -> list[str]:
     d_proxy, z_proxy = proxy_args(cfg.http_proxy)
-    argv = [DOCKER, "run", "--rm", "--name", container_name(job_id),
+    argv = [DOCKER, "run", "--name", container_name(job_id),
             "--memory", cfg.zap_memory, "--memory-swap", cfg.zap_memory,
             "--user", f"{os.getuid()}:{os.getgid()}",
             "-v", f"{workdir}:{WORKDIR}:rw", "-e", f"HOME={WORKDIR}/.home"]
@@ -400,7 +401,8 @@ def _run(runner, job: dict, t: tmod.Target, creds: dict | None):
         except zap_report.ZapReportError as e:
             message = message or f"the JSON report cannot be read: {e}"
     elif not message:
-        message = f"no JSON report in {WORKDIR}/reports (exit code {exit_code}); check the plan's report job"
+        message = scanjob.exit_reason(res, cfg.zap_memory, "WSTG_ZAP_MEMORY") or \
+            f"no JSON report in {WORKDIR}/reports (exit code {exit_code}); check the plan's report job"
     status = "failed" if message else "complete"
     items = [evmod.Item("text", "zap.log", "", 0, caption="ZAP log", mime="text/plain"),
              evmod.Item("text", "plan.yaml", "", 0, caption="plan run (approved)", mime="text/plain")]
@@ -429,6 +431,7 @@ def recover_containers(db: dbmod.Database, job_ids: list[int]) -> None:
         row = db.one("SELECT mode FROM jobs WHERE id = ?", (jid,))
         if row and row["mode"] == "zap":
             stop_container(jid)
+            scanjob.remove_container(SCANNER, jid)
             drop_credentials(jid)
 
 

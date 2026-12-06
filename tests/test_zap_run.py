@@ -36,6 +36,11 @@ if args[0] == "image":
 if args[0] in ("stop", "kill"):
     (here / "stopped").write_text(args[0])
     sys.exit(0)
+if args[0] == "rm":
+    sys.exit(0)
+if args[0] == "inspect":
+    print("true" if conf.get("mode") == "oom" else "false")
+    sys.exit(0)
 if args[0] == "run":
     work = pathlib.Path(args[args.index("-v") + 1].split(":")[0])
     print("ZAP starting; user", os.environ.get("ZAP_USER"), "password", os.environ.get("ZAP_PASS"),
@@ -56,6 +61,8 @@ if args[0] == "run":
     if mode == "noreport":
         print("Job report failed", flush=True)
         sys.exit(1)
+    if mode in ("oom", "killed"):
+        sys.exit(137)
 sys.exit(2)
 '''
 
@@ -116,7 +123,7 @@ def test_argv_carries_no_secret_and_limits_memory(world):
     argv = zap_run.build_argv(cfg, 7, world["cfg"].evidence_root / "w", ("www.example.com", "203.0.113.10"),
                               kind="login")
     s = " ".join(argv)
-    assert argv[:4] == ["docker", "run", "--rm", "--name"] and "wstg-zap-7" in argv
+    assert argv[:3] == ["docker", "run", "--name"] and "--rm" not in argv and "wstg-zap-7" in argv
     assert "--memory 4g --memory-swap 4g" in s
     assert "-e ZAP_USER -e ZAP_PASS" in s and "ZAP_PASS=" not in s and "ZAP_SESSION_COOKIE" not in s
     sess = zap_run.build_argv(cfg, 7, world["cfg"].evidence_root / "w", ("", ""), kind="session")
@@ -127,7 +134,7 @@ def test_argv_carries_no_secret_and_limits_memory(world):
     assert "network.connection.httpProxy.port=8080" in s
     assert argv[argv.index("zap.sh") - 1] == cfg.zap_image
     assert argv[argv.index("zap.sh"):argv.index("zap.sh") + 4] == ["zap.sh", "-cmd", "-autorun", "/zap/wrk/plan.yaml"]
-    assert zap_run._heap("4g") == "-Xmx3072m"
+    assert zap_run._heap("4g") == "-Xmx2457m"
 
 
 def test_proxy_with_credentials_is_refused():
@@ -252,6 +259,20 @@ def test_timeout_and_missing_report_fail(world, fake_docker):
     item = rmod.job_items(world["db"], job)[0]
     assert item["status"] == "failed" and "no JSON report" in item["message"]
     assert world["store"].load(world["t"].name, "zap-report") is None
+
+
+@pytest.mark.parametrize("mode,words", [("oom", "out of memory: the container went over its 4g limit"),
+                                        ("killed", "killed with SIGKILL (exit code 137)")])
+def test_killed_run_says_why_and_removes_the_container(world, fake_docker, mode, words):
+    approve(world, login=False)
+    fake_docker.set(mode=mode)
+    job = zap_run.enqueue(world["cfg"], world["db"], catmod.load(), world["t"], "admin", agree=True)
+    run_now(runner(world), job)
+    item = rmod.job_items(world["db"], job)[0]
+    assert item["status"] == "failed" and words in item["message"] and item["exit_code"] == 137
+    calls = [c["argv"] for c in fake_docker.calls()]
+    assert any(a[0] == "inspect" for a in calls)
+    assert calls[-1][:2] == ["rm", "-f"] and f"wstg-zap-{job}" in calls[-1]
 
 
 def test_worker_checks_again_before_it_starts(world, fake_docker):

@@ -60,7 +60,9 @@ repository. Explicit environment variables win over the file.
     WSTG_ZAP_IMAGE          docker image `wstg zap-run` starts, pinned to a tag or digest
                             (default zaproxy/zap-stable:2.17.1; setup-kali.sh pulls it)
     WSTG_ZAP_TIMEOUT        seconds a ZAP run may take before it is stopped (default 21600 = 6 h)
-    WSTG_ZAP_MEMORY         memory limit of the ZAP container, docker syntax (default 4g)
+    WSTG_ZAP_MEMORY         memory limit of the ZAP container, docker syntax (default 4g); the JVM
+                            heap gets 60 %, the rest the JVM itself and the spiderAjax browser.
+                            A run killed with "out of memory" needs more (e.g. 8g)
     WSTG_VERTEX_TIMEOUT     seconds to wait for one Vertex request before giving up, so a stalled
                             upload fails instead of hanging (default 180)
 """
