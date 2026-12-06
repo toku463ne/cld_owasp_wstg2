@@ -126,6 +126,11 @@ records nothing, and Stop was ignored there): the role table shows each profile 
 (from the capture log: warm-up opened / recorded browser launched); Stop or Discard during the
 warm-up closes the warm-up window and ends with nothing stored (`warm_up_profile` returns False);
 the warm-up Chrome's output goes to `<profile>/wstg-chrome.log`, not the capture log.
+Then closing the warm-up window did not start the recording: a Chrome signed in to Google keeps
+running in the background after its last window closes. The page now has a "Warm-up done - start
+recording" button (a `proceed` file next to the stop file, `capture_run.wait_for_warm_up_end`):
+the warm-up Chrome is ended with SIGTERM (cookies saved, profile released), the profile is marked
+warmed, and the recorded browser opens.
 
 S3 delivered (2026-12-06):
 - Evidence `hidden-params` (catalog/evidence/info.yaml): level active, heavy, not mutating (GET

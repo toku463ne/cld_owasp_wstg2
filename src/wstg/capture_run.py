@@ -84,6 +84,7 @@ def status(cfg: Config, t: tmod.Target) -> dict | None:
                                         "A browser window has opened"))
     st["recording"] = st["running"] and recording
     st["warming"] = st["running"] and "for warm-up" in text and not recording
+    st["proceed_request"] = st["warming"] and (d / PROCEED).is_file()
     st["elapsed"] = int(time.time() - st.get("started_ts", time.time()))
     return st
 
@@ -180,6 +181,7 @@ def start(cfg: Config, t: tmod.Target, *, role: str, url: str, actor: str, cdp: 
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
     stop = d / "stop"
     stop.unlink(missing_ok=True)
+    (d / PROCEED).unlink(missing_ok=True)
     log = d / "capture.log"
     env = display_env(cfg)
     with open(log, "w") as fh:
@@ -203,6 +205,34 @@ def request_stop(cfg: Config, t: tmod.Target, how: str) -> None:
     if not cur or not cur["running"]:
         raise CaptureRunError("no capture is running")
     (folder(cfg, t) / "stop").write_text(how)
+
+
+PROCEED = "proceed"                       # file next to the stop file: the warm-up is done
+
+
+def request_proceed(cfg: Config, t: tmod.Target) -> None:
+    """End the warm-up and start recording (the warm-up Chrome may outlive its closed window)."""
+    cur = status(cfg, t)
+    if not cur or not cur["running"]:
+        raise CaptureRunError("no capture is running")
+    if not cur.get("warming"):
+        raise CaptureRunError("the capture is not in its warm-up")
+    (folder(cfg, t) / PROCEED).write_text("proceed")
+
+
+def wait_for_warm_up_end(stop: Path, poll: float = 1.0):
+    """A `wait` for capture.warm_up_profile: "proceed" when the tester pressed Warm-up done,
+    "stop" when Stop or Discard was pressed."""
+    proceed = stop.with_name(PROCEED)
+
+    def wait() -> str:
+        while True:
+            if stop.is_file():
+                return "stop"
+            if proceed.is_file():
+                return "proceed"
+            time.sleep(poll)
+    return wait
 
 
 def kill(cfg: Config, t: tmod.Target) -> None:

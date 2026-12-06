@@ -44,15 +44,17 @@
   </ul></div>
 
 {% if st and st.running %}
-{% if st.warming %}<div class="warnbox"><b>WARM-UP &mdash; NOT RECORDING.</b> What you do in this window is not
-  captured. Sign in to Google and the target, then <b>close the warm-up window</b>; recording starts in a new
-  window, and this box turns green.</div>
+{% if st.warming and st.proceed_request %}<div class="warnbox"><b>Warm-up done &mdash; starting the recording.</b> The
+  warm-up Chrome is closing; the recorded window opens in a moment and this box turns green.</div>
+{% elif st.warming %}<div class="warnbox"><b>WARM-UP &mdash; NOT RECORDING.</b> What you do in this window is not
+  captured. Sign in to Google and the target, then press <b>Warm-up done &mdash; start recording</b> below (or close
+  every window of that Chrome); recording starts in a new window, and this box turns green.</div>
 {% elif st.recording and not st.stop_request %}<div class="okbox"><b>RECORDING.</b> Walk the target in the browser window, then press
   Stop and save.</div>{% endif %}
 <div class="okbox"><b>Capture running</b> · role <code>{{ st.role or 'session' }}</code> · started {{ st.started }} by {{ st.actor }}
   ({{ st.elapsed // 60 }} min {{ st.elapsed % 60 }} s) · display {{ st.display }} · this page refreshes every 5 s
   {% if st.warming and not st.stop_request %}<br><b>Warm-up: nothing is recorded yet.</b> Sign in to Google and the target
-    in the warm-up window, then <b>close that window</b>; recording starts in a new window. Stop or Discard now ends the
+    in the warm-up window, then press <b>Warm-up done</b>; recording starts in a new window. Stop or Discard now ends the
     capture without recording anything.
   {% elif st.stop_request %}<br><b>Stop requested ({{ st.stop_request }})</b>: {% if st.warming %}the warm-up window is
     closing; nothing is recorded{% else %}the browser is closing and the capture is being
@@ -60,6 +62,9 @@
 {% if can_write %}
 <form method="post" class="inline" action="{{ url_for('tool_capture_stop', name=target.name) }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if st.warming and not st.stop_request and not st.proceed_request %}
+  <button name="how" value="proceed"><b>Warm-up done &mdash; start recording</b></button>
+  {% endif %}
   {% if not st.stop_request %}
   <button name="how" value="save">Stop and save</button>
   <button name="how" value="discard" data-confirm="Discard this capture? Nothing will be stored.">Discard</button>
@@ -90,7 +95,7 @@
     command line for it, or use the closest role above. One capture per role of the main walk.</p>
   <p class="muted small">Opens an <b>ordinary Chrome</b> on the tool's host and records it; the profile is kept per
     target and role. The first time for a role it opens once <b>without recording</b> to warm up: sign in to Google
-    and the target, browse a little, then close that window and recording begins.</p>
+    and the target, browse a little, then press <b>Warm-up done &mdash; start recording</b> and recording begins.</p>
   <details class="small">
     <summary>How the capture works</summary>
     <p>The browser is an ordinary Chrome (no automation flags), so logins behind reCAPTCHA / bot checks usually go
@@ -111,7 +116,8 @@
       <ol>
         <li>A Chrome window opens with <b>no recording</b>. Sign in to Google, browse a little, then <b>log in to the
           target</b> there. Do not log out.</li>
-        <li><b>Close that window.</b> Recording starts in a new window with the same profile, already logged in.</li>
+        <li>Press <b>Warm-up done &mdash; start recording</b>. Recording starts in a new window with the same
+          profile, already logged in.</li>
         <li>Walk the target, then press <b>Stop and save</b>.</li>
       </ol>
       <p>The login request itself is then not in the HAR: tests that read it (credentials sent over an encrypted

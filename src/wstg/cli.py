@@ -450,7 +450,7 @@ def cmd_capture(args) -> int:
             wait = None
             if args.stop_file:
                 from . import capture_run
-                wait = capture_run.wait_for_stop_file(Path(args.stop_file))
+                wait = capture_run.wait_for_warm_up_end(Path(args.stop_file))
             capmod.warm_up_profile(r.cfg.chrome, profile, url, proxy=r.cfg.http_proxy, wait=wait)
         except (capmod.CaptureError, tmod.TargetError) as e:
             raise config.ConfigError(str(e)) from None
@@ -477,17 +477,19 @@ def cmd_capture(args) -> int:
                 url = capmod._start_url(t, scope, args.url)
                 if rewarm:
                     print("  warming the profile up again first (no recording): sign in to Google, and to the "
-                          "target if the recorded browser was refused; then CLOSE the window - recording starts "
+                          "target if the recorded browser was refused; then press Warm-up done in the web page (or quit "
+                          "that Chrome) - recording starts "
                           "with that session", flush=True)
                 else:
                     print("  new profile for this role: warming it up first "
-                          "(sign in to Google and the target, then CLOSE the window to start recording)", flush=True)
+                          "(sign in to Google and the target, then press Warm-up done in the web page, or quit that "
+                          "Chrome, to start recording)", flush=True)
                 wait = None
                 if args.stop_file:          # web: Stop / Discard during the warm-up ends it, nothing recorded
                     from . import capture_run
-                    wait = capture_run.wait_for_stop_file(Path(args.stop_file), announce=False)
+                    wait = capture_run.wait_for_warm_up_end(Path(args.stop_file))
                 if capmod.warm_up_profile(r.cfg.chrome, profile, url, proxy=r.cfg.http_proxy, wait=wait) is False:
-                    print("stopped during the warm-up: nothing was recorded (the warm-up window was closed)")
+                    print("stopped during the warm-up: nothing was recorded (the warm-up Chrome was closed)")
                     return 0
         except (capmod.CaptureError, tmod.TargetError):
             pass                            # no Chrome, or scope not ready: let the capture handle it

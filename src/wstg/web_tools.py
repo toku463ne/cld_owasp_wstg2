@@ -360,6 +360,9 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         try:
             if request.form.get("how") == "kill":
                 crun.kill(cfg, t)
+            elif request.form.get("how") == "proceed":
+                crun.request_proceed(cfg, t)
+                flash("Warm-up done: the warm-up Chrome is closing; recording starts in a new window.")
             else:
                 crun.request_stop(cfg, t, request.form.get("how", "save"))
         except (crun.CaptureRunError, OSError) as e:

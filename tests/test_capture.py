@@ -473,6 +473,30 @@ def test_warm_up_ended_by_stop_closes_the_window_and_says_so(tmp_path, monkeypat
     assert state["terminated"] and not cap.profile_warmed(str(prof))
 
 
+def test_warm_up_done_ends_a_chrome_left_in_the_background_and_goes_on(tmp_path, monkeypatch):
+    """A Chrome signed in to Google can outlive its last window: "proceed" ends it, marks the
+    profile warmed and returns True so the recording starts."""
+    import subprocess
+    monkeypatch.setattr(cap, "find_chrome", lambda explicit="": "/usr/bin/chromium")
+    state = {}
+
+    class Background:
+        def poll(self):
+            return 0 if state.get("terminated") else None
+
+        def wait(self, timeout=None):
+            return 0
+
+        def terminate(self):
+            state["terminated"] = True
+
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: Background())
+    prof = tmp_path / "prof"
+    assert cap.warm_up_profile("/usr/bin/chromium", str(prof), "https://www.example.com/",
+                               wait=lambda: "proceed") is True
+    assert state["terminated"] and cap.profile_warmed(str(prof))
+
+
 def test_cli_stop_during_the_warm_up_records_nothing(cfg, db, site, monkeypatch, tmp_path, capsys):
     from wstg import cli
     monkeypatch.setattr(cli, "_cfg", lambda: cfg)

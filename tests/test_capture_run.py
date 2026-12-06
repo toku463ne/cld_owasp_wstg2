@@ -240,3 +240,25 @@ def test_page_shows_the_profile_state_and_the_warm_up_phase(admin_client, cfg, s
         f.write("  launching chrome with a debugging port (profile p)\n")
     page = admin_client.get("/t/www.example.com/tools/capture").get_data(as_text=True)
     assert "NOT RECORDING" not in page and "RECORDING.</b> Walk" in page
+
+
+def test_warm_up_done_button(admin_client, cfg, site, tmp_path):
+    d = crun.folder(cfg, site)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "state.json").write_text(json.dumps({"pid": os.getpid(), "role": "user", "started_ts": 0}))
+    (d / "capture.log").write_text("  opening chrome on the profile for warm-up (profile p)\n")
+    page = admin_client.get("/t/www.example.com/tools/capture").get_data(as_text=True)
+    assert 'value="proceed"' in page
+    post(admin_client, "/t/www.example.com/tools/capture/stop", how="proceed")
+    assert (d / crun.PROCEED).is_file() and not (d / "stop").exists()
+    page = admin_client.get("/t/www.example.com/tools/capture").get_data(as_text=True)
+    assert "starting the recording" in page and 'value="proceed"' not in page
+    wait = crun.wait_for_warm_up_end(d / "stop", poll=0.01)
+    assert wait() == "proceed"
+    (d / crun.PROCEED).unlink()
+    (d / "stop").write_text("discard")
+    assert wait() == "stop"
+    with open(d / "capture.log", "a") as f:                       # recording: no warm-up to end
+        f.write("  launching chrome with a debugging port (profile p)\n")
+    with pytest.raises(crun.CaptureRunError):
+        crun.request_proceed(cfg, site)

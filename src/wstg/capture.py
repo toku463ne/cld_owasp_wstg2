@@ -527,8 +527,9 @@ def warm_up_profile(chrome: str, profile: str, start_url: str, *, proxy: str = "
     and cookies a strict bot check (reCAPTCHA) wants, WITHOUT recording. The profile persists, so
     later captures of that target+role reuse it warm. No CDP, no automation: an ordinary browser,
     with the same proxy the capture uses so the target is reachable. Returns True when the tester
-    closed the window (the profile is then marked warmed), False when `wait` returned first (from
-    the web: Stop or Discard during the warm-up) - the window is closed then and nothing more is done.
+    closed the window or `wait` returned "proceed" (the web's "Warm-up done - start recording":
+    the warm-up Chrome is ended); the profile is then marked warmed. False when `wait` returned
+    anything else first (Stop or Discard during the warm-up): Chrome is ended, nothing more is done.
     Chrome's own output goes to <profile>/wstg-chrome.log, not to the capture log."""
     import subprocess
     binary = find_chrome(chrome)
@@ -539,7 +540,8 @@ def warm_up_profile(chrome: str, profile: str, start_url: str, *, proxy: str = "
         args.append(f"--proxy-server={proxy}")
     args.append(start_url)
     print(f"  opening {binary} on the profile for warm-up (profile {profile})", flush=True)
-    print("  Sign in (Google and the target), browse a little, then close the window. "
+    print("  Sign in (Google and the target), browse a little, then press Warm-up done in the web page "
+          "(or quit that Chrome: a Chrome signed in to Google may keep running after its window closes). "
           "Nothing is recorded in this window.", flush=True)
     with open(Path(profile) / CHROME_LOG, "w") as log:
         proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
@@ -547,17 +549,22 @@ def warm_up_profile(chrome: str, profile: str, start_url: str, *, proxy: str = "
         proc.wait()                       # the tester closes the window
         mark_warmed(profile)
         return True
-    done = threading.Event()              # web: the stop file ends the warm-up too
-    threading.Thread(target=lambda: (wait(), done.set()), daemon=True).start()
+    done, got = threading.Event(), {}     # web: "Warm-up done" or Stop/Discard ends the warm-up too
+    threading.Thread(target=lambda: (got.update(v=wait()), done.set()), daemon=True).start()
     while proc.poll() is None and not done.is_set():
         time.sleep(0.5)
     if proc.poll() is None:
+        # A Chrome signed in to Google may keep running in the background after its last window
+        # closes, so the tester says when the warm-up is done instead; SIGTERM lets Chrome save
+        # its cookies and release the profile before the recorded browser opens on it.
         proc.terminate()
         try:
-            proc.wait(timeout=10)
+            proc.wait(timeout=15)
         except subprocess.TimeoutExpired:
             proc.kill()
-        return False
+            proc.wait(timeout=5)
+        if got.get("v") != "proceed":
+            return False
     mark_warmed(profile)
     return True
 
