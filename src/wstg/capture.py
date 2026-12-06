@@ -57,7 +57,8 @@ class CaptureError(Exception):
 DOM_EVERY_S = 3                     # seconds between DOM snapshots of the open pages
 DOM_MAX_PAGE = 2 * 1024 * 1024      # characters kept per page
 DOM_MAX_TOTAL = 40 * 1024 * 1024    # all snapshots (the evidence file limit is 45 MB)
-DOM_MAX_PAGES = 400
+DOM_MAX_PAGES = 400                 # distinct URLs
+DOM_MAX_PER_URL = 100               # distinct states kept per URL (the oldest go first)
 
 
 def dom_path_for(har_path: Path) -> Path:
@@ -66,13 +67,21 @@ def dom_path_for(har_path: Path) -> Path:
 
 
 class DomRecorder:
-    """The rendered page (DOM after JavaScript) of every screen the tester opens,
-    newest snapshot per URL, target host only (WSTG-INFO-05: content that scripts
-    build after the page loads, which the HAR holds only as scripts and JSON)."""
+    """The rendered page (DOM after JavaScript) of every screen the tester opens, target host
+    only (WSTG-INFO-05: content that scripts build after the page loads, which the HAR holds
+    only as scripts and JSON). Each distinct state of a URL is kept, not only the last one: an
+    older application shows many screens under one URL (ASP.NET postbacks to Manager.aspx), and
+    the screen that showed a stored value must not be replaced by the next one."""
 
     def __init__(self, start_url: str):
         self.host = (urlsplit(start_url).hostname or "").lower()
-        self.pages: dict[str, str] = {}
+        self.snaps: list[tuple[str, str]] = []          # (url, html), oldest first
+        self._seen: set[tuple[str, int]] = set()
+
+    @property
+    def pages(self) -> dict[str, str]:
+        """The newest snapshot of each URL."""
+        return {u: h for u, h in self.snaps}
 
     def _ours(self, url: str) -> bool:
         u = urlsplit(url)
@@ -84,12 +93,31 @@ class DomRecorder:
         url = url.split("#", 1)[0]
         if not self._ours(url):
             return
-        if url not in self.pages and len(self.pages) >= DOM_MAX_PAGES:
-            return
         html = html[:DOM_MAX_PAGE]
-        used = sum(len(v) for k, v in self.pages.items() if k != url)
-        if used + len(html) <= DOM_MAX_TOTAL:
-            self.pages[url] = html
+        key = (url, hash(html))
+        if key in self._seen:
+            return
+        urls = {u for u, _ in self.snaps}
+        if url not in urls and len(urls) >= DOM_MAX_PAGES:
+            return
+        same = [i for i, (u, _) in enumerate(self.snaps) if u == url]
+        if len(same) >= DOM_MAX_PER_URL:
+            self._drop(same[0])
+        while sum(len(h) for _, h in self.snaps) + len(html) > DOM_MAX_TOTAL:
+            # make room from the oldest state of a URL that has several; else keep what we have
+            counts: dict[str, int] = {}
+            for u, _ in self.snaps:
+                counts[u] = counts.get(u, 0) + 1
+            old = next((i for i, (u, _) in enumerate(self.snaps) if counts[u] > 1), None)
+            if old is None:
+                return
+            self._drop(old)
+        self.snaps.append((url, html))
+        self._seen.add(key)
+
+    def _drop(self, i: int) -> None:
+        u, h = self.snaps.pop(i)
+        self._seen.discard((u, hash(h)))
 
     def snap(self, page) -> None:
         try:
@@ -109,10 +137,10 @@ class DomRecorder:
                 pass
 
     def write(self, path: Path) -> bool:
-        if not self.pages:
+        if not self.snaps:
             return False
         with open(path, "w", encoding="utf-8") as f:
-            for url, html in self.pages.items():
+            for url, html in self.snaps:
                 f.write(json.dumps({"url": url, "html": html}, ensure_ascii=False) + "\n")
         return True
 
@@ -264,9 +292,8 @@ def _keep_text(text: str, url: str, mime: str, budget: dict | None) -> tuple[str
     if digest in seen:
         return "", "the same body was kept for an earlier response"
     host = (urlsplit(url).hostname or "").lower()
-    own = budget.get("host") or host
-    budget.setdefault("host", own)
-    ours = host == own or host.endswith("." + own) or own.endswith("." + host)
+    own = budget.get("host") or ""          # the target host, from the capture's start URL
+    ours = not own or host == own or host.endswith("." + own) or own.endswith("." + host)
     asset = bool(_ASSET_RE.search(mime)) or not ours
     n = len(text)
     if n <= budget["left"] and (not asset or n <= budget.setdefault("assets", HAR_ASSET_SHARE)):
@@ -360,9 +387,11 @@ def _har_entry(response, body_budget: dict | None = None) -> dict:
 class HarBuilder:
     """Collects a HAR 1.2 log from Playwright network events (the attach path)."""
 
-    def __init__(self, body_budget: int = HAR_BODY_BUDGET):
+    def __init__(self, body_budget: int = HAR_BODY_BUDGET, host: str = ""):
+        """`host`: the target host (from the start URL); its pages and data responses are kept
+        before scripts, styles and other hosts' bodies."""
         self.entries: list[dict] = []
-        self._budget = {"left": body_budget}
+        self._budget = {"left": body_budget, "host": host.lower()}
 
     def on_response(self, response) -> None:
         try:
@@ -422,7 +451,7 @@ def _drive_cdp(start_url: str, har_path: Path, state_path: Path, *, headless: bo
             if not contexts:
                 raise CaptureError("the attached Chrome exposes no browser context")
             context = contexts[0]
-            har = HarBuilder()
+            har = HarBuilder(host=urlsplit(start_url).hostname or "")
             context.on("request", lambda req: on_request(req.url))
             context.on("response", har.on_response)
             open_pages = [p for p in context.pages if not p.is_closed()]

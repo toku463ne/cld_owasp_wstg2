@@ -192,6 +192,13 @@ other hosts get at most 6 MB of the budget, and once it is spent a page or data 
 target keeps its first 100 KB from an 8 MB reserve; the DOM recorder also snapshots each frame of
 the target host under its own URL. An earlier capture stays as it is: capture again.
 
+Fix of the fix (2026-12-06): the next capture still lost the list screen. `_keep_text` took the
+target host from the first response recorded, which was another host (analytics), so every page
+of the target counted as "other host" and fell in the 6 MB asset share. HarBuilder now gets the
+target host from the capture's start URL. The DOM recorder keeps each distinct state of a URL
+(up to 100 per URL, oldest of a repeated URL dropped first when the 40 MB total is reached), as
+postback screens all share Manager.aspx and only the last one was kept.
+
 S3 delivered (2026-12-06):
 - Evidence `hidden-params` (catalog/evidence/info.yaml): level active, heavy, not mutating (GET
   only), inputs katana-crawl + har-browse; `wstg-arjun` (`arjunrun.py`) picks up to 25 GET

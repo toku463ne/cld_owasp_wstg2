@@ -236,7 +236,9 @@ def test_har_builder_keeps_the_later_screens_of_a_long_walk(tmp_path, monkeypatc
     monkeypatch.setattr(cap, "HAR_ASSET_SHARE", 10)
     monkeypatch.setattr(cap, "HAR_RESERVE", 8)
     monkeypatch.setattr(cap, "HAR_RESERVE_EACH", 6)
-    b = cap.HarBuilder(body_budget=30)
+    b = cap.HarBuilder(body_budget=30, host="www.example.com")
+    first = _FakeReq("GET", "https://www.google.example/gen_204", [])    # another host answers first
+    b.on_response(_FakeResp(first, 200, [("Content-Type", "text/plain")], body=b"ok"))
     js = _FakeReq("GET", "https://www.example.com/lib.js", [])
     for _ in range(20):                                           # the same script on every screen
         b.on_response(_FakeResp(js, 200, [("Content-Type", "application/javascript")], body=b"var a=1;"))
@@ -249,6 +251,7 @@ def test_har_builder_keeps_the_later_screens_of_a_long_walk(tmp_path, monkeypatc
     har = tmp_path / "s.har"
     b.write(har)
     e = harmod._load(har)
+    e = e[1:]
     assert harmod._body_text(e[0]["response"]) == "var a=1;"
     assert "earlier response" in e[1]["response"]["content"]["comment"]          # kept once
     assert "share for scripts" in e[20]["response"]["content"]["comment"]        # share used up
@@ -653,3 +656,15 @@ def test_cli_capture_warm_up_passes_the_proxy(tmp_path):
         subprocess.Popen = _orig_popen
     assert "--proxy-server=http://127.0.0.1:8080" in seen["args"]
     assert cap.profile_warmed(str(tmp_path / "prof"))                 # warm-up marks the profile
+
+
+def test_dom_recorder_keeps_each_state_of_one_url():
+    """Postback screens share one URL: the list that showed a stored value is not replaced by
+    the next screen."""
+    rec = cap.DomRecorder("https://www.example.com/")
+    url = "https://www.example.com/Manager.aspx"
+    rec.add(url, "<td>wstg02 in the list</td>")
+    rec.add(url, "<td>wstg02 in the list</td>")              # the same state again: kept once
+    rec.add(url, "<form>another screen</form>")
+    assert rec.snaps == [(url, "<td>wstg02 in the list</td>"), (url, "<form>another screen</form>")]
+    assert rec.pages == {url: "<form>another screen</form>"}

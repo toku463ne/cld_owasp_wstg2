@@ -66,7 +66,7 @@ def test_source_output_may_go_to_the_prompt():
     assert prompt.masked_har_view("wstg-har source /e/har-browse/v0001/items/*.har /e/har-browse/v0001/items/*.jsonl")
 
 
-def test_dom_recorder_keeps_target_pages_newest_per_url(tmp_path):
+def test_dom_recorder_keeps_each_state_of_the_target_pages(tmp_path):
     r = cap.DomRecorder("https://www.example.com")
     r.add("https://www.example.com/a#top", "<p>1</p>")
     r.add("https://www.example.com/a", "<p>2</p>")
@@ -75,7 +75,8 @@ def test_dom_recorder_keeps_target_pages_newest_per_url(tmp_path):
     p = tmp_path / "dom.jsonl"
     assert r.write(p)
     rows = [json.loads(ln) for ln in p.read_text().splitlines()]
-    assert rows == [{"url": "https://www.example.com/a", "html": "<p>2</p>"}]
+    assert rows == [{"url": "https://www.example.com/a", "html": "<p>1</p>"},
+                    {"url": "https://www.example.com/a", "html": "<p>2</p>"}]
     assert not cap.DomRecorder("https://www.example.com").write(tmp_path / "none.jsonl")
     assert cap.dom_path_for(tmp_path / "user-1.har").name == "dom-user-1.jsonl"
 
