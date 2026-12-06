@@ -2,6 +2,7 @@
 
 import os
 import socket
+import subprocess
 import sys
 import time
 
@@ -150,9 +151,19 @@ def test_recover_marks_interrupted_and_cleans_temp(cfg, db, site):
     tmp = store.begin(site, "a")
     (tmp / "stdout.txt").write_text("partial")
     young = store.begin(site, "a")          # e.g. a manual edit being saved right now
+    dead = subprocess.Popen([PY, "-c", "pass"])
+    dead.wait()
+    gone = tmp.with_name(f".tmp-{dead.pid}-abc123")
+    tmp.rename(gone)                         # written by a process that has ended
+    tmp = gone
     os.utime(tmp, (0, 0))
+    live = store.begin(site, "a")            # a capture still storing a big HAR (its writer lives)
+    os.utime(live, (time.time() - 600, time.time() - 600))
+    old_name = tmp.with_name(".tmp-0123456789ab")
+    old_name.mkdir()
+    os.utime(old_name, (0, 0))
     assert r.recover() == [job]
-    assert young.exists()
+    assert young.exists() and live.exists() and not old_name.exists()
     assert rmod.last_job(db, site)["status"] == "interrupted"
     assert not tmp.exists() and store.load(site.name, "a") is None
 

@@ -207,7 +207,10 @@ class Store:
         """A new, empty temp folder inside the evidence folder (same file system)."""
         base = self.folder(target.name, evidence_id)
         base.mkdir(mode=0o700, parents=True, exist_ok=True)
-        tmp = base / f".tmp-{secrets.token_hex(6)}"
+        # The writer's pid is in the name, so the worker's clean-up of interrupted collections
+        # (Runner.recover) leaves a folder alone while its writer lives - a big capture can take
+        # minutes between writing its files and the rename.
+        tmp = base / f".tmp-{os.getpid()}-{secrets.token_hex(6)}"
         tmp.mkdir(mode=0o700)
         return tmp
 

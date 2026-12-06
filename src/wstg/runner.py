@@ -91,6 +91,27 @@ def proxy_values(proxy: str) -> tuple[dict[str, str], dict[str, str]]:
 
 
 RESUME_FOLDER = ".resume"
+TMP_MAX_AGE = 24 * 3600                     # a temp folder older than this is removed even with a live pid
+_TMP_OWNER_RE = re.compile(r"\.tmp-(\d+)-[0-9a-f]+$")
+
+
+def _tmp_owner(name: str) -> int | None:
+    """The pid of the process writing an evidence temp folder (Store.begin), None for an old name."""
+    m = _TMP_OWNER_RE.match(name)
+    return int(m.group(1)) if m else None
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True                         # exists, owned by someone else
+    try:                                    # a zombie has finished writing
+        return Path(f"/proc/{pid}/stat").read_text().split(") ", 1)[1][:1] != "Z"
+    except (OSError, IndexError):
+        return True
 
 
 def build_argv(ev: catmod.Evidence, values: dict[str, str], proxy: str,
@@ -796,9 +817,15 @@ class Runner:
             if (tmp.parent.parent.name, tmp.parent.name) in busy:
                 continue
             try:
-                if now - tmp.stat().st_mtime < 60:
-                    continue
+                age = now - tmp.stat().st_mtime
             except OSError:
+                continue
+            if age < 60:
+                continue
+            owner = _tmp_owner(tmp.name)
+            # A live writer (a capture or a manual edit storing a big file) is left alone; a
+            # folder of an old naming (no pid) only when young, and any after a day.
+            if owner and age < TMP_MAX_AGE and _pid_alive(owner):
                 continue
             shutil.rmtree(tmp, ignore_errors=True)
         return ids

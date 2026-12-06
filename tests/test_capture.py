@@ -54,6 +54,19 @@ def fake_drive(contacts=("https://www.example.com/", "https://cdn.other.test/a.j
     return drive
 
 
+def test_a_walk_that_cannot_be_stored_is_kept(cfg, db, store, site, monkeypatch, capsys):
+    """Storing failed after the walk was recorded (e.g. its temp folder vanished): the recorded
+    files are kept under _capture/unsaved-* instead of being thrown away."""
+    def boom(*a, **k):
+        raise FileNotFoundError("meta.json")
+    monkeypatch.setattr(store, "add_file", boom)
+    with pytest.raises(FileNotFoundError):
+        cap.record_session(cfg, db, store, site, role="user", drive=fake_drive())
+    kept = list((tm.evidence_dir(cfg, site) / "_capture").glob("unsaved-user-*"))
+    assert len(kept) == 1 and list(kept[0].glob("*.har"))
+    assert "NOT stored" in capsys.readouterr().out
+
+
 def test_capture_stores_har_and_state_as_har_browse(cfg, db, store, site):
     res = cap.record_session(cfg, db, store, site, role="user", drive=fake_drive())
     ver = store.load("www.example.com", "har-browse")

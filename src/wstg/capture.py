@@ -653,6 +653,7 @@ def record_session(cfg: Config, db: dbmod.Database, store: evmod.Store, target: 
     stamp = _stamp()
     har_path = tmp / f"{label}-{stamp}.har"
     state_path = tmp / f"storage-state-{label}-{stamp}.json"
+    stored = False
     try:
         drive(url, har_path, state_path, headless=headless, on_request=on_request, proxy=cfg.http_proxy)
         if not har_path.is_file() or har_path.stat().st_size == 0:
@@ -684,8 +685,19 @@ def record_session(cfg: Config, db: dbmod.Database, store: evmod.Store, target: 
         if dom_path.is_file() and dom_path.stat().st_size:
             dom_ver = store.add_file(target, eid, dom_path.read_bytes(), dom_path.name,
                                      f"rendered pages after JavaScript ({role or 'session'})", actor)
+        stored = True
     finally:
         import shutil
+        if not stored and har_path.is_file() and har_path.stat().st_size:
+            # The walk was recorded but storing it failed: keep the files rather than lose the walk.
+            keep = tmod.evidence_dir(cfg, target) / "_capture" / f"unsaved-{label}-{stamp}"
+            try:
+                keep.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                shutil.move(str(tmp), str(keep))
+                print(f"  the recorded files were NOT stored as evidence; they are kept in {keep} - add them on "
+                      f"the {evidence_for_role(role)} evidence page (Add a file), or capture again", flush=True)
+            except OSError as e:
+                print(f"  (could not keep the recorded files: {e})", flush=True)
         shutil.rmtree(tmp, ignore_errors=True)
     return {
         "evidence": eid,

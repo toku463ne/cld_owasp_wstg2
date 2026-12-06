@@ -132,6 +132,14 @@ recording" button (a `proceed` file next to the stop file, `capture_run.wait_for
 the warm-up Chrome is ended with SIGTERM (cookies saved, profile released), the profile is marked
 warmed, and the recorded browser opens.
 
+Capture lost while storing (2026-12-06): after Stop and save the capture failed with
+FileNotFoundError on `har-browse/.tmp-*/meta.json`. The worker's periodic `Runner.recover` removed
+evidence temp folders older than 60 s that no job owned, and a long walk spent longer than that
+between writing its HAR into the temp folder and the rename (the WAF/CDN scan of a big HAR).
+`Store.begin` now names the folder `.tmp-<writer pid>-<hex>` and recover leaves it while the
+writer lives (any folder after a day; old names by age as before). A recorded walk whose storing
+fails is kept in `<target>/_capture/unsaved-<role>-<stamp>/` instead of being deleted.
+
 S3 delivered (2026-12-06):
 - Evidence `hidden-params` (catalog/evidence/info.yaml): level active, heavy, not mutating (GET
   only), inputs katana-crawl + har-browse; `wstg-arjun` (`arjunrun.py`) picks up to 25 GET
