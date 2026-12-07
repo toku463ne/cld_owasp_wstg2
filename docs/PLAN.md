@@ -335,6 +335,12 @@ Session check before ZAP starts (owner request, 2026-12-07): delivered.
   zap-session-check TARGET [--cookie-from-capture]` (exit 0 / 1 / 3). Audit `zap.session.check`.
 - Tests: `tests/test_zap_session.py`, session-check cases in `tests/test_zap_run.py`; checked
   by hand through the real child against a loopback server (live and dead cookie).
+- Fix (2026-12-07, first real use): a fresh cookie was judged logged out because the logged-in
+  page also showed the logged-out marker "SIGN IN". The comparison with the anonymous answer now
+  comes first (a page clearly different from the anonymous login page is logged in, the marker
+  then noted as unreliable); the marker alone decides only when the anonymous answer is not a
+  login page. Each result now carries the facts (status, size, markers seen, similarity), and the
+  Run section shows a failed job's reason in a warning box.
 - Open: the check sees one page at the start only; a session that dies during the scan is the
   next step (the run in parts).
 

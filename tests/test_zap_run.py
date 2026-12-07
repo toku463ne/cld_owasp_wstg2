@@ -104,6 +104,11 @@ EXPORT_ENTRIES = [
 ]
 
 
+def _dead():
+    """A dead cookie: the same login page with it as without it."""
+    return {**_obs(in_marker=False, out_marker=True, login_form=True), "similarity": 1.0}
+
+
 def _obs(**w):
     """Observations of zap_session.probe: logged in unless overridden."""
     base = {"status": 200, "error": "", "length": 100, "location": "", "in_marker": False, "out_marker": False,
@@ -505,7 +510,7 @@ def test_session_run_page_shows_the_capture_not_the_value(world, fake_docker):
 def test_dead_session_is_refused_before_zap_starts(world, fake_docker, fake_session_probe):
     cfg, db, t = world["cfg"], world["db"], world["t"]
     p = session_world(world)
-    fake_session_probe.obs = _obs(in_marker=False, out_marker=True)
+    fake_session_probe.obs = _dead()
     job = zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True, cookie_from_capture=True)
     assert run_now(runner(world), job) == "done"
     item = rmod.job_items(db, job)[0]
@@ -521,7 +526,7 @@ def test_dead_session_is_refused_before_zap_starts(world, fake_docker, fake_sess
 def test_run_anyway_skips_the_check_and_records_it(world, fake_docker, fake_session_probe):
     cfg, db, t = world["cfg"], world["db"], world["t"]
     session_world(world)
-    fake_session_probe.obs = _obs(in_marker=False, out_marker=True)
+    fake_session_probe.obs = _dead()
     job = zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True, cookie_from_capture=True, parts=False,
                           session_check=False)
     assert run_now(runner(world), job) == "done"
@@ -662,7 +667,7 @@ def test_expired_session_stops_and_the_next_run_continues(world, fake_docker, fa
     _parts_cfg(world)
     cfg, db, t = world["cfg"], world["db"], world["t"]
     # checks: before the run, before discovery, before part 1, then logged out before part 2
-    fake_session_probe.script = [_obs(), _obs(), _obs(), _obs(in_marker=False, out_marker=True)]
+    fake_session_probe.script = [_obs(), _obs(), _obs(), _dead()]
     job = zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True, cookie_from_capture=True)
     assert run_now(runner(world), job) == "done"
     item = rmod.job_items(db, job)[0]
@@ -689,7 +694,7 @@ def test_session_dies_while_a_part_runs(world, fake_docker, fake_session_probe):
     cfg, db, t = world["cfg"], world["db"], world["t"]
     fake_docker.set(parts={"work-001": "hang"})
     # before the run, before discovery, before part 1, then the watch while part 1 hangs
-    fake_session_probe.script = [_obs(), _obs(), _obs(), _obs(in_marker=False, out_marker=True)]
+    fake_session_probe.script = [_obs(), _obs(), _obs(), _dead()]
     job = zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True, cookie_from_capture=True)
     assert run_now(runner(world), job) == "done"
     item = rmod.job_items(db, job)[0]
@@ -732,7 +737,7 @@ def test_page_shows_the_campaign(world, fake_docker, fake_session_probe):
     users.add(db, "admin", ADMIN_PW, "admin", actor="test")
     session_world(world)
     _parts_cfg(world)
-    fake_session_probe.script = [_obs(), _obs(), _obs(), _obs(in_marker=False, out_marker=True)]
+    fake_session_probe.script = [_obs(), _obs(), _obs(), _dead()]
     job = zap_run.enqueue(world["cfg"], db, catmod.load(), world["t"], "admin", agree=True, cookie_from_capture=True)
     run_now(runner(world), job)
     app = create_app(world["cfg"], db)
@@ -742,6 +747,7 @@ def test_page_shows_the_campaign(world, fake_docker, fake_session_probe):
     page = admin.get("/t/www.example.com/scanners/zap").get_data(as_text=True)
     assert 'name="parts" value="1" checked' in page and 'name="restart"' in page
     assert "1 of " in page and "part(s) done" in page and "<td>/shop</td>" in page
+    assert '<div class="warnbox">Job ' in page and "session expired" in page
     admin.post("/t/www.example.com/scanners/zap/run", data={"csrf": csrf_of(admin), "agree": "1",
                                                           "cookie_source": "capture", "parts": "1", "restart": "1"})
     assert zap_parts.latest_campaign(db, world["t"])["done"] == 0

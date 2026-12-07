@@ -135,3 +135,16 @@ def test_child_entry_reads_the_cookie_from_stdin(monkeypatch, capsys):
     out = json.loads(capsys.readouterr().out)
     assert got["cookies"] == ["SID=abc", ""] and out["with"]["in_marker"] and "SID=abc" not in json.dumps(out)
     assert zs.main(["nope"]) == 2
+
+
+def test_logged_in_page_with_the_logged_out_text_is_logged_in():
+    # a site that keeps "SIGN IN" in the header of the logged-in page too
+    res = zs.judge(zs.probe(URL, "SID=1", MARKERS, fetch=fake(ACCOUNT + "\n<div hidden>SIGN IN</div>")), MARKERS)
+    assert res["state"] == "logged-in" and "not reliable" in res["reasons"][0]
+    assert "similarity" in res["reasons"][1] and "logged-out marker" in res["reasons"][1]
+
+
+def test_marker_alone_decides_only_off_a_login_page():
+    public = "<html><body>\n<h1>Rates</h1>\n</body></html>"
+    assert state(fake(public + "\nSIGN IN", without_body=public + "\nSIGN IN")) == "logged-out"
+    assert state(fake(public + "\nSign out", without_body=public)) == "logged-in"

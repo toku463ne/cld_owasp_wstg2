@@ -9,11 +9,12 @@ the URLs) makes the whole scan run logged out. Before the container starts:
 2. The check URL - the plan's `loginPageUrl` (a logged-in-only page, such as My Account),
    else the base URL - is fetched twice, with the cookie and without it.
 3. Judgement (`judge`):
-   - logged out: the answer with the cookie shows the plan's logged-out marker, or redirects
-     to the login page, or is the same page as the anonymous answer while that one is a login
-     page (a login form, the logged-out marker or a redirect to the login page);
-   - logged in: the answer with the cookie shows the logged-in marker, or differs from the
-     anonymous login page;
+   - logged out: the answer with the cookie redirects to the login page, or is the same page
+     as the anonymous answer while that one is a login page (a login form, the logged-out
+     marker or a redirect to the login page); when the anonymous answer is not a login page,
+     the logged-out marker alone;
+   - logged in: the answer with the cookie differs from the anonymous login page (even if it
+     also shows the logged-out marker), or shows the logged-in marker;
    - unknown: anything else (an error, a public page that looks the same either way).
 
 The two requests go through a child process (`python -m wstg.zap_session probe`) with the
@@ -134,31 +135,45 @@ def probe(url: str, cookie: str, markers: dict, fetch=None) -> dict:
 
 # ---- judgement -------------------------------------------------------------------------
 
+def _facts(obs: dict) -> str:
+    w, wo = obs["with"], obs["without"]
+    def one(o):
+        if o["error"]:
+            return f"error {o['error']}"
+        seen = [n for n, k in (("logged-in marker", "in_marker"), ("logged-out marker", "out_marker"),
+                               ("login form", "login_form"), ("redirect to login", "to_login")) if o[k]]
+        return f"{o['status']}, {o['length']} bytes" + (f", {' + '.join(seen)}" if seen else "")
+    return f"with the cookie: {one(w)}; without: {one(wo)}; similarity {obs.get('similarity', 0.0)}"
+
+
 def judge(obs: dict, markers: dict) -> dict:
-    """{"state": "logged-in" | "logged-out" | "unknown", "reasons": [...]} from `probe`'s output."""
+    """{"state": "logged-in" | "logged-out" | "unknown", "reasons": [...]} from `probe`'s output.
+
+    The comparison with the anonymous answer comes first: a page that differs clearly from the
+    anonymous login page is logged in even when it also shows the logged-out marker (a site
+    can keep a "SIGN IN" text in a header or a hidden block of the logged-in page)."""
     w, wo, sim = obs["with"], obs["without"], obs.get("similarity", 0.0)
+    facts = _facts(obs)
+
+    def out(state, why):
+        return {"state": state, "reasons": [why, facts]}
     if w["error"] or w["status"] is None:
-        return {"state": "unknown", "reasons": [f"no answer with the cookie: {w['error'] or 'no status'}"]}
-    if w["out_marker"]:
-        return {"state": "logged-out",
-                "reasons": [f"the answer with the cookie shows the logged-out marker {markers.get('logged_out')!r}"]}
+        return out("unknown", f"no answer with the cookie: {w['error'] or 'no status'}")
     if w["to_login"]:
-        return {"state": "logged-out",
-                "reasons": [f"the answer with the cookie redirects to the login page ({w['location']})"]}
+        return out("logged-out", f"the answer with the cookie redirects to the login page ({w['location']})")
     anon_login = not wo["error"] and (wo["out_marker"] or wo["login_form"] or wo["to_login"])
     if anon_login and sim >= SAME_PAGE:
-        return {"state": "logged-out",
-                "reasons": [f"the answer with the cookie is the same login page as without it (similarity {sim})"]}
-    if w["in_marker"]:
-        return {"state": "logged-in",
-                "reasons": [f"the answer with the cookie shows the logged-in marker {markers.get('logged_in')!r}"]}
+        return out("logged-out", "the answer with the cookie is the same login page as without it")
     if anon_login:
-        return {"state": "logged-in",
-                "reasons": [f"without the cookie this is a login page; with it the page differs (similarity {sim})"]}
-    return {"state": "unknown",
-            "reasons": ["the page is not a login page without the cookie and shows no logged-in marker with it: "
-                        "the check cannot tell (choose a logged-in-only page as the plan's login page URL, or a "
-                        "better logged-in marker)"]}
+        return out("logged-in", "without the cookie this is a login page; with it the page differs"
+                   + (f" (it also shows {markers.get('logged_out')!r}, so that marker is not reliable)"
+                      if w["out_marker"] else ""))
+    if w["out_marker"] and not w["in_marker"]:
+        return out("logged-out", f"the answer with the cookie shows the logged-out marker {markers.get('logged_out')!r}")
+    if w["in_marker"] and not w["out_marker"]:
+        return out("logged-in", f"the answer with the cookie shows the logged-in marker {markers.get('logged_in')!r}")
+    return out("unknown", "the page is not a login page without the cookie and the markers do not settle it: the "
+               "check cannot tell (choose a logged-in-only page as the plan's login page URL, or better markers)")
 
 
 # ---- the parent side -------------------------------------------------------------------
