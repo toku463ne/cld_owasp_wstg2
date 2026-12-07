@@ -4,7 +4,7 @@ Requirements: [`VISION.md`](../VISION.md). Working rules: [`CLAUDE.md`](../CLAUD
 
 ## Progress
 
-Last updated: 2026-12-06
+Last updated: 2026-12-07
 
 | # | Milestone | Status | Notes |
 |---|---|---|---|
@@ -308,6 +308,13 @@ role the plan was built from first, expired cookies left out, a capture that log
 It is handed over like the credentials (one-time 0600 file, container env only, each value
 masked in the log). ZAP cannot log in again: when the session expires, later answers are logged
 out (the report import warns).
+
+Fix (2026-12-07): the first real session run was logged out from its first request (117 of 131
+checked answers). The replacer rule covered only `includePaths[0]`; with scope ports `80,443`
+that is `^http://host/.*`, so no https request got the cookie. The template now has one rule per
+include path (description numbered: ZAP keys replacer rules by it); `session.url` stays for an
+older custom template. Test: `test_session_replacer_covers_every_scheme_of_the_scope`. Next
+(owner, 2026-12-07): a session check before ZAP starts, then a resumable run in parts.
 
 Open items (check on Kali with the real image):
 - File ownership with `--user uid:gid` on the mounted folder, and ZAP honouring

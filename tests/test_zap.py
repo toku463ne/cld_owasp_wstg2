@@ -289,6 +289,21 @@ def test_session_plan_puts_the_cookie_on_by_replacer(world):
     assert "users" not in doc["env"]["contexts"][0]
 
 
+
+def test_session_replacer_covers_every_scheme_of_the_scope(world):
+    """Ports 80 and 443: the cookie goes on http AND https requests (one rule each; a rule
+    for the first include only left every https request of a real scan logged out)."""
+    tm.update_scope(world["db"], world["t"], allowed_hosts="www.example.com", allowed_ports="80,443", base_url=BASE,
+                    authorization_ref="TEST-1", valid_from=(date.today() - timedelta(days=1)).isoformat(),
+                    valid_until=(date.today() + timedelta(days=30)).isoformat(), actor="test")
+    world["add_har"](form_login_entries([("g-recaptcha-response", "x")]))
+    p = zapgen.generate(world["cfg"], world["db"], world["store"], world["t"], "admin")
+    doc = yaml.safe_load(zapgen.render(p["plan"]["draft"], zapgen.DEFAULT_TEMPLATE.read_text()))
+    rules = doc["jobs"][0]["rules"]
+    assert [r["url"] for r in rules] == [r"^http://www\.example\.com/.*", r"^https://www\.example\.com/.*"]
+    assert len({r["description"] for r in rules}) == 2      # ZAP keys replacer rules by description
+    assert all(r["replacementString"] == "${ZAP_SESSION_COOKIE}" for r in rules)
+
 def test_auth_mode_override(world):
     world["add_har"](form_login_entries())
     cfg, db, store, t = world["cfg"], world["db"], world["store"], world["t"]

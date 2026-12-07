@@ -100,13 +100,15 @@ jobs:
     parameters:
       deleteAllRules: true
     rules:
-      - description: "wstg: session of a person's login"
-        url: << session.url | q >>
+<% for u in session.urls %>
+      - description: "wstg: session of a person's login (<< loop.index >>)"
+        url: << u | q >>
         matchType: "req_header"
         matchString: "Cookie"
         matchRegex: false
         replacementString: "${ZAP_SESSION_COOKIE}"
         tokenProcessing: false
+<% endfor %>
 
 <% endif %>
   # 1. Passive scan settings (applies to everything seen afterwards)

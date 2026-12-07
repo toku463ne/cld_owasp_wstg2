@@ -742,7 +742,10 @@ def template_vars(draft: dict, now: str | None = None) -> dict:
         "exclude": [x["pattern"] for x in draft["exclude"]],
         "tech_exclude": sorted(draft["tech"]["exclude"]),
         "auth": a, "user": "scanuser" if a else "",
-        "session": {"url": draft["include"][0]} if auth["method"] == "session" else None,
+        # every includePath (http and https, each host): one rule for the first only left
+        # https requests without the cookie when port 80 came first in the scope ("url" is
+        # kept for an older custom template)
+        "session": {"urls": list(draft["include"]), "url": draft["include"][0]} if auth["method"] == "session" else None,
         "filters": [{"ruleId": int(f["rule_id"]), "url": f["url_regex"], "parameter": f["param"] or ""}
                     for f in draft.get("filters") or []],
     }
