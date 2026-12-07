@@ -18,13 +18,18 @@ import json, pathlib, sys
 here = pathlib.Path(__file__).resolve().parent
 args = sys.argv[1:]
 (here / "argv.json").write_text(json.dumps(args))
-targets = pathlib.Path(args[args.index("-i") + 1]).read_text().split()
+with open(here / "calls.txt", "a") as f:
+    f.write(args[args.index("-u") + 1] + "\n")
+url = args[args.index("-u") + 1]
 out = pathlib.Path(args[args.index("-oJ") + 1])
 mode = (here / "mode").read_text().strip() if (here / "mode").exists() else "ok"
-if mode == "fail":
+if mode == "fail" or (mode == "failone" and url.endswith("/search")):
     sys.exit(1)
-if mode == "ok":
-    out.write_text(json.dumps({targets[0]: {"method": "GET", "params": ["q", "debug", "admin"], "headers": {}}}))
+if mode == "slow":
+    import time
+    time.sleep(3)
+if mode in ("ok", "slow") and url.endswith("/search"):
+    out.write_text(json.dumps({url: {"method": "GET", "params": ["q", "debug", "admin"], "headers": {}}}))
 sys.exit(0)
 '''
 
@@ -120,3 +125,34 @@ def test_catalog_wires_hidden_params_into_the_active_probes():
     for eid in ("sqli-tests", "ssrf-tests", "client-redirect-tests", "error-handling-tests"):
         e = cat.evidence[eid]
         assert "hidden-params" in e.inputs and "{ev:hidden-params}" in e.argv
+
+
+def test_each_endpoint_alone_and_the_time_budget(fake_arjun, katana, tmp_path, capsys, monkeypatch):
+    out = tmp_path / "out"
+    monkeypatch.setattr(arjunrun, "MIN_LEFT", 1)
+    (fake_arjun / "mode").write_text("slow")
+    # 3 s per endpoint, 5 s budget: the first one is done, the second is cut, the rest not started
+    assert arjunrun.main(["--base", BASE + "/", "--katana", str(katana), "--out", str(out), "--agree",
+                          "--budget", "5"]) == 0
+    doc = json.loads((out / "hidden-params.json").read_text())
+    assert [e["url"] for e in doc["endpoints"]] == [f"{BASE}/search"] and doc["endpoints"][0]["hidden"] == ["debug", "admin"]
+    nt = doc["not_tried"]
+    assert len(nt) == len(arjunrun.endpoints(BASE, katana, None)) - 1
+    assert "while Arjun ran on it" in nt[0]["why"] and all("time budget" in x["why"] for x in nt)
+    o = capsys.readouterr().out
+    assert "not tried for lack of time" in o and f"HIDDEN {BASE}/search" in o
+    assert arjunrun.load(out)[0]["hidden"] == ["debug", "admin"]          # the probes read what was found
+    assert len((fake_arjun / "calls.txt").read_text().split()) == 2
+
+
+def test_one_failing_endpoint_does_not_lose_the_others(fake_arjun, katana, tmp_path):
+    out = tmp_path / "out"
+    (fake_arjun / "mode").write_text("fail")
+    assert arjunrun.main(["--base", BASE + "/", "--katana", str(katana), "--out", str(out), "--agree"]) == 1
+    doc = json.loads((out / "hidden-params.json").read_text())
+    assert all(e.get("error") for e in doc["endpoints"])
+    (fake_arjun / "mode").write_text("failone")
+    assert arjunrun.main(["--base", BASE + "/", "--katana", str(katana), "--out", str(out), "--agree"]) == 0
+    doc = json.loads((out / "hidden-params.json").read_text())
+    errs = [e["url"] for e in doc["endpoints"] if e.get("error")]
+    assert errs == [f"{BASE}/search"] and len(doc["endpoints"]) > 1

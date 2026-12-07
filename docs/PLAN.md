@@ -1318,6 +1318,16 @@ over a lower attachment cap or a batch run.
 - Not yet done on Kali (needs real creds): confirm the real `cached_content_token_count`, that
   cache creation is billed at the input price as assumed, and the model's minimum cache size.
 
+### hidden-params keeps what it found when time runs out (2026-12-07): delivered
+On the real target the collection timed out after 3600 s and every result was lost: Arjun got
+all 25 endpoints in one call, and with WSTG_PAUSE=1 (one request per second, ~100 requests an
+endpoint) that cannot finish in an hour; the output was read only at the end. `wstg-arjun` now
+runs Arjun on one endpoint at a time (most promising first), rewrites hidden-params.json after
+each, and keeps to `--budget` seconds (default 3300, under the catalog's 3600 s timeout): the
+endpoints there was no time for are listed in `not_tried` with the reason, and a failing
+endpoint is recorded with its error instead of ending the run. Tests: `tests/test_arjun.py`
+(budget cut, per-endpoint failure).
+
 ### Open items carried forward
 - Tags (T1): a Tools-tab probe that is still running when the tag is switched stores its result under the new tag (only collection jobs block the switch); stop running probes before switching. A tag cannot be renamed or deleted yet. The Tools-tab pages show the last run of a probe whatever tag it ran under.
 - Compare (T3/cross-target): across two targets the findings are matched by kind+subject (or title); a finding with no kind on one side and a kind on the other will not match. The step-verdict and status computation uses the catalogue's step count; both targets must be the same type. The amount measure is generic (lines, files, result words); a per-tool count (URLs of a crawl, open ports, ffuf hits) can be added where the generic one is not telling enough. The comparison is per target: an FQDN target does not include its domain target's evidence (compare the domain target, which has its own tags). The AI model is known only for `wstg ai-run`; for uploaded answers the warning asks the tester to check. Answers written by ai-run before this change have no model recorded.

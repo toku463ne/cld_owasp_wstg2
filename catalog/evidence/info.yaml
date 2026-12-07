@@ -245,7 +245,10 @@ evidence:
       Arjun guesses parameter names on up to 25 crawled endpoints - about a hundred GETs per
       endpoint (large word list in chunks), at most 10 requests/s, two threads (one with
       WSTG_PAUSE); a WAF may flag the burst. GET only, redirects not followed, no third-party
-      archive. Not on an origin-direct tag (Arjun resolves the host name itself).
+      archive. Not on an origin-direct tag (Arjun resolves the host name itself). One endpoint
+      at a time, most promising first, within a 55-minute budget (wstg-arjun --budget, under
+      the 60-minute timeout): with WSTG_PAUSE=1 an endpoint takes two minutes or more, so the
+      ones there was no time for are listed as not tried in hidden-params.json.
     description: >-
       Parameters the pages accept although no link or form shows them (debug, admin,
       callback, id-like names), found by Arjun on the GET endpoints of the crawl and the

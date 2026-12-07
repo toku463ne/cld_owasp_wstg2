@@ -1,18 +1,25 @@
 """wstg-arjun: hidden-parameter discovery with Arjun on the endpoints already found.
 
-    wstg-arjun --base URL --katana DIR --har DIR --out DIR [--max N] [--rate N] [--pause S] --agree
+    wstg-arjun --base URL --katana DIR --har DIR --out DIR [--max N] [--rate N] [--pause S]
+               [--budget SECONDS] --agree
 
 Picks the GET endpoints of the base host from the crawl (katana-crawl) and the browser capture
 (har-browse) - pages and API paths, not static files, not logout/delete-like paths - up to
 --max, preferring ones that already take a query or look dynamic. Runs Arjun on them (GET,
 the large word list, a few threads, a request rate limit, redirects not followed; never
---passive, which would ask third-party archives) and writes into --out:
+--passive, which would ask third-party archives), one endpoint at a time, and writes into --out:
 
     targets.txt          the URLs given to Arjun
     arjun.log            Arjun's progress output
     arjun.json           Arjun's own JSON (only URLs where it found something)
     hidden-params.json   {"base", "endpoints": [{"url", "query": [[n, v]...], "known": [...],
-                          "hidden": [...]}]} - the file the probes read (--arjun DIR)
+                          "hidden": [...]}], "not_tried": [{"url", "why"}]} - the file the probes
+                          read (--arjun DIR); rewritten after each endpoint
+
+An endpoint takes about a hundred requests; with --pause 1 that is two minutes or more, so the
+run keeps to --budget seconds (below the collection's time limit, see catalog hidden-params):
+the endpoints it had no time for are listed as not tried, most promising ones having gone
+first, instead of the whole run being killed and every result lost.
 
 and prints one line per endpoint. Arjun is a separate program: it uses http(s)_proxy from the
 environment, but it resolves the host name itself, so an origin-direct tag (WSTG_RESOLVE) is
@@ -30,6 +37,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
@@ -41,6 +49,8 @@ ARJUN = "arjun"
 MAX_ENDPOINTS = 25
 DEFAULT_RATE = 10                 # requests per second
 THREADS = 2
+DEFAULT_BUDGET = 3300             # seconds; the catalog's hidden-params timeout is 3600
+MIN_LEFT = 60                     # do not start an endpoint with less time than this left
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _DYNAMIC_RE = re.compile(r"(?i)(\.(php|aspx?|jsp|do|action|cgi|pl|py|rb)$|/api/|/v\d+/|/[^./]+$)")
 
@@ -115,44 +125,75 @@ def run(args) -> int:
     skipped = eps[args.max:]
     eps = eps[:args.max]
     (out / "targets.txt").write_text("".join(e["url"] + "\n" for e in eps))
-    raw = out / "arjun.json"
-    argv = [exe, "-i", str(out / "targets.txt"), "-oJ", str(raw), "-m", "GET", "-t", str(THREADS),
-            "--rate-limit", str(args.rate), "-T", "15", "--disable-redirects"]
+    common = ["-m", "GET", "-t", str(THREADS), "--rate-limit", str(args.rate), "-T", "15", "--disable-redirects"]
     if args.pause:
-        argv += ["-d", str(args.pause)]                 # Arjun then uses one thread
-    print(f"# Arjun on {len(eps)} endpoint(s) of {urlsplit(base).hostname}"
+        common += ["-d", str(args.pause)]               # Arjun then uses one thread
+    print(f"# Arjun on {len(eps)} endpoint(s) of {urlsplit(base).hostname}, one at a time"
           + (f", {len(skipped)} more over --max {args.max} not tried" if skipped else "")
-          + f"; GET, rate limit {args.rate}/s; no passive sources", flush=True)
+          + f"; GET, rate limit {args.rate}/s; time budget {args.budget} s; no passive sources", flush=True)
     for e in skipped:
         print(f"#   not tried (over --max): {e['url']}")
-    r = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    log = _ANSI_RE.sub("", r.stdout.decode("utf-8", "replace"))
-    (out / "arjun.log").write_text(log)                  # Arjun's own progress lines, kept apart
-    if r.returncode != 0:
-        print(log[-2000:], file=sys.stderr)
-        print(f"arjun ended with exit code {r.returncode}", file=sys.stderr)
-        return r.returncode
-    if not raw.is_file():
-        raw.write_text("{}\n")                        # Arjun writes it only when it found something
-    try:
-        found = json.loads(raw.read_text())
-    except ValueError as e:
-        print(f"arjun.json cannot be read: {e}", file=sys.stderr)
-        return 1
-    result = []
-    for e in eps:
-        params = (found.get(e["url"]) or {}).get("params") or []
-        known = [n for n, _ in e["query"]]
-        result.append({"url": e["url"], "query": [list(p) for p in e["query"]], "known": known,
-                       "hidden": [p for p in params if p not in known]})
-    (out / "hidden-params.json").write_text(json.dumps({"base": base, "endpoints": result}, indent=1))
-    total = 0
-    for e in result:
-        total += len(e["hidden"])
-        print(f"{'HIDDEN' if e['hidden'] else 'none  '} {e['url']}"
-              + (f"  {', '.join(e['hidden'])}" if e["hidden"] else ""))
-    print(f"# {total} hidden parameter(s) on {sum(1 for e in result if e['hidden'])} of {len(result)} endpoint(s); "
-          "the active probes (wstg-inject, wstg-ssrf, wstg-redir) test them too")
+    t0, logs, found, errors = time.monotonic(), [], {}, []
+    done: list[dict] = []
+    not_tried = [{"url": e["url"], "why": f"over --max {args.max}"} for e in skipped]
+
+    def write() -> None:
+        tmp = out / "hidden-params.json.tmp"
+        tmp.write_text(json.dumps({"base": base, "endpoints": done, "not_tried": not_tried + left_over}, indent=1))
+        tmp.rename(out / "hidden-params.json")
+        (out / "arjun.json").write_text(json.dumps(found, indent=1))
+        (out / "arjun.log").write_text("".join(logs))  # Arjun's own progress lines, kept apart
+
+    left_over: list[dict] = []
+    for n, e in enumerate(eps):
+        left = args.budget - (time.monotonic() - t0)
+        if left < MIN_LEFT:
+            left_over = [{"url": x["url"], "why": f"time budget of {args.budget} s used up"} for x in eps[n:]]
+            break
+        raw = out / f".arjun-{n:02d}.json"
+        try:
+            r = subprocess.run([exe, "-u", e["url"], "-oJ", str(raw), *common], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=left)
+            text, code = r.stdout.decode("utf-8", "replace"), r.returncode
+        except subprocess.TimeoutExpired as x:
+            logs.append(_ANSI_RE.sub("", (x.stdout or b"").decode("utf-8", "replace")))
+            left_over = [{"url": x2["url"], "why": f"time budget of {args.budget} s used up"
+                          + (" while Arjun ran on it" if k == 0 else "")} for k, x2 in enumerate(eps[n:])]
+            raw.unlink(missing_ok=True)
+            break
+        logs.append(f"### {e['url']}\n" + _ANSI_RE.sub("", text))
+        params = []
+        if raw.is_file():                                # Arjun writes it only when it found something
+            try:
+                got = json.loads(raw.read_text())
+                found.update(got)
+                params = (got.get(e["url"]) or {}).get("params") or []
+            except ValueError:
+                pass
+            raw.unlink()
+        known = [k for k, _ in e["query"]]
+        hidden = [p for p in params if p not in known]
+        if code != 0:
+            errors.append(code)
+            print(f"error  {e['url']}  (arjun exit code {code})", flush=True)
+        else:
+            print(f"{'HIDDEN' if hidden else 'none  '} {e['url']}" + (f"  {', '.join(hidden)}" if hidden else ""),
+                  flush=True)
+        done.append({"url": e["url"], "query": [list(p) for p in e["query"]], "known": known, "hidden": hidden,
+                     **({"error": f"arjun exit code {code}"} if code != 0 else {})})
+        write()
+    write()
+    if errors and len(errors) == len(done):
+        print("".join(logs)[-2000:], file=sys.stderr)
+        print(f"arjun failed on every endpoint it was run on (exit code {errors[-1]})", file=sys.stderr)
+        return errors[-1]
+    for x in left_over:
+        print(f"#   not tried ({x['why']}): {x['url']}")
+    total = sum(len(e["hidden"]) for e in done)
+    print(f"# {total} hidden parameter(s) on {sum(1 for e in done if e['hidden'])} of {len(done)} endpoint(s) tried"
+          + (f"; {len(left_over)} not tried for lack of time (raise the budget, or lower WSTG_PAUSE)"
+             if left_over else "")
+          + "; the active probes (wstg-inject, wstg-ssrf, wstg-redir) test them too")
     return 0
 
 
@@ -165,6 +206,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max", type=int, default=MAX_ENDPOINTS, help="endpoints to try at most")
     ap.add_argument("--rate", type=int, default=DEFAULT_RATE, help="requests per second at most")
     ap.add_argument("--pause", type=float, default=0, help="seconds between requests (one thread)")
+    ap.add_argument("--budget", type=int, default=DEFAULT_BUDGET,
+                    help="seconds the run may take; endpoints with no time left are listed as not tried")
     ap.add_argument("--agree", action="store_true", help="confirm the owner agreed")
     return run(ap.parse_args(argv))
 
