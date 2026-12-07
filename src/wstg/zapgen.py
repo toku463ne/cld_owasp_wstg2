@@ -31,6 +31,7 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
+import math
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -53,6 +54,7 @@ MAX_URLS = 20_000              # URLs read from the crawl and the HAR
 MAX_EXCLUDES = 200             # excludePaths proposed from the evidence
 MAX_FINGERPRINTS = 400
 MAX_MARKER_CANDIDATES = 40
+MARKER_COVERAGE = 0.5          # share of the captured logged-in pages a logged-in marker must be on
 
 _PASS_FIELD_RE = re.compile(r"(?i)^(pass|passwd|password|pwd|passcode|pin)$|pass(word)?$")
 _USER_FIELD_RE = re.compile(r"(?i)^(user|username|user_name|login|login_id|loginid|email|e-mail|mail|"
@@ -629,6 +631,12 @@ def login_plan(store: evmod.Store, t: tmod.Target, base_url: str, include: list[
             fixed_in = tables["exclude"].get("logged_in_markers") or []
             cands = [m for m in fixed_in if any(m in b for b in after) and not any(m in b for b in anon)]
             cands += [s for s in _clickables(after) if s not in cands and not any(s in b for b in anon)]
+            # A marker must be on most logged-in pages, not on one by chance (a real plan took a
+            # "Google Chrome" link of one page): kept by how many whole pages show it, fixed first.
+            pages = [b for b in after if "<html" in b[:2000].lower()] or after
+            need = max(1, math.ceil(len(pages) * MARKER_COVERAGE))
+            cover = {m: sum(m in b for b in pages) for m in cands}
+            cands = sorted((m for m in cands if cover[m] >= need), key=lambda m: -cover[m])
             plan["logged_in"] = cands[:MAX_MARKER_CANDIDATES]
             fixed_out = tables["exclude"].get("logged_out_markers") or []
             outs = [m for m in fixed_out if any(m in b for b in login_page) and not any(m in b for b in after)]

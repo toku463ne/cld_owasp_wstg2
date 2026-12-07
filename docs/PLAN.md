@@ -402,6 +402,15 @@ entries with no response (status outside 100-599), `slim` normalises `httpVersio
 case/empty) and strips control characters from `statusText`; before each part's container
 `repair_part_file` does the same to a part file written earlier, so an open campaign is retried
 without starting over (the count left out goes to the log and the part's request count).
+Report login-state false alarm (2026-12-08, seen on Kali: "93 of 100 checked responses logged out"
+while the session checks kept passing; every Manager.aspx answer was 200, most were partial XSL /
+AJAX answers with no header, and the chosen markers were "Google Chrome" / "SIGN IN"):
+`zap_report.login_state` no longer counts a body without the logged-in marker as logged out; logged
+out = a redirect to the login page, or the logged-out marker with no logged-in sign (the marker or a
+fixed one of `catalog/zap/exclude.yaml`); a body with neither sign is not checked. `zapgen` keeps a
+logged-in marker candidate only when it is on at least half of the captured logged-in pages
+(`MARKER_COVERAGE`), sorted by how many show it. A report imported before is checked again only
+by importing it again.
 
 Open items (check on Kali with the real image):
 - File ownership with `--user uid:gid` on the mounted folder, and ZAP honouring

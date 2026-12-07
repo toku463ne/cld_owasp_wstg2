@@ -115,10 +115,15 @@ def parse(data: bytes) -> dict:
 def login_state(instances: list[dict], markers: dict) -> tuple[int, int]:
     """Mark each instance logged_out (in place). Returns (checked, logged out).
 
-    markers: {"logged_in": str, "logged_out": str, "login_page": url}. A response with a body
-    is logged out when it shows the logged-out marker, or (with a logged-in marker) an HTML
-    page without it; a redirect to the login page is logged out too."""
+    markers: {"logged_in": str, "logged_out": str, "login_page": url, "fixed_in": [str]}.
+    Logged out = a redirect to the login page, or a body with the logged-out marker and no
+    logged-in sign (the logged-in marker or a fixed one: Logout, My account ...). A body with a
+    logged-in sign is checked and logged in. A body with neither is not checked: the absence
+    of one marker says nothing - a partial (AJAX / XSL) answer, a public page, an error page
+    for ZAP's payload or a script has no header to show it (seen on a real scan: 93 of 100
+    "logged out" while the session stayed alive)."""
     li, lo = markers.get("logged_in") or "", markers.get("logged_out") or ""
+    ins = [m for m in [li, *(markers.get("fixed_in") or [])] if m]
     page = urlsplit(markers.get("login_page") or "").path
     checked = bad = 0
     for i in instances:
@@ -126,13 +131,14 @@ def login_state(instances: list[dict], markers: dict) -> tuple[int, int]:
         if not i.get("has_response"):
             continue
         body, out = i.get("body") or "", None
+        shows_in = bool(body) and any(m in body for m in ins)
         if i.get("status") and 300 <= i["status"] < 400 and page and page != "/" and \
                 urlsplit(i.get("location") or "").path == page:
             out = True
-        elif body and lo and lo in body:
+        elif body and lo and lo in body and not shows_in:
             out = True
-        elif body and li and "<html" in body[:2000].lower():
-            out = li not in body
+        elif shows_in:
+            out = False
         if out is None:
             continue
         checked += 1
@@ -150,7 +156,9 @@ def _markers(db: dbmod.Database, t: tmod.Target) -> dict:
     if not r:
         return {}
     a = r["plan"]["draft"]["auth"]
+    fixed = zapgen.load_tables()["exclude"].get("logged_in_markers") or []
     return {"logged_in": a.get("logged_in_marker", ""), "logged_out": a.get("logged_out_marker", ""),
+            "fixed_in": fixed,
             "login_page": a.get("loginPageUrl", ""), "method": a.get("method", "")}
 
 

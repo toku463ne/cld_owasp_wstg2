@@ -639,3 +639,30 @@ def test_web_flow(world, web):
     assert "ZAP 6/6" in idx
     page = admin.get("/t/www.example.com/wstg/WSTG-INPV-05").get_data(as_text=True)
     assert 'id="zap"' in page and "SQL Injection" in page
+
+
+def test_marker_must_be_on_most_logged_in_pages(world):
+    """A link on one logged-in page only ("Google Chrome" on a real site) is no marker."""
+    entries = form_login_entries()
+    entries[2] = entry("GET", f"{BASE}/account", resp_html='<html><a href="https://www.google.com/chrome">'
+                       'Google Chrome</a><a href="/home">Home</a></html>')
+    entries += [entry("GET", f"{BASE}/p{i}", resp_html='<html><a href="/home">Home</a><a href="/me">Profile</a>'
+                      '</html>') for i in range(3)]
+    world["add_har"](entries, [entry("GET", f"{BASE}/", resp_html=ANON_HTML)])
+    a = _login(world)
+    assert "Google Chrome" not in a["logged_in"]
+    assert a["logged_in_marker"] == "Home" and a["logged_in"][:2] == ["Home", "Profile"]
+
+
+def test_login_state_judges_only_what_shows_a_sign():
+    m = {"logged_in": "Google Chrome", "logged_out": "SIGN IN", "login_page": f"{BASE}/login",
+         "fixed_in": ["Logout"]}
+    def inst(body, status=200, location=""):
+        return {"has_response": True, "body": body, "status": status, "location": location}
+    insts = [inst(""), inst("<html><div>partial</div></html>"),                  # no sign: not checked
+             inst("<html>SIGN IN ... <a>Logout</a></html>"),                     # header has both: logged in
+             inst("<html><a>SIGN IN</a></html>"),                                # logged out
+             inst("", 302, f"{BASE}/login?next=/x"),                             # redirect to login: logged out
+             inst("<html>Google Chrome</html>")]                                 # logged in
+    assert zap_report.login_state(insts, m) == (4, 2)
+    assert [i["logged_out"] for i in insts] == [False, False, False, True, True, False]
