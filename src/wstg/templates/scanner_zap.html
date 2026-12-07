@@ -132,7 +132,9 @@
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <button data-confirm="Stop the ZAP run? The container is stopped; the run is stored as failed.">Stop</button></form>
 {% endif %}
-{% if run_log %}<pre class="small" style="max-height: 24em; overflow: auto">{{ run_log }}</pre>
+{% if run_log %}<p class="small">Last lines of the log below ·
+  <a href="{{ url_for('scanner_zap_log', name=target.name, job_id=run_job.id) }}">whole log of job {{ run_job.id }}</a></p>
+<pre class="small" style="max-height: 24em; overflow: auto">{{ run_log }}</pre>
 {% elif run_item and run_item.status in ('failed', 'refused') %}<p class="muted small">ZAP was not started for this job, so it
   has no log; the reason is above.</p>{% endif %}
 {% endif %}
@@ -147,8 +149,9 @@
 <table class="small"><tr><th>Part</th><th>Paths</th><th>Requests</th><th>Status</th><th>Alerts</th><th>Job</th><th>Session</th><th>Finished</th></tr>
 {% for p in campaign.parts %}<tr><td>{{ p.seq }}</td><td>{{ p.label }}</td><td>{{ p.requests }}</td>
   <td><span class="status s-{{ 'pass' if p.status == 'complete' else ('fail' if p.status == 'failed' else 'started') }}">{{ p.status }}</span>
-  {% if p.message %}<br><span class="muted">{{ p.message }}</span>{% endif %}</td>
-  <td>{{ p.instances if p.status == 'complete' else '' }}</td><td>{{ p.job_id or '' }}</td><td>{{ p.session }}</td>
+  {% if p.message %}<br><span class="muted">{{ p.message }}</span>{% endif %}
+  {% if p.job_id and p.status != 'pending' %}<br><a class="small" href="{{ url_for('scanner_zap_log', name=target.name, job_id=p.job_id, part=p.seq) }}">log of this part</a>{% endif %}</td>
+  <td>{{ p.instances if p.status == 'complete' else '' }}</td><td>{% if p.job_id %}<a href="{{ url_for('scanner_zap_log', name=target.name, job_id=p.job_id) }}">{{ p.job_id }}</a>{% endif %}</td><td>{{ p.session }}</td>
   <td>{{ p.finished_at or '' }}</td></tr>{% endfor %}
 </table>
 {% endif %}

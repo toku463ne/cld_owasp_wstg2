@@ -751,3 +751,33 @@ def test_page_shows_the_campaign(world, fake_docker, fake_session_probe):
     admin.post("/t/www.example.com/scanners/zap/run", data={"csrf": csrf_of(admin), "agree": "1",
                                                           "cookie_source": "capture", "parts": "1", "restart": "1"})
     assert zap_parts.latest_campaign(db, world["t"])["done"] == 0
+
+
+def test_log_section():
+    text = ("\n===== discovery =====\ncrawl\n\n===== part 1 of 2 (/a) =====\none\n"
+            "===== session: logged in =====\nmore\n\n===== part 2 of 2 (/b) =====\ntwo\nexit 1\n")
+    assert zap_run.log_section(text, 1) == "===== part 1 of 2 (/a) =====\none\n===== session: logged in =====\nmore\n\n"
+    assert zap_run.log_section(text, 2) == "===== part 2 of 2 (/b) =====\ntwo\nexit 1\n"
+    assert zap_run.log_section(text, 3) == ""
+
+
+def test_web_job_log(world, fake_docker):
+    db = world["db"]
+    users.add(db, "guest", GUEST_PW, "guest", actor="test")
+    app = create_app(world["cfg"], db)
+    app.config["TESTING"] = True
+    guest = app.test_client()
+    login(guest, "guest", GUEST_PW)
+    approve(world)
+    job_id = zap_run.enqueue(world["cfg"], db, catmod.load(), world["t"], "admin", agree=True,
+                             user="scan", password=SECRET)
+    base = f"/t/www.example.com/scanners/zap/run/{job_id}/log"
+    assert guest.get(base).status_code == 404                          # not started: no log
+    log = zap_run.log_path(world["cfg"], world["t"], job_id)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("===== part 1 of 2 (/a) =====\nok\n===== part 2 of 2 (/b) =====\nboom\n")
+    r = guest.get(base)
+    assert r.status_code == 200 and r.mimetype == "text/plain" and "boom" in r.get_data(as_text=True)
+    assert guest.get(base + "?part=2").get_data(as_text=True) == "===== part 2 of 2 (/b) =====\nboom\n"
+    assert guest.get(f"/t/www.example.com/scanners/zap/run/{job_id + 99}/log").status_code == 404
+    assert f"run/{job_id}/log" in guest.get("/t/www.example.com/scanners/zap").get_data(as_text=True)

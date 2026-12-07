@@ -263,6 +263,24 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             flash(f"Session not checked: {e}")
         return back(t, "run")
 
+    @app.get("/t/<name>/scanners/zap/run/<int:job_id>/log")
+    @login_required
+    def scanner_zap_log(name: str, job_id: int):
+        """The whole log of a ZAP job (credential values already masked when it was written);
+        ?part=N: only the lines of that part's container."""
+        t = load_target(name)
+        if not db.one("SELECT 1 FROM jobs WHERE id = ? AND target_id = ? AND mode = 'zap'", (job_id, t.id)):
+            abort(404)
+        path = zap_run.log_path(cfg, t, job_id)
+        if not path.is_file():
+            return Response(f"Job {job_id} has no log: ZAP was not started for it.\n", 404,
+                            mimetype="text/plain")
+        text = path.read_text(encoding="utf-8", errors="replace")
+        part = request.args.get("part", type=int)
+        if part:
+            text = zap_run.log_section(text, part) or f"No section for part {part} in the log of job {job_id}.\n"
+        return Response(text, mimetype="text/plain")
+
     @app.post("/t/<name>/scanners/zap/run/<int:job_id>/stop")
     @admin_required
     def scanner_zap_stop(name: str, job_id: int):

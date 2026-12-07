@@ -392,6 +392,10 @@ merge, end to end with a fake docker, expiry before a part and during one, retry
 Open: the merged report is imported only when the campaign is done (no partial alerts on the
 page meanwhile); a part that keeps failing blocks the campaign's end until it passes or the
 campaign is started over.
+Job logs on the page (2026-12-08): `GET /t/<target>/scanners/zap/run/<job>/log` serves a ZAP
+job's whole log (masked when written; `?part=N` = that part's section, `zap_run.log_section`);
+the campaign table links each job and each part's log, the run box links the whole log above the
+tail. A failed part's work folder is still removed, so the log is the only trace of why it failed.
 
 Open items (check on Kali with the real image):
 - File ownership with `--user uid:gid` on the mounted folder, and ZAP honouring

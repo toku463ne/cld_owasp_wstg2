@@ -376,6 +376,18 @@ def log_tail(cfg: Config, t: tmod.Target, job_id: int, lines: int = scanjob.LOG_
     return scanjob.log_tail(log_path(cfg, t, job_id), lines)
 
 
+def log_section(text: str, part: int) -> str:
+    """The lines of one part's container in a job log: from its "===== part N of" banner to the
+    banner of the next part or of the discovery (session-check notes in between stay)."""
+    out, inside = [], False
+    for line in text.splitlines():
+        if line.startswith("===== part ") or line.startswith("===== discovery"):
+            inside = line.startswith(f"===== part {part} of ")
+        if inside:
+            out.append(line)
+    return "\n".join(out) + ("\n" if out else "")
+
+
 def stop_container(job_id: int) -> None:
     scanjob.stop_container(SCANNER, job_id)
 
