@@ -396,6 +396,12 @@ Job logs on the page (2026-12-08): `GET /t/<target>/scanners/zap/run/<job>/log` 
 job's whole log (masked when written; `?part=N` = that part's section, `zap_run.log_section`);
 the campaign table links each job and each part's log, the run box links the whole log above the
 tail. A failed part's work folder is still removed, so the log is the only trace of why it failed.
+HAR entries ZAP cannot import (2026-12-08, seen on Kali: one entry with response status -1 failed
+a whole part's import, "Failed to find pattern: (HTTP/\d+...) +(\d{3})"): `plan_parts` leaves out
+entries with no response (status outside 100-599), `slim` normalises `httpVersion` (h2/h3/lower
+case/empty) and strips control characters from `statusText`; before each part's container
+`repair_part_file` does the same to a part file written earlier, so an open campaign is retried
+without starting over (the count left out goes to the log and the part's request count).
 
 Open items (check on Kali with the real image):
 - File ownership with `--user uid:gid` on the mounted folder, and ZAP honouring

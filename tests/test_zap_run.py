@@ -781,3 +781,51 @@ def test_web_job_log(world, fake_docker):
     assert guest.get(base + "?part=2").get_data(as_text=True) == "===== part 2 of 2 (/b) =====\nboom\n"
     assert guest.get(f"/t/www.example.com/scanners/zap/run/{job_id + 99}/log").status_code == 404
     assert f"run/{job_id}/log" in guest.get("/t/www.example.com/scanners/zap").get_data(as_text=True)
+
+
+def test_entries_zap_cannot_import_are_left_out(tmp_path):
+    bad = _x("GET", "/shop/dead")
+    bad["response"]["status"] = -1                     # no response: aborted / timed out
+    h2 = _x("GET", "/shop/h2")
+    h2["response"]["httpVersion"], h2["request"]["httpVersion"] = "h2", "h2"
+    h2["response"]["statusText"] = "OK\r\nX"
+    parts = zap_parts.plan_parts([bad, h2], [r"^https://www\.example\.com/.*"], [], size=10)
+    es = [e for p in parts for e in p["entries"]]
+    assert [e["request"]["url"] for e in es] == [f"{BASE}/shop/h2"]
+    assert es[0]["response"]["httpVersion"] == es[0]["request"]["httpVersion"] == "HTTP/2"
+    assert es[0]["response"]["statusText"] == "OKX"
+    assert [zap_parts.http_version(v) for v in ("", "http/1.1", "HTTP/1.0", "h3", "spdy")] == \
+        ["HTTP/1.1", "HTTP/1.1", "HTTP/1.0", "HTTP/3", "HTTP/1.1"]
+    # a part file written before the fix is repaired in place before ZAP reads it
+    f = tmp_path / "part-005.har"
+    old = zap_parts.slim(h2)
+    old["response"]["httpVersion"] = "h2"
+    f.write_text(zap_parts.har_doc([zap_parts.slim(bad), old]))
+    assert zap_parts.repair_part_file(f) == (1, 1)
+    doc = json.loads(f.read_text())["log"]["entries"]
+    assert len(doc) == 1 and doc[0]["response"]["httpVersion"] == "HTTP/2"
+    before = f.read_text()
+    assert zap_parts.repair_part_file(f) == (1, 0) and f.read_text() == before
+
+
+def test_part_file_of_an_open_campaign_is_repaired_before_the_retry(world, fake_docker, fake_session_probe):
+    session_world(world)
+    _parts_cfg(world)
+    cfg, db, t = world["cfg"], world["db"], world["t"]
+    fake_docker.set(parts={"work-002": "noreport"})
+    job = zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True, cookie_from_capture=True)
+    run_now(runner(world), job)
+    camp = zap_parts.latest_campaign(db, t)
+    f = zap_parts.part_file(cfg, t, camp["id"], 2)
+    doc = json.loads(f.read_text())
+    dead = json.loads(json.dumps(doc["log"]["entries"][0]))
+    dead["request"]["url"], dead["response"]["status"] = f"{BASE}/dead", -1   # as a pre-fix part file held it
+    doc["log"]["entries"].append(dead)
+    f.write_text(json.dumps(doc))
+    fake_docker.set(parts={})
+    job2 = zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True, cookie_from_capture=True)
+    run_now(runner(world), job2)
+    assert rmod.job_items(db, job2)[0]["status"] == "complete"
+    sent = [e["request"]["url"] for e in json.loads(fake_docker.parts()[-1]["har"])["log"]["entries"]]
+    assert sent and f"{BASE}/dead" not in sent
+    assert "1 request(s) with no response left out" in zap_run.log_path(cfg, t, job2).read_text()

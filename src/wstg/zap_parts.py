@@ -122,6 +122,29 @@ def _slim_headers(hs) -> list[dict]:
             if str(h.get("name", "")).lower() not in SECRET_HEADERS]
 
 
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def importable(entry: dict) -> bool:
+    """ZAP's HAR import rebuilds each response's status line ("HTTP/1.1 200 OK") and fails the
+    whole file on one it cannot match: an entry with no response (status 0 / -1: aborted,
+    blocked or timed out) is left out."""
+    try:
+        return 100 <= int(((entry or {}).get("response") or {}).get("status") or 0) <= 599
+    except (TypeError, ValueError):
+        return False
+
+
+def http_version(v) -> str:
+    """ "HTTP/x.y" as ZAP's import expects it: h2 / h3 / lower case / empty normalised."""
+    v = str(v or "").strip().upper()
+    if v in ("H2", "HTTP/2.0"):
+        return "HTTP/2"
+    if v in ("H3", "HTTP/3.0"):
+        return "HTTP/3"
+    return v if re.fullmatch(r"HTTP/\d+(?:\.\d+)?", v) else "HTTP/1.1"
+
+
 def slim(entry: dict) -> dict:
     """A HAR entry without session values: cookies and auth headers dropped, response text cut."""
     req, resp = entry.get("request") or {}, entry.get("response") or {}
@@ -132,13 +155,14 @@ def slim(entry: dict) -> dict:
     return {
         "startedDateTime": entry.get("startedDateTime") or "1970-01-01T00:00:00.000Z", "time": 0,
         "request": {"method": str(req.get("method") or "GET").upper(), "url": str(req.get("url") or ""),
-                    "httpVersion": req.get("httpVersion") or "HTTP/1.1", "headers": _slim_headers(req.get("headers")),
+                    "httpVersion": http_version(req.get("httpVersion")), "headers": _slim_headers(req.get("headers")),
                     "queryString": req.get("queryString") or [], "cookies": [], "headersSize": -1,
                     "bodySize": len(str((pd or {}).get("text") or "")),
                     **({"postData": {"mimeType": str(pd.get("mimeType") or ""), "text": str(pd.get("text") or ""),
                                      "params": pd.get("params") or []}} if pd else {})},
-        "response": {"status": int(resp.get("status") or 0), "statusText": str(resp.get("statusText") or ""),
-                     "httpVersion": resp.get("httpVersion") or "HTTP/1.1",
+        "response": {"status": int(resp.get("status") or 0),
+                     "statusText": _CTRL_RE.sub("", str(resp.get("statusText") or "")),
+                     "httpVersion": http_version(resp.get("httpVersion")),
                      "headers": _slim_headers(resp.get("headers")), "cookies": [],
                      "content": {"size": len(text), "mimeType": mime, "text": text[:BODY_CAP]},
                      "redirectURL": str(resp.get("redirectURL") or ""), "headersSize": -1, "bodySize": len(text)},
@@ -167,7 +191,7 @@ def plan_parts(entries: list[dict], include: list[str], exclude: list[str], *, s
         req = (e or {}).get("request") or {}
         url = str(req.get("url") or "").split("#")[0]
         method = str(req.get("method") or "GET").upper()
-        if not url or method in ("CONNECT", "OPTIONS"):
+        if not url or method in ("CONNECT", "OPTIONS") or not importable(e):
             continue
         if not any(_rx(p, url) for p in include) or any(_rx(p, url) for p in exclude):
             continue
@@ -221,6 +245,26 @@ def part_file(cfg: Config, t: tmod.Target, cid: int, seq: int) -> Path:
     return campaign_dir(cfg, t, cid) / f"part-{seq:03d}.har"
 
 
+def repair_part_file(path: Path) -> tuple[int, int]:
+    """Make a part file written before importable()/http_version() existed readable by ZAP's
+    import: entries with no response dropped, versions and status texts normalised. Rewritten
+    only when something changed. (kept, dropped)."""
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    entries = (doc.get("log") or {}).get("entries") or []
+    before = har_doc(entries)
+    kept = [e for e in entries if importable(e)]
+    for e in kept:
+        for side in ("request", "response"):
+            e[side]["httpVersion"] = http_version(e[side].get("httpVersion"))
+        e["response"]["statusText"] = _CTRL_RE.sub("", str(e["response"].get("statusText") or ""))
+    new = har_doc(kept)
+    if new != before:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(new)
+        tmp.rename(path)
+    return len(kept), len(entries) - len(kept)
+
+
 def report_dir(cfg: Config, t: tmod.Target, cid: int, seq: int) -> Path:
     return campaign_dir(cfg, t, cid) / f"part-{seq:03d}-reports"
 
@@ -271,6 +315,11 @@ def save_parts(cfg: Config, db: dbmod.Database, t: tmod.Target, cid: int, parts:
         conn.executemany("INSERT INTO zap_parts (campaign_id, seq, label, requests) VALUES (?,?,?,?)",
                          [(cid, i, p["label"], len(p["entries"])) for i, p in enumerate(parts, 1)])
         conn.execute("UPDATE zap_campaigns SET discovered_at = ? WHERE id = ?", (dbmod.utcnow(), cid))
+
+
+def set_requests(db: dbmod.Database, part_id: int, n: int) -> None:
+    with db.tx() as conn:
+        conn.execute("UPDATE zap_parts SET requests = ? WHERE id = ?", (n, part_id))
 
 
 def mark_part(db: dbmod.Database, part_id: int, status: str, *, job: int, session: str = "", instances: int = 0,

@@ -634,6 +634,18 @@ def _run_parts(runner, job: dict, t: tmod.Target, creds: dict, ok: dict, kind: s
             if dead:
                 return Outcome("failed", f"{dead} before {what}; {camp['done']} of {len(camp['parts'])} part(s) "
                                          "done. Log in again and run again: the done parts are skipped")
+            kept, dropped = zap_parts.repair_part_file(zap_parts.part_file(cfg, t, cid, p["seq"]))
+            if dropped:
+                note(f"{what}: {dropped} request(s) with no response left out (ZAP's HAR import cannot read "
+                     f"them); {kept} left")
+                zap_parts.set_requests(db, p["id"], kept)
+            if not kept:
+                rdir = zap_parts.report_dir(cfg, t, cid, p["seq"])
+                rdir.mkdir(parents=True, exist_ok=True)
+                zap_parts.mark_part(db, p["id"], "complete", job=job_id, session=source,
+                                    message="no request with a response to scan")
+                camp = zap_parts.campaign(db, cid)
+                continue
             work = cdir / f"work-{p['seq']:03d}"
             res = container(work, part_yaml, ((zap_parts.part_file(cfg, t, cid, p["seq"]),
                                                f"{zap_parts.IN_DIR}/{zap_parts.PART_FILE}", "ro"),), what)
