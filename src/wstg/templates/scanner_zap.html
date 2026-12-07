@@ -134,6 +134,24 @@
 {% endif %}
 {% if run_log %}<pre class="small" style="max-height: 24em; overflow: auto">{{ run_log }}</pre>{% endif %}
 {% endif %}
+{% if campaign %}
+<details id="campaign" {{ 'open' if campaign.status == 'open' else '' }}><summary>Run in parts: campaign {{ campaign.id }} ·
+  <b>{{ campaign.status }}</b> · {% if campaign.discovered_at %}{{ campaign.done }} of {{ campaign.parts | length }} part(s)
+  done{% else %}discovery not done yet{% endif %}{% if campaign.evidence_ver %} · zap-report v{{ campaign.evidence_ver }}{% endif %}</summary>
+<p class="muted small">Plan #{{ campaign.config_id }} · started {{ campaign.created_at }} by {{ campaign.created_by }}.
+  The next run continues this campaign and skips the done parts; when the last part is done, one zap-report version
+  holds every part's report and the merged report is imported below.</p>
+{% if campaign.parts %}
+<table class="small"><tr><th>Part</th><th>Paths</th><th>Requests</th><th>Status</th><th>Alerts</th><th>Job</th><th>Session</th><th>Finished</th></tr>
+{% for p in campaign.parts %}<tr><td>{{ p.seq }}</td><td>{{ p.label }}</td><td>{{ p.requests }}</td>
+  <td><span class="status s-{{ 'pass' if p.status == 'complete' else ('fail' if p.status == 'failed' else 'started') }}">{{ p.status }}</span>
+  {% if p.message %}<br><span class="muted">{{ p.message }}</span>{% endif %}</td>
+  <td>{{ p.instances if p.status == 'complete' else '' }}</td><td>{{ p.job_id or '' }}</td><td>{{ p.session }}</td>
+  <td>{{ p.finished_at or '' }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+</details>
+{% endif %}
 {% if not running and not problem %}
 {% if other_job %}<div class="warnbox">Job {{ other_job.id }} of this target is {{ other_job.status }}; a ZAP run can be queued after it ends.</div>{% endif %}
 <ul class="small">{% for c in run_checks %}<li><span class="status s-{{ 'pass' if c.ok else 'fail' }}">{{ 'ok' if c.ok else 'no' }}</span>
@@ -163,6 +181,14 @@
     formnovalidate>Check session</button> runs that check alone (two GET requests, no scan).</p>
   <label class="small"><input type="checkbox" name="skip_session_check" value="1"> Run even when the session check
     says logged out (the check was wrong)</label>
+  {% endif %}
+  <label><input type="checkbox" name="parts" value="1" {{ 'checked' if run_kind == 'session' else '' }}> Run in parts
+    (resumable): one crawl, then one container per group of at most {{ part_size }} requests; a run that stops (the
+    session expired, Stop, the time limit) is continued by the next run, skipping the done parts.{% if run_kind == 'session' and session_every %}
+    The session is checked before each container and every {{ session_every // 60 }} min while one runs.{% endif %}</label>
+  {% if campaign and campaign.status == 'open' %}
+  <label class="small"><input type="checkbox" name="restart" value="1"> Start campaign {{ campaign.id }} over (crawl
+    again; its {{ campaign.done }} done part(s) are dropped)</label>
   {% endif %}
   <label><input type="checkbox" name="agree" value="1" required> The owner agreed to this active scan, at this time
     (it sends attack traffic to {{ target.name }}).</label>

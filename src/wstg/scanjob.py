@@ -247,17 +247,22 @@ class RunResult:
 
 
 def run_container(runner, scanner: str, job_id: int, argv: list[str], *, cwd: Path, log: Path,
-                  secret_env: dict[str, str], secrets: list[str], timeout: int) -> RunResult:
+                  secret_env: dict[str, str], secrets: list[str], timeout: int, append: bool = False,
+                  watch: tuple[int, object] | None = None) -> RunResult:
     """Run `docker run ...` (argv[0] == "docker") for a job: the secret values ride in the docker
     client's environment only; the output goes to `log` with them masked. Stop/cancel and the
     time limit stop the container (docker stop, then kill). The container is run without --rm so
-    that, once it exited, whether the memory limit killed it can be read; it is removed then."""
+    that, once it exited, whether the memory limit killed it can be read; it is removed then.
+    append: add to the log (several containers of one job). watch: (seconds, fn) - fn() is called
+    that often while the container runs; a non-empty answer stops it with that message (a ZAP
+    session that expired)."""
     env = docker_env()
     exe = shutil.which(DOCKER, path=env["PATH"])
     if not exe:
         raise ScanJobError("docker is not installed")
     log.parent.mkdir(mode=0o700, exist_ok=True)
-    log.write_text("")
+    if not append or not log.exists():
+        log.write_text("")
     remove_container(scanner, job_id)          # a leftover of a crashed worker would block the name
     env.update(secret_env)
     started, t0 = dbmod.utcnow(), time.monotonic()
@@ -269,6 +274,7 @@ def run_container(runner, scanner: str, job_id: int, argv: list[str], *, cwd: Pa
     pump = threading.Thread(target=_pump, args=(proc.stdout, log, secrets), daemon=True)
     pump.start()
     stop_sent, killed, next_beat = None, False, 0.0
+    next_watch = watch[0] if watch and watch[0] > 0 else None
     while True:
         try:
             exit_code = proc.wait(timeout=POLL_SECONDS)
@@ -282,6 +288,9 @@ def run_container(runner, scanner: str, job_id: int, argv: list[str], *, cwd: Pa
                 cancelled, message = True, "stopped by a tester"
         if elapsed > timeout and not stop_sent:
             message = f"timed out after {timeout} s"
+        if next_watch is not None and elapsed >= next_watch and not stop_sent and not message:
+            next_watch = elapsed + watch[0]
+            message = watch[1]() or ""
         if message and not stop_sent:
             stop_sent = time.monotonic()
             threading.Thread(target=stop_container, args=(scanner, job_id), daemon=True).start()

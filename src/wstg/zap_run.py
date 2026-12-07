@@ -17,6 +17,10 @@ cookie (${ZAP_SESSION_COOKIE}) is pasted, or taken from the latest browser captu
 state, instead. Before the container starts, that cookie is checked (zap_session.py): a
 run whose cookie is logged out is refused before ZAP starts, unless the tester chose to run
 anyway (jobs.session_check = 0). "Check session" on the page runs the same check alone.
+A run in parts (zap_parts.py: discovery, then one container per group of requests, resumable)
+is the default for a session plan: a run continues the open campaign and skips done parts,
+the session is checked before each container and every WSTG_ZAP_SESSION_EVERY seconds while
+one runs, and an expired session stops the run with the part left pending.
 They reach the worker through a one-time 0600 file in a RAM-backed runtime folder
 ($XDG_RUNTIME_DIR/wstg2, else /dev/shm), deleted as the job starts (or is cancelled), and
 reach the container as environment variables of the docker client (`-e NAME` without a
@@ -44,7 +48,7 @@ from . import db as dbmod
 from . import evidence as evmod
 from . import targets as tmod
 from . import resolve as resmod
-from . import scanjob, zap_report, zap_session, zapgen
+from . import scanjob, zap_parts, zap_report, zap_session, zapgen
 from .config import Config
 
 EVIDENCE_ID = zap_report.EVIDENCE_ID
@@ -239,8 +243,9 @@ def _cred_path(job_id: int) -> Path:
     return scanjob.secrets_path(SCANNER, job_id)
 
 
-def put_credentials(job_id: int, user: str = "", password: str = "", cookie: str = "") -> None:
-    scanjob.put_secrets(SCANNER, job_id, {"user": user, "password": password, "cookie": cookie})
+def put_credentials(job_id: int, user: str = "", password: str = "", cookie: str = "", source: str = "") -> None:
+    """source: where the cookie came from (not a secret; rides along so the parts can record it)."""
+    scanjob.put_secrets(SCANNER, job_id, {"user": user, "password": password, "cookie": cookie, "source": source})
 
 
 def take_credentials(job_id: int) -> dict | None:
@@ -256,7 +261,10 @@ def drop_credentials(job_id: int) -> None:
 
 def enqueue(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, t: tmod.Target, actor: str, *,
             agree: bool, user: str = "", password: str = "", cookie: str = "",
-            cookie_from_capture: bool = False, session_check: bool = True) -> int:
+            cookie_from_capture: bool = False, session_check: bool = True, parts: bool | None = None,
+            restart: bool = False) -> int:
+    """parts: run in parts (zap_parts.py); None = yes for a session plan. restart: a run in parts
+    starts the campaign again instead of continuing it."""
     from . import runner as rmod
     if not agree:
         raise ZapRunError("ZAP's active scan sends attack traffic: confirm the owner agreed (--agree)")
@@ -278,6 +286,12 @@ def enqueue(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, t: tmod.Target
             source = "pasted"
     else:
         cookie = ""
+    in_parts = (kind == "session") if parts is None else bool(parts)
+    if in_parts:
+        try:
+            zap_parts.derive(ok["yaml"])
+        except zap_parts.ZapPartsError as e:
+            raise ZapRunError(str(e)) from None
     ev = cat.evidence.get(EVIDENCE_ID)
     if not ev:
         raise ZapRunError(f"{EVIDENCE_ID} is not in the catalog")
@@ -286,13 +300,16 @@ def enqueue(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, t: tmod.Target
     except rmod.RunError as e:
         raise ZapRunError(str(e)) from None
     with db.tx() as conn:
-        conn.execute("UPDATE jobs SET zap_config = ?, session_check = ? WHERE id = ?",
-                     (ok["plan"]["id"], 1 if (session_check or kind != "session") else 0, job_id))
+        conn.execute("UPDATE jobs SET zap_config = ?, session_check = ?, zap_parts = ? WHERE id = ?",
+                     (ok["plan"]["id"], 1 if (session_check or kind != "session") else 0, int(in_parts), job_id))
         db.audit(conn, actor, "zap.run.enqueue", target=t.name, job=job_id, config=ok["plan"]["id"],
                  sha256=ok["plan"]["sha256"], image=cfg.zap_image, agree=True, session=source or None,
-                 session_check=None if kind != "session" else bool(session_check))
+                 session_check=None if kind != "session" else bool(session_check), parts=in_parts,
+                 restart=restart or None)
+    if in_parts:
+        zap_parts.open_campaign(db, t, ok["plan"], actor, restart=restart)
     if (user and password) or cookie:
-        put_credentials(job_id, user, password, cookie)
+        put_credentials(job_id, user, password, cookie, source)
     return job_id
 
 
@@ -329,12 +346,16 @@ def proxy_args(proxy: str) -> tuple[list[str], list[str]]:
 
 
 def build_argv(cfg: Config, job_id: int, workdir: Path, add_host: tuple[str, str], *,
-               kind: str) -> list[str]:
+               kind: str, mounts: tuple = ()) -> list[str]:
+    """mounts: extra (host path, container path, "ro"|"rw") bind mounts (a run in parts)."""
     d_proxy, z_proxy = proxy_args(cfg.http_proxy)
     argv = [DOCKER, "run", "--name", container_name(job_id),
             "--memory", cfg.zap_memory, "--memory-swap", cfg.zap_memory,
             "--user", f"{os.getuid()}:{os.getgid()}",
-            "-v", f"{workdir}:{WORKDIR}:rw", "-e", f"HOME={WORKDIR}/.home"]
+            "-v", f"{workdir}:{WORKDIR}:rw"]
+    for host, ctr, mode in mounts:
+        argv += ["-v", f"{host}:{ctr}:{mode}"]
+    argv += ["-e", f"HOME={WORKDIR}/.home"]
     if kind == "login":                                        # values come from the docker client's environment
         argv += ["-e", "ZAP_USER", "-e", "ZAP_PASS"]
     elif kind == "session":
@@ -392,6 +413,8 @@ def _run(runner, job: dict, t: tmod.Target, creds: dict | None):
         if sc["state"] == "logged-out":
             return Outcome("failed", zap_session.summary(sc) + ". ZAP was not started: log in again (capture "
                            "again or paste a fresh Cookie header) and start the run again")
+    if job.get("zap_parts"):
+        return _run_parts(runner, job, t, creds, ok, kind)
 
     tmp = store.begin(t, EVIDENCE_ID)
     os.chmod(tmp, 0o700)
@@ -461,6 +484,242 @@ def _run(runner, job: dict, t: tmod.Target, creds: dict | None):
     return Outcome("complete", msg, v.version, exit_code)
 
 
+# ---- a run in parts --------------------------------------------------------------------
+
+SESSION_EXPIRED = "session expired"
+
+
+def _capture_entries(store: evmod.Store, t: tmod.Target) -> list[dict]:
+    """The requests of the latest browser capture (the person's logged-in browsing)."""
+    from . import entrypoints as ep
+    from . import har as harmod
+    v = store.load(t.name, "har-browse")
+    if not v:
+        return []
+    out = []
+    for f in ep._files(v.path):
+        if f.suffix.lower() == ".har":
+            out += harmod._load(f) or []
+    return out
+
+
+def _run_parts(runner, job: dict, t: tmod.Target, creds: dict, ok: dict, kind: str):
+    """Discovery (once per campaign), then each part not done yet, one container each. Ends
+    with one complete zap-report version only when every part is done."""
+    from . import har as harmod
+    from .runner import Outcome
+    db, cfg, store = runner.db, runner.cfg, runner.store
+    job_id = job["id"]
+    try:
+        disc_yaml, part_yaml = zap_parts.derive(ok["yaml"])
+    except zap_parts.ZapPartsError as e:
+        return Outcome("refused", str(e))
+    camp = zap_parts.open_campaign(db, t, ok["plan"], "worker")
+    cid = camp["id"]
+    cdir = zap_parts.campaign_dir(cfg, t, cid)
+    cdir.mkdir(parents=True, exist_ok=True)
+    os.chmod(cdir, 0o700)
+    log = log_path(cfg, t, job_id)
+    log.parent.mkdir(mode=0o700, exist_ok=True)
+    log.write_text("")
+    secret_env, secrets = {}, []
+    if kind == "login":
+        secret_env = {"ZAP_USER": creds["user"], "ZAP_PASS": creds["password"]}
+        secrets = [creds["password"], creds["user"]] if len(creds["user"]) >= 4 else [creds["password"]]
+    elif kind == "session":
+        secret_env = {"ZAP_SESSION_COOKIE": creds["cookie"]}
+        secrets = scanjob.cookie_secrets(creds["cookie"])
+    source = creds.get("source") or ""
+    checking = kind == "session" and job.get("session_check", 1)
+    deadline = time.monotonic() + cfg.zap_timeout
+
+    def note(text: str) -> None:
+        with log.open("a", encoding="utf-8") as f:
+            f.write(f"\n===== {text} =====\n")
+
+    def session_dead() -> str:
+        if not checking:
+            return ""
+        sc = session_check(runner, t, ok, creds["cookie"])
+        if sc["state"] != "logged-out":
+            return ""
+        note(zap_session.summary(sc))
+        return f"{SESSION_EXPIRED}: " + "; ".join(sc["reasons"])
+
+    watch = (cfg.zap_session_every, session_dead) if checking and cfg.zap_session_every else None
+
+    def container(work: Path, plan_text: str, mounts: tuple, label: str):
+        shutil.rmtree(work, ignore_errors=True)
+        (work / ".home" / ".ZAP").mkdir(parents=True)
+        os.chmod(work, 0o700)
+        (work / "plan.yaml").write_text(plan_text)
+        (work / ".home" / ".ZAP" / ".ZAP_JVM.properties").write_text(_heap(cfg.zap_memory) + "\n")
+        (work / "reports").mkdir()
+        argv = build_argv(cfg, job_id, work, ok["add_host"], kind=kind, mounts=mounts)
+        note(label)
+        left = int(deadline - time.monotonic())
+        if left < 60:
+            return None
+        res = scanjob.run_container(runner, SCANNER, job_id, argv, cwd=work, log=log, secret_env=secret_env,
+                                    secrets=secrets, timeout=left, append=True, watch=watch)
+        shutil.rmtree(work / ".home", ignore_errors=True)
+        return res
+
+    def stopped(res, what: str) -> Outcome | None:
+        """The Outcome that ends the job, or None to go on."""
+        done = zap_parts.campaign(db, cid)
+        progress = f"{done['done']} of {len(done['parts'])} part(s) done" if done["parts"] else "discovery not done"
+        if res is None:
+            return Outcome("failed", f"timed out (WSTG_ZAP_TIMEOUT) before {what}; {progress}: run again to continue")
+        if res.cancelled:
+            return Outcome("cancelled", f"stopped during {what}; {progress}: run again to continue")
+        if res.message.startswith(SESSION_EXPIRED):
+            return Outcome("failed", f"{res.message} during {what}; {progress}. Log in again (capture again or paste "
+                                     "a fresh Cookie header) and run again: the done parts are skipped")
+        if res.message:
+            return Outcome("failed", f"{res.message} during {what}; {progress}: run again to continue")
+        return None
+
+    try:
+        # 1. discovery
+        if not camp["discovered_at"]:
+            dead = session_dead()
+            if dead:
+                return Outcome("failed", dead + "; nothing was scanned. Log in again and run again")
+            out = scanjob.runtime_dir() / f"zap-{job_id}-out"      # RAM: the export holds the cookie
+            shutil.rmtree(out, ignore_errors=True)
+            out.mkdir(mode=0o700)
+            try:
+                res = container(cdir / "discovery", disc_yaml, ((out, zap_parts.OUT_DIR, "rw"),), "discovery")
+                end = stopped(res, "the discovery")
+                if end:
+                    return end
+                found = harmod._load(out / zap_parts.EXPORT_FILE)
+            finally:
+                shutil.rmtree(out, ignore_errors=True)
+            if found is None:
+                why = scanjob.exit_reason(res, cfg.zap_memory, "WSTG_ZAP_MEMORY") or \
+                    f"exit code {res.exit_code}"
+                return Outcome("failed", f"the discovery exported no requests ({why}); check the log and the "
+                                         "export job of ZAP")
+            include, exclude = zap_parts.scope_of(ok["yaml"])
+            auth = ok["plan"]["plan"]["draft"]["auth"]
+            parts = zap_parts.plan_parts(found + _capture_entries(store, t), include, exclude,
+                                         size=cfg.zap_part_size, login_url=auth.get("loginRequestUrl") or "")
+            if not parts:
+                return Outcome("failed", "the discovery and the capture found no request in scope to scan")
+            zap_parts.save_parts(cfg, db, t, cid, parts)
+            note(f"{len(parts)} part(s) of at most {cfg.zap_part_size} requests, "
+                 f"{sum(len(p['entries']) for p in parts)} request(s)")
+        # 2. the parts not done yet
+        camp = zap_parts.campaign(db, cid)
+        todo = [p for p in camp["parts"] if p["status"] != "complete"]
+        for p in todo:
+            if runner._heartbeat(job_id, 1) in ("cancelling", "stop"):
+                return Outcome("cancelled", f"stopped before part {p['seq']}; run again to continue")
+            what = f"part {p['seq']} of {len(camp['parts'])} ({p['label']})"
+            dead = session_dead()
+            if dead:
+                return Outcome("failed", f"{dead} before {what}; {camp['done']} of {len(camp['parts'])} part(s) "
+                                         "done. Log in again and run again: the done parts are skipped")
+            work = cdir / f"work-{p['seq']:03d}"
+            res = container(work, part_yaml, ((zap_parts.part_file(cfg, t, cid, p["seq"]),
+                                               f"{zap_parts.IN_DIR}/{zap_parts.PART_FILE}", "ro"),), what)
+            end = stopped(res, what)
+            if end:
+                zap_parts.mark_part(db, p["id"], "pending", job=job_id, session=source)
+                shutil.rmtree(work, ignore_errors=True)
+                return end
+            reports = sorted(x for x in (work / "reports").rglob("*") if x.is_file() and not x.is_symlink())
+            jsons = [x for x in reports if x.suffix.lower() == ".json"]
+            try:
+                parsed = zap_report.parse(jsons[-1].read_bytes()) if jsons else None
+            except zap_report.ZapReportError:
+                parsed = None
+            if parsed is None:
+                why = scanjob.exit_reason(res, cfg.zap_memory, "WSTG_ZAP_MEMORY") or \
+                    f"no readable JSON report (exit code {res.exit_code})"
+                zap_parts.mark_part(db, p["id"], "failed", job=job_id, session=source, message=why)
+                note(f"{what} failed: {why}")
+                shutil.rmtree(work, ignore_errors=True)
+                continue
+            rdir = zap_parts.report_dir(cfg, t, cid, p["seq"])
+            shutil.rmtree(rdir, ignore_errors=True)
+            shutil.move(str(work / "reports"), str(rdir))
+            shutil.rmtree(work, ignore_errors=True)
+            zap_parts.mark_part(db, p["id"], "complete", job=job_id, session=source,
+                                instances=len(parsed["instances"]))
+            camp = zap_parts.campaign(db, cid)
+    finally:
+        secret_env = {}
+
+    camp = zap_parts.campaign(db, cid)
+    failed = [p for p in camp["parts"] if p["status"] != "complete"]
+    if failed:
+        return Outcome("failed", f"{camp['done']} of {len(camp['parts'])} part(s) done; part(s) "
+                                 f"{', '.join(str(p['seq']) for p in failed)} failed ({failed[0]['message']}): run "
+                                 "again to retry them")
+    return _finish_campaign(runner, job, t, ok, camp, disc_yaml, part_yaml, log)
+
+
+def _finish_campaign(runner, job: dict, t: tmod.Target, ok: dict, camp: dict, disc_yaml: str, part_yaml: str,
+                     log: Path):
+    """Every part is done: one complete zap-report version with all part reports and a merged one."""
+    from .runner import Outcome
+    db, cfg, store = runner.db, runner.cfg, runner.store
+    cid = camp["id"]
+    tmp = store.begin(t, EVIDENCE_ID)
+    os.chmod(tmp, 0o700)
+    (tmp / "plan.yaml").write_text(ok["yaml"])
+    (tmp / "plan-discovery.yaml").write_text(disc_yaml)
+    (tmp / "plan-part.yaml").write_text(part_yaml)
+    shutil.copyfile(log, tmp / "zap.log")
+    docs, items = [], [evmod.Item("text", "zap.log", "", 0, caption="ZAP log (last run of the campaign)",
+                                  mime="text/plain"),
+                       evmod.Item("text", "plan.yaml", "", 0, caption="plan approved", mime="text/plain"),
+                       evmod.Item("text", "plan-discovery.yaml", "", 0, caption="discovery plan run (derived)",
+                                  mime="text/plain"),
+                       evmod.Item("text", "plan-part.yaml", "", 0, caption="part plan run (derived)",
+                                  mime="text/plain")]
+    lines = []
+    for p in camp["parts"]:
+        src = zap_parts.report_dir(cfg, t, cid, p["seq"])
+        dst = tmp / "reports" / f"part-{p['seq']:03d}"
+        shutil.copytree(src, dst)
+        for f in sorted(x for x in dst.rglob("*") if x.is_file()):
+            items.append(evmod.Item("file", str(f.relative_to(tmp)), "", 0, name=f.name))
+            if f.suffix.lower() == ".json":
+                docs.append(f.read_bytes())
+        lines.append(f"part {p['seq']}: {p['label']} - {p['requests']} request(s), {p['instances']} alert "
+                     f"instance(s), job {p['job_id']}, session {p['session'] or '-'}, {p['finished_at']}")
+    (tmp / "parts.txt").write_text("\n".join(lines) + "\n")
+    items.append(evmod.Item("text", "parts.txt", "", 0, caption="parts: which job and session scanned each",
+                            mime="text/plain"))
+    merged = zap_parts.merge_reports(docs)
+    name = f"zap-parts-campaign-{cid}.json"
+    (tmp / name).write_bytes(merged)
+    items.append(evmod.Item("file", name, "", 0, name=name, caption="all parts merged (imported)"))
+    parsed = zap_report.parse(merged)
+    v = store.commit(t, EVIDENCE_ID, tmp, source="auto", actor="worker", status="complete",
+                     summary=f"ZAP run in {len(camp['parts'])} parts", items=items,
+                     extra_meta={"tool": "docker", "image": cfg.zap_image, "job_id": job["id"],
+                                 "zap_config": job["zap_config"], "plan_sha256": ok["plan"]["sha256"],
+                                 "campaign": cid, "parts": len(camp["parts"]),
+                                 "session_check": ("before each container" if job.get("session_check", 1) else
+                                                   "skipped") if ok["plan"]["plan"]["draft"]["auth"].get("method")
+                                 == "session" else None,
+                                 "jobs": sorted({p["job_id"] for p in camp["parts"]}),
+                                 "proxy": bool(cfg.http_proxy),
+                                 "resolve": f"{ok['add_host'][0]}:{ok['add_host'][1]}" if ok["add_host"][0] else None})
+    zap_parts.finish(db, cid, v.version)
+    zap_parts.drop_files(cfg, t, cid)
+    rep = zap_report.index_report(db, runner.cat, t, merged, name, v.version, "worker", parsed=parsed, job=job["id"])
+    msg = f"all {len(camp['parts'])} parts done; {rep['instances']} alert instance(s)"
+    if rep["warnings"]:
+        msg += "; " + "; ".join(rep["warnings"])
+    return Outcome("complete", msg, v.version, 0)
+
+
 def recover_containers(db: dbmod.Database, job_ids: list[int]) -> None:
     """Stop the containers of ZAP jobs whose worker is gone (runner.recover)."""
     for jid in job_ids:
@@ -469,6 +728,10 @@ def recover_containers(db: dbmod.Database, job_ids: list[int]) -> None:
             stop_container(jid)
             scanjob.remove_container(SCANNER, jid)
             drop_credentials(jid)
+            try:                                    # a discovery export left in RAM (holds the cookie)
+                shutil.rmtree(scanjob.runtime_dir() / f"zap-{jid}-out", ignore_errors=True)
+            except scanjob.ScanJobError:
+                pass
 
 
 def active(db: dbmod.Database, t: tmod.Target) -> dict | None:

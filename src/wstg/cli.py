@@ -645,7 +645,7 @@ def cmd_zap_run(args) -> int:
             cookie = os.environ.get("ZAP_SESSION_COOKIE") or getpass.getpass("Cookie header (ZAP_SESSION_COOKIE): ")
         job = zap_run.enqueue(r.cfg, r.db, r.cat, t, args.actor, agree=args.agree, user=user, password=password,
                               cookie=cookie, cookie_from_capture=args.cookie_from_capture,
-                              session_check=not args.no_session_check)
+                              session_check=not args.no_session_check, parts=args.parts, restart=args.restart)
     except _zap_errors() as e:
         raise config.ConfigError(str(e)) from None
     print(f"{t.name}: ZAP run queued as job {job} ({r.cfg.zap_image})")
@@ -1218,6 +1218,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--cookie-from-capture", action="store_true",
                    help="login method 'session': take the session cookie from the latest browser capture "
                         "(otherwise ZAP_SESSION_COOKIE or a prompt)")
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--parts", dest="parts", action="store_true", default=None,
+                   help="run in parts, resumable (default for a plan with a person's session)")
+    g.add_argument("--no-parts", dest="parts", action="store_false", help="run in one container")
+    s.add_argument("--restart", action="store_true", help="a run in parts: start the campaign over")
     s.add_argument("--no-session-check", action="store_true",
                    help="login method 'session': start ZAP even when the check before it says the cookie is "
                         "logged out")

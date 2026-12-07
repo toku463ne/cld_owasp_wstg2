@@ -14,7 +14,7 @@ from . import evidence as evmod
 from . import tags as tagmod
 from . import targets as tmod
 from . import runner as rmod
-from . import zap_ai, zap_report, zap_run, zap_session, zapgen
+from . import zap_ai, zap_parts, zap_report, zap_run, zap_session, zapgen
 from .config import Config
 from .web import admin_required, login_required
 
@@ -93,6 +93,8 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             run_log=zap_run.log_tail(cfg, t, run_job["id"]) if run_job else "",
             run_checks=[] if (problem or running) else zap_run.preconditions(cfg, db, t),
             run_kind=run_kind, capture_session=cap_info, capture_session_error=cap_error,
+            campaign=zap_parts.latest_campaign(db, t), part_size=cfg.zap_part_size,
+            session_every=cfg.zap_session_every,
             other_job=None if running else rmod.active_job(db, t),
             zap_image=cfg.zap_image, zap_timeout=cfg.zap_timeout, zap_memory=cfg.zap_memory,
             diff_lines=diff_lines, diff_label=diff_label, prompt=prompt, prompt_error=prompt_error,
@@ -240,7 +242,8 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
                                      user=f.get("zap_user", ""), password=f.get("zap_pass", ""),
                                      cookie=f.get("zap_cookie", ""),
                                      cookie_from_capture=f.get("cookie_source") == "capture",
-                                     session_check=f.get("skip_session_check") != "1")
+                                     session_check=f.get("skip_session_check") != "1",
+                                     parts=f.get("parts") == "1", restart=f.get("restart") == "1")
             flash(f"ZAP run queued as job {job_id}; the worker starts it. This page shows the log while it runs.")
         except _ERRORS as e:
             flash(f"Not started: {e}")

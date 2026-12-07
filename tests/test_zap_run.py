@@ -18,7 +18,7 @@ from wstg import runner as rmod
 from wstg import tags as tagmod
 from wstg import targets as tm
 from wstg import users
-from wstg import zap_report, zap_run, zap_session, zapgen
+from wstg import zap_parts, zap_report, zap_run, zap_session, zapgen
 from wstg.web import create_app
 
 SECRET = "Pa55-w0rd-for-scan"
@@ -42,11 +42,25 @@ if args[0] == "inspect":
     print("true" if conf.get("mode") == "oom" else "false")
     sys.exit(0)
 if args[0] == "run":
-    work = pathlib.Path(args[args.index("-v") + 1].split(":")[0])
+    mounts = [args[i + 1] for i, a in enumerate(args) if a == "-v"]
+    work = pathlib.Path(mounts[0].split(":")[0])
     print("ZAP starting; user", os.environ.get("ZAP_USER"), "password", os.environ.get("ZAP_PASS"),
           "cookie", os.environ.get("ZAP_SESSION_COOKIE"), flush=True)
     assert (work / "plan.yaml").is_file()
+    plan = (work / "plan.yaml").read_text()
     mode = conf.get("mode", "ok")
+    if "type: export" in plan:                       # a run in parts: the discovery
+        out = next(pathlib.Path(m.split(":")[0]) for m in mounts if ":/zap/out:" in m)
+        if conf.get("discovery", "ok") == "ok":
+            (out / "discovered.har").write_text(pathlib.Path(conf["export"]).read_text())
+        print("discovery done", flush=True)
+        sys.exit(0)
+    if "type: import" in plan:                       # a run in parts: one part
+        part = next(m for m in mounts if ":/zap/in/part.har:" in m)
+        assert part.endswith(":ro")
+        with open(here / "parts.jsonl", "a") as f:
+            f.write(json.dumps({"work": work.name, "har": pathlib.Path(part.split(":")[0]).read_text()}) + "\n")
+        mode = conf.get("parts", {}).get(work.name, mode)
     if mode == "ok":
         (work / "reports" / "zap-full.json").write_bytes(pathlib.Path(conf["report"]).read_bytes())
         (work / "reports" / "zap-full.html").write_text("<html>report</html>")
@@ -67,6 +81,29 @@ sys.exit(2)
 '''
 
 
+EXPORT_SECRET = "zap-sent-cookie-5e4d3c"
+
+
+def _x(method, path, **kw):
+    from test_zap import entry
+    return entry(method, f"{BASE}{path}", headers=[{"name": "Cookie", "value": f"SID={EXPORT_SECRET}"},
+                                                   {"name": "Accept", "value": "*/*"}], **kw)
+
+
+# what the fake ZAP discovery exports: 5 requests in scope (two /shop, two /account, one /), one
+# duplicate, the login POST, a logout link, another host
+EXPORT_ENTRIES = [
+    _x("GET", "/"), _x("GET", "/shop/a?id=1"), _x("GET", "/shop/a?id=2"), _x("GET", "/shop/b"),
+    _x("GET", "/account/profile"),
+    _x("POST", "/account/update", mime="application/x-www-form-urlencoded", text="name=x",
+       params=[{"name": "name", "value": "x"}]),
+    _x("POST", "/login", mime="application/x-www-form-urlencoded", text="email=a&password=b",
+       params=[{"name": "email", "value": "a"}, {"name": "password", "value": "b"}]),
+    _x("GET", "/logout"),
+    {"request": {"method": "GET", "url": "https://other.example.net/x", "headers": []}, "response": {}},
+]
+
+
 def _obs(**w):
     """Observations of zap_session.probe: logged in unless overridden."""
     base = {"status": 200, "error": "", "length": 100, "location": "", "in_marker": False, "out_marker": False,
@@ -81,11 +118,14 @@ def fake_session_probe(monkeypatch):
     class Probe:
         obs = _obs()
         calls = []
+        script = []            # answers used first, one per check
+
     def child(url, cookie, markers, env):
         Probe.calls.append({"url": url, "cookie": cookie, "markers": markers, "env": env})
-        if isinstance(Probe.obs, Exception):
-            raise Probe.obs
-        return Probe.obs
+        obs = Probe.script.pop(0) if Probe.script else Probe.obs
+        if isinstance(obs, Exception):
+            raise obs
+        return obs
     monkeypatch.setattr(zap_session, "_child", child)
     return Probe
 
@@ -99,7 +139,6 @@ def fake_docker(tmp_path, monkeypatch):
     exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
     rep = tmp_path / "report.json"
     rep.write_bytes(report_json())
-    (bin_ / "fake.json").write_text(json.dumps({"mode": "ok", "report": str(rep)}))
     monkeypatch.setenv("PATH", f"{bin_}{os.pathsep}{os.environ['PATH']}")
     run_dir = tmp_path / "xdg"
     run_dir.mkdir(mode=0o700)
@@ -119,6 +158,13 @@ def fake_docker(tmp_path, monkeypatch):
 
         def runs(self):
             return [c for c in self.calls() if c["argv"][0] == "run"]
+
+        def parts(self):
+            p = bin_ / "parts.jsonl"
+            return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+    exp = tmp_path / "export.har"
+    exp.write_text(json.dumps({"log": {"entries": EXPORT_ENTRIES}}))
+    (bin_ / "fake.json").write_text(json.dumps({"mode": "ok", "report": str(rep), "export": str(exp)}))
     return Fake()
 
 
@@ -476,7 +522,7 @@ def test_run_anyway_skips_the_check_and_records_it(world, fake_docker, fake_sess
     cfg, db, t = world["cfg"], world["db"], world["t"]
     session_world(world)
     fake_session_probe.obs = _obs(in_marker=False, out_marker=True)
-    job = zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True, cookie_from_capture=True,
+    job = zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True, cookie_from_capture=True, parts=False,
                           session_check=False)
     assert run_now(runner(world), job) == "done"
     assert rmod.job_items(db, job)[0]["status"] == "complete" and fake_session_probe.calls == []
@@ -488,7 +534,7 @@ def test_unknown_check_runs_and_says_so(world, fake_docker, fake_session_probe):
     cfg, db, t = world["cfg"], world["db"], world["t"]
     session_world(world)
     fake_session_probe.obs = RuntimeError("timed out")
-    job = zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True, cookie_from_capture=True)
+    job = zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True, cookie_from_capture=True, parts=False)
     assert run_now(runner(world), job) == "done"
     item = rmod.job_items(db, job)[0]
     assert item["status"] == "complete" and "session check unknown" in item["message"]
@@ -526,3 +572,176 @@ def test_check_session_button(world, fake_docker, fake_session_probe):
     login(guest, "guest", GUEST_PW)
     r = guest.post("/t/www.example.com/scanners/zap/session-check", data={"csrf": csrf_of(guest)})
     assert r.status_code == 403
+
+
+# ---- a run in parts ------------------------------------------------------------------------
+
+def _parts_cfg(world, **kw):
+    world["cfg"] = dataclasses.replace(world["cfg"], zap_part_size=2, **kw)
+
+
+def _tree(root):
+    return "\n".join(p.read_text(errors="replace") for p in root.rglob("*") if p.is_file()) if root.exists() else ""
+
+
+def test_derived_plans_keep_the_approved_scope():
+    from test_zap import BASE as _  # noqa: F401
+    text = zapgen.DEFAULT_TEMPLATE.read_text()
+    draft = {"target": "www.example.com", "tag": "", "inputs": {}, "auth": {"method": "session", "warnings": []},
+             "urls": [f"{BASE}/"], "include": [r"^https://www\.example\.com/.*"], "exclude": [],
+             "tech": {"exclude": {}, "detected": {}, "unknown": []}, "filters": []}
+    plan = zapgen.render(draft, text)
+    disc, part = (yaml.safe_load(x) for x in zap_parts.derive(plan))
+    full = yaml.safe_load(plan)
+    assert disc["env"] == full["env"] == part["env"]
+    dtypes, ptypes = [j["type"] for j in disc["jobs"]], [j["type"] for j in part["jobs"]]
+    assert dtypes == ["replacer", "passiveScan-config", "spider", "spiderAjax", "passiveScan-wait", "export"]
+    assert ptypes == ["replacer", "passiveScan-config", "import", "passiveScan-wait", "activeScan", "report", "report"]
+    assert disc["jobs"][-1]["parameters"]["fileName"] == "/zap/out/discovered.har"
+    assert part["jobs"][2]["parameters"] == {"type": "har", "fileName": "/zap/in/part.har"}
+    assert [j for j in part["jobs"] if j["type"] == "activeScan"] == [j for j in full["jobs"] if j["type"] == "activeScan"]
+    with pytest.raises(zap_parts.ZapPartsError, match="spider"):
+        zap_parts.derive("jobs: [{type: activeScan}]")
+
+
+def test_plan_parts_filters_slims_and_groups():
+    parts = zap_parts.plan_parts(EXPORT_ENTRIES + EXPORT_ENTRIES[1:2], [r"^https://www\.example\.com/.*"],
+                                 [".*/logout.*"], size=2, login_url=f"{BASE}/login")
+    urls = [e["request"]["url"] for p in parts for e in p["entries"]]
+    assert sorted(urls) == sorted([f"{BASE}/", f"{BASE}/shop/a?id=1", f"{BASE}/shop/b", f"{BASE}/account/profile",
+                                   f"{BASE}/account/update"])            # id=2 is a duplicate of id=1
+    assert all(len(p["entries"]) <= 2 for p in parts)
+    assert [p["label"] for p in parts] == ["/", "/account", "/shop"]
+    text = json.dumps(parts)
+    assert EXPORT_SECRET not in text and '"Accept"' in text and "password" not in text
+
+
+def test_merge_reports_joins_the_same_alert():
+    a = json.loads(report_json())
+    merged = json.loads(zap_parts.merge_reports([json.dumps(a).encode(), json.dumps(a).encode()]))
+    n = sum(len(x["instances"]) for s in a["site"] for x in s["alerts"])
+    assert sum(len(x["instances"]) for s in merged["site"] for x in s["alerts"]) == 2 * n
+    assert len(merged["site"]) == len(a["site"])
+    assert zap_report.parse(json.dumps(merged).encode())["instances"]
+
+
+def test_session_run_in_parts_end_to_end(world, fake_docker, fake_session_probe):
+    session_world(world)
+    _parts_cfg(world)
+    cfg, db, t = world["cfg"], world["db"], world["t"]
+    job = zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True, cookie_from_capture=True)
+    assert db.one("SELECT zap_parts FROM jobs WHERE id = ?", (job,))["zap_parts"] == 1
+    assert run_now(runner(world), job) == "done"
+    item = rmod.job_items(db, job)[0]
+    assert item["status"] == "complete" and "parts done" in item["message"], item["message"]
+    camp = zap_parts.latest_campaign(db, t)
+    n = len(camp["parts"])
+    assert camp["status"] == "done" and camp["done"] == n >= 2 and camp["evidence_ver"] == item["version"]
+    assert len(fake_docker.runs()) == 1 + n                                       # discovery + one per part
+    assert all(p["session"].startswith("har-browse v") for p in camp["parts"])
+    sent = [(e["request"]["method"], e["request"]["url"]) for x in fake_docker.parts()
+            for e in json.loads(x["har"])["log"]["entries"]]
+    assert ("GET", f"{BASE}/account") in sent                                  # from the capture
+    assert ("POST", f"{BASE}/login") not in sent                               # the login request is never replayed
+    assert not any("logout" in u or "delete" in u or "other.example.net" in u for _, u in sent)
+    vdir = cfg.evidence_root / t.name / "zap-report" / f"v{item['version']:04d}"
+    names = {p.name for p in vdir.rglob("*")}
+    assert {"plan.yaml", "plan-discovery.yaml", "plan-part.yaml", "parts.txt", f"zap-parts-campaign-{camp['id']}.json"} <= names
+    rep = zap_report.latest_report(db, t)
+    assert rep and rep["evidence_ver"] == item["version"]
+    assert not zap_parts.campaign_dir(cfg, t, camp["id"]).exists()             # part files dropped when done
+    for secret in (SESSION_VALUE, CSRF_VALUE, EXPORT_SECRET):
+        for d in ("zap-report", "_zap-run"):                                   # (har-browse keeps its own state)
+            assert secret not in _tree(cfg.evidence_root / t.name / d)
+        assert secret not in "\n".join(db.connect().iterdump())
+    assert not list(zap_run.runtime_dir().glob("zap-*-out"))
+
+
+def test_expired_session_stops_and_the_next_run_continues(world, fake_docker, fake_session_probe):
+    session_world(world)
+    _parts_cfg(world)
+    cfg, db, t = world["cfg"], world["db"], world["t"]
+    # checks: before the run, before discovery, before part 1, then logged out before part 2
+    fake_session_probe.script = [_obs(), _obs(), _obs(), _obs(in_marker=False, out_marker=True)]
+    job = zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True, cookie_from_capture=True)
+    assert run_now(runner(world), job) == "done"
+    item = rmod.job_items(db, job)[0]
+    assert item["status"] == "failed" and "session expired" in item["message"] and "1 of" in item["message"]
+    camp = zap_parts.latest_campaign(db, t)
+    assert camp["status"] == "open" and camp["done"] == 1
+    assert zap_parts.campaign_dir(cfg, t, camp["id"]).exists()
+    for secret in (SESSION_VALUE, EXPORT_SECRET):                              # the open campaign's files too
+        assert secret not in _tree(cfg.evidence_root / t.name / "_zap-run")
+    first = len(fake_docker.runs())
+    assert first == 2                                                           # discovery + part 1
+    job2 = zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True, cookie_from_capture=True)
+    assert run_now(runner(world), job2) == "done"
+    assert rmod.job_items(db, job2)[0]["status"] == "complete"
+    camp = zap_parts.campaign(db, camp["id"])
+    assert camp["status"] == "done"
+    assert len(fake_docker.runs()) - first == len(camp["parts"]) - 1          # no new discovery, part 1 skipped
+    assert {p["job_id"] for p in camp["parts"]} == {job, job2}
+
+
+def test_session_dies_while_a_part_runs(world, fake_docker, fake_session_probe):
+    session_world(world)
+    _parts_cfg(world, zap_session_every=1)
+    cfg, db, t = world["cfg"], world["db"], world["t"]
+    fake_docker.set(parts={"work-001": "hang"})
+    # before the run, before discovery, before part 1, then the watch while part 1 hangs
+    fake_session_probe.script = [_obs(), _obs(), _obs(), _obs(in_marker=False, out_marker=True)]
+    job = zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True, cookie_from_capture=True)
+    assert run_now(runner(world), job) == "done"
+    item = rmod.job_items(db, job)[0]
+    assert item["status"] == "failed" and "session expired" in item["message"] and "during part 1" in item["message"]
+    camp = zap_parts.latest_campaign(db, t)
+    assert camp["parts"][0]["status"] == "pending" and camp["done"] == 0
+
+
+def test_failed_part_is_retried_and_restart_starts_over(world, fake_docker, fake_session_probe):
+    session_world(world)
+    _parts_cfg(world)
+    cfg, db, t = world["cfg"], world["db"], world["t"]
+    fake_docker.set(parts={"work-002": "noreport"})
+    job = zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True, cookie_from_capture=True)
+    run_now(runner(world), job)
+    item = rmod.job_items(db, job)[0]
+    assert item["status"] == "failed" and "part(s) 2 failed" in item["message"]
+    camp = zap_parts.latest_campaign(db, t)
+    assert camp["parts"][1]["status"] == "failed" and camp["done"] == len(camp["parts"]) - 1
+    job2 = zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True, cookie_from_capture=True, restart=True)
+    camp2 = zap_parts.latest_campaign(db, t)
+    assert camp2["id"] != camp["id"] and zap_parts.campaign(db, camp["id"])["status"] == "closed"
+    fake_docker.set(parts={})
+    run_now(runner(world), job2)
+    assert rmod.job_items(db, job2)[0]["status"] == "complete"
+
+
+def test_login_plan_runs_in_one_go_unless_asked(world, fake_docker):
+    approve(world)
+    _parts_cfg(world)
+    cfg, db, t = world["cfg"], world["db"], world["t"]
+    job = zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True, user="scan", password=SECRET)
+    assert db.one("SELECT zap_parts FROM jobs WHERE id = ?", (job,))["zap_parts"] == 0
+    with pytest.raises(zap_run.ZapRunError, match="spider|activeScan"):   # the test template has neither
+        zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True, user="scan", password=SECRET, parts=True)
+
+
+def test_page_shows_the_campaign(world, fake_docker, fake_session_probe):
+    db = world["db"]
+    users.add(db, "admin", ADMIN_PW, "admin", actor="test")
+    session_world(world)
+    _parts_cfg(world)
+    fake_session_probe.script = [_obs(), _obs(), _obs(), _obs(in_marker=False, out_marker=True)]
+    job = zap_run.enqueue(world["cfg"], db, catmod.load(), world["t"], "admin", agree=True, cookie_from_capture=True)
+    run_now(runner(world), job)
+    app = create_app(world["cfg"], db)
+    app.config["TESTING"] = True
+    admin = app.test_client()
+    login(admin, "admin", ADMIN_PW)
+    page = admin.get("/t/www.example.com/scanners/zap").get_data(as_text=True)
+    assert 'name="parts" value="1" checked' in page and 'name="restart"' in page
+    assert "1 of " in page and "part(s) done" in page and "<td>/shop</td>" in page
+    admin.post("/t/www.example.com/scanners/zap/run", data={"csrf": csrf_of(admin), "agree": "1",
+                                                          "cookie_source": "capture", "parts": "1", "restart": "1"})
+    assert zap_parts.latest_campaign(db, world["t"])["done"] == 0

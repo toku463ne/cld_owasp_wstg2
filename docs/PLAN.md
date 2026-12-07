@@ -338,7 +338,8 @@ Session check before ZAP starts (owner request, 2026-12-07): delivered.
 - Open: the check sees one page at the start only; a session that dies during the scan is the
   next step (the run in parts).
 
-ZAP run in parts, resumable (owner request, 2026-12-07): planned (Z3).
+ZAP run in parts, resumable (owner request, 2026-12-07): Z3 delivered (to be checked on Kali
+with the real image).
 A session plan's cookie lives about 20 minutes on an ASP site; a 2-hour active scan cannot
 finish on one cookie, and ZAP cannot resume an active scan. The tool splits the run and
 remembers what is done.
@@ -351,9 +352,11 @@ remembers what is done.
 - Parts: the requests of the discovery export plus the capture's (har-browse) requests, in
   scope and not excluded, login request left out, Cookie/Authorization/Set-Cookie headers and
   responses dropped (so no session value reaches a file), deduplicated by method + path +
-  parameter names, grouped by their first path segments into parts of at most
-  `WSTG_ZAP_PART_SIZE` requests (default 40). The part files live in the runtime folder, not in
-  the evidence.
+  parameter names, grouped by their first path segment into parts of at most
+  `WSTG_ZAP_PART_SIZE` requests (default 40). The discovery export goes to a folder in the
+  RAM-backed runtime dir (it holds ZAP's requests with the cookie), is slimmed at once and
+  deleted; the slim part files (no cookies) live in `<target>/_zap-run/campaign-N/`, outside the
+  evidence versions, and are dropped when the campaign is done.
 - State: a campaign per (target, tag, approved plan): discovery done?, parts with status
   pending / complete / failed, which session (source) and job ran each, finished time. A run
   continues the open campaign: done parts are skipped. A newly approved plan starts a new one.
@@ -369,6 +372,20 @@ remembers what is done.
   run stays as it is. Hand-run YAML download unchanged.
 - To check on Kali with the real image: the `export` / `import` job options of ZAP 2.17 (exim
   add-on), that an imported HAR request is active-scanned with the replacer's cookie.
+
+Delivered: `zap_parts.py` (derive, plan_parts, slim, campaigns, merge_reports), migration 0026
+(`zap_campaigns`, `zap_parts`, `jobs.zap_parts`), `zap_run._run_parts` / `_finish_campaign`,
+`scanjob.run_container(append=, watch=)` (the periodic session check stops a container),
+config `WSTG_ZAP_PART_SIZE` / `WSTG_ZAP_SESSION_EVERY`, the page's "Run in parts" and "Start
+over" boxes and the campaign table (parts, status, alerts, job, session), CLI `zap-run --parts /
+--no-parts / --restart`. A failed part (no report, out of memory) is marked failed and the next
+run retries it; Stop, the time limit and an expired session leave the running part pending.
+Grouping is by the first path segment (the language folder on a multi-language site).
+Tests: the parts cases in `tests/test_zap_run.py` (derived plans, filtering and slimming,
+merge, end to end with a fake docker, expiry before a part and during one, retry, restart, page).
+Open: the merged report is imported only when the campaign is done (no partial alerts on the
+page meanwhile); a part that keeps failing blocks the campaign's end until it passes or the
+campaign is started over.
 
 Open items (check on Kali with the real image):
 - File ownership with `--user uid:gid` on the mounted folder, and ZAP honouring

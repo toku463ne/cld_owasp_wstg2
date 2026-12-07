@@ -65,6 +65,9 @@ repository. Explicit environment variables win over the file.
     WSTG_ZAP_MEMORY         memory limit of the ZAP container, docker syntax (default 4g); the JVM
                             heap gets 60 %, the rest the JVM itself and the spiderAjax browser.
                             A run killed with "out of memory" needs more (e.g. 8g)
+    WSTG_ZAP_PART_SIZE      a ZAP run in parts: at most this many requests per part (default 40)
+    WSTG_ZAP_SESSION_EVERY  a ZAP run with a person's session: seconds between session checks
+                            while a container runs (default 300; 0 = only before each container)
     WSTG_NUCLEI_IMAGE       docker image `wstg nuclei-run` starts, pinned to a tag or digest
                             (default projectdiscovery/nuclei:v3.11.1; setup-kali.sh pulls it)
     WSTG_NUCLEI_TEMPLATES   folder of nuclei-templates, mounted read-only into the run
@@ -188,6 +191,8 @@ class Config:
     zap_image: str = DEFAULT_ZAP_IMAGE
     zap_timeout: int = 21600
     zap_memory: str = "4g"
+    zap_part_size: int = 40
+    zap_session_every: int = 300
     nuclei_image: str = DEFAULT_NUCLEI_IMAGE
     nuclei_templates: str = ""
     nuclei_template: str = ""
@@ -316,6 +321,8 @@ def load(env: dict[str, str] | None = None, check_repo: bool = True) -> Config:
         zap_image=env.get("WSTG_ZAP_IMAGE", "").strip() or DEFAULT_ZAP_IMAGE,
         zap_timeout=_int(env, "WSTG_ZAP_TIMEOUT", 21600),
         zap_memory=env.get("WSTG_ZAP_MEMORY", "").strip().lower() or "4g",
+        zap_part_size=_int(env, "WSTG_ZAP_PART_SIZE", 40),
+        zap_session_every=_int(env, "WSTG_ZAP_SESSION_EVERY", 300),
         nuclei_image=env.get("WSTG_NUCLEI_IMAGE", "").strip() or DEFAULT_NUCLEI_IMAGE,
         nuclei_templates=env.get("WSTG_NUCLEI_TEMPLATES", "").strip(),
         nuclei_template=env.get("WSTG_NUCLEI_TEMPLATE", "").strip(),
@@ -327,6 +334,10 @@ def load(env: dict[str, str] | None = None, check_repo: bool = True) -> Config:
     for key, value in (("WSTG_ZAP_MEMORY", cfg.zap_memory), ("WSTG_NUCLEI_MEMORY", cfg.nuclei_memory)):
         if not re.fullmatch(r"\d+[kmg]", value):
             raise ConfigError(f"{key} must be a docker memory size such as 4g or 4096m")
+    if not 1 <= cfg.zap_part_size <= 1000:
+        raise ConfigError("WSTG_ZAP_PART_SIZE must be 1..1000 requests")
+    if cfg.zap_session_every and cfg.zap_session_every < 60:
+        raise ConfigError("WSTG_ZAP_SESSION_EVERY must be 0 or at least 60 seconds")
     for key, value in (("WSTG_ZAP_TIMEOUT", cfg.zap_timeout), ("WSTG_NUCLEI_TIMEOUT", cfg.nuclei_timeout)):
         if value < 60:
             raise ConfigError(f"{key} must be at least 60 seconds")

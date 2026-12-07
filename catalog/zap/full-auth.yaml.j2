@@ -7,6 +7,8 @@
   cookie is put on, one replacer rule each; url: the first of them, for older templates), auth (None = no login by ZAP; method, loginPageUrl, loginRequestUrl,
   loginRequestBody, verification, loggedInRegex, loggedOutRegex), user, filters.
   The rendered plan must keep urls / includePaths exactly as given (checked).
+  A run in parts (zap_parts.derive) keeps the replacer, passiveScan-config, spider, spiderAjax,
+  passiveScan-wait, activeScan, alertFilter and report jobs by their type: keep those types.
 #>
 <% set login = ("ZAP logs in: " ~ auth.method) if auth else ("a person's session" if session else "not logged in") %>
 # ZAP Automation Framework: full scan (<< login >>)
