@@ -97,3 +97,13 @@ def tmp_path_of(cfg):
 def test_guest_cannot_confirm(guest_client, site):
     r = guest_client.post("/t/www.example.com/tools/cloud/confirm", data={"who": "x", "extra": "https://b.s3.amazonaws.com/"})
     assert r.status_code in (400, 403)
+
+
+def test_find_skips_malformed_urls(tmp_path, capsys):
+    # minified script can hold 'https://[' fragments that urlsplit refuses ("Invalid IPv6 URL")
+    page = _ev(tmp_path, "site-assets", {"app.js":
+        'var a="https://[" + h + "]/x";var b="https://[::1/y";'
+        'fetch("https://assets-bkt.s3.amazonaws.com/a.js")'})
+    found = cs.find([page])
+    assert [b["name"] for b in found["buckets"]] == ["assets-bkt"]
+    assert cs.parse("https://[::1/y") is None

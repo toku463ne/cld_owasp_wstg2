@@ -1328,6 +1328,12 @@ endpoints there was no time for are listed in `not_tried` with the reason, and a
 endpoint is recorded with its error instead of ending the run. Tests: `tests/test_arjun.py`
 (budget cut, per-endpoint failure).
 
+### cloud-storage-urls survives malformed URLs (2026-12-07): delivered
+On a real target `wstg-cloud find` stopped with "ValueError: Invalid IPv6 URL": minified script
+held a `https://[` fragment that `urlsplit` refuses. `cloudstore.parse` now treats text that is
+no valid URL as not a storage URL (and the skipped-host message no longer parses it). Test:
+`tests/test_cloud_find.py::test_find_skips_malformed_urls`.
+
 ### Open items carried forward
 - Tags (T1): a Tools-tab probe that is still running when the tag is switched stores its result under the new tag (only collection jobs block the switch); stop running probes before switching. A tag cannot be renamed or deleted yet. The Tools-tab pages show the last run of a probe whatever tag it ran under.
 - Compare (T3/cross-target): across two targets the findings are matched by kind+subject (or title); a finding with no kind on one side and a kind on the other will not match. The step-verdict and status computation uses the catalogue's step count; both targets must be the same type. The amount measure is generic (lines, files, result words); a per-tool count (URLs of a crawl, open ports, ffuf hits) can be added where the generic one is not telling enough. The comparison is per target: an FQDN target does not include its domain target's evidence (compare the domain target, which has its own tags). The AI model is known only for `wstg ai-run`; for uploaded answers the warning asks the tester to check. Answers written by ai-run before this change have no model recorded.

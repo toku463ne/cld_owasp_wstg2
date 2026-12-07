@@ -107,9 +107,20 @@ def read_urls(text: str) -> list[str]:
     return out
 
 
+def _hostname(url: str) -> str:
+    try:
+        return urlsplit(url).hostname or url
+    except ValueError:
+        return url
+
+
 def parse(url: str) -> Bucket | None:
-    """The bucket a storage URL belongs to, or None when the host is not a storage host."""
-    sp = urlsplit(url)
+    """The bucket a storage URL belongs to, or None when the host is not a storage host
+    (or the text is no valid URL, e.g. 'https://[' cut out of minified script)."""
+    try:
+        sp = urlsplit(url)
+    except ValueError:
+        return None
     host = (sp.hostname or "").lower()
     prov, g = provider_of(host)
     if not prov:
@@ -531,7 +542,7 @@ def run(args) -> int:
 
     print(f"# Cloud storage probe (WSTG-CONF-11 step 4): {len(urls)} URL(s), {len(buckets)} bucket(s)/container(s)")
     for u in other:
-        print(f"# not a recognised storage host, skipped: {urlsplit(u).hostname}")
+        print(f"# not a recognised storage host, skipped: {_hostname(u)}")
     for b in refused:
         print(f"# NOT CONFIRMED, skipped: {b.label} - the host is not in cloud-storage-ownership or the scope")
 
