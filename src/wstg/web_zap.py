@@ -14,7 +14,7 @@ from . import evidence as evmod
 from . import tags as tagmod
 from . import targets as tmod
 from . import runner as rmod
-from . import zap_ai, zap_report, zap_run, zapgen
+from . import zap_ai, zap_report, zap_run, zap_session, zapgen
 from .config import Config
 from .web import admin_required, login_required
 
@@ -239,10 +239,25 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             job_id = zap_run.enqueue(cfg, db, cat, t, g.user["username"], agree=f.get("agree") == "1",
                                      user=f.get("zap_user", ""), password=f.get("zap_pass", ""),
                                      cookie=f.get("zap_cookie", ""),
-                                     cookie_from_capture=f.get("cookie_source") == "capture")
+                                     cookie_from_capture=f.get("cookie_source") == "capture",
+                                     session_check=f.get("skip_session_check") != "1")
             flash(f"ZAP run queued as job {job_id}; the worker starts it. This page shows the log while it runs.")
         except _ERRORS as e:
             flash(f"Not started: {e}")
+        return back(t, "run")
+
+    @app.post("/t/<name>/scanners/zap/session-check")
+    @admin_required
+    def scanner_zap_session_check(name: str):
+        """Check the session cookie alone (two GETs of one page, with and without it); no ZAP."""
+        t = load_target(name)
+        f = request.form
+        try:
+            res = zap_run.check_session_now(cfg, db, cat, t, g.user["username"], cookie=f.get("zap_cookie", ""),
+                                            cookie_from_capture=f.get("cookie_source") == "capture")
+            flash(f"Session ({res['source']}): {zap_session.summary(res)}")
+        except _ERRORS as e:
+            flash(f"Session not checked: {e}")
         return back(t, "run")
 
     @app.post("/t/<name>/scanners/zap/run/<int:job_id>/stop")

@@ -157,6 +157,12 @@
   <label><input type="radio" name="cookie_source" value="paste" {{ '' if capture_session else 'checked' }}> Paste the
     Cookie header (browser DevTools > Network > a request to {{ target.name }} > Request headers > Cookie)</label>
   <label>Cookie <input type="password" name="zap_cookie" autocomplete="off" placeholder="name=value; name2=value2"></label>
+  <p class="small">Before ZAP starts, the worker checks the session: it fetches the plan's login page
+    ({{ approved.plan.draft.auth.loginPageUrl or 'the base URL' }}) with and without the cookie, and refuses the run when
+    the cookie is logged out. <button formaction="{{ url_for('scanner_zap_session_check', name=target.name) }}"
+    formnovalidate>Check session</button> runs that check alone (two GET requests, no scan).</p>
+  <label class="small"><input type="checkbox" name="skip_session_check" value="1"> Run even when the session check
+    says logged out (the check was wrong)</label>
   {% endif %}
   <label><input type="checkbox" name="agree" value="1" required> The owner agreed to this active scan, at this time
     (it sends attack traffic to {{ target.name }}).</label>

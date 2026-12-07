@@ -14,7 +14,9 @@ what the scope gives today, and the tag's origin IP (origin-direct run) authoriz
 Credentials (the plan's ${ZAP_USER} / ${ZAP_PASS}) are typed when the run is started; for a
 plan with the login method 'session' (a CAPTCHA or MFA ZAP cannot pass), a person's session
 cookie (${ZAP_SESSION_COOKIE}) is pasted, or taken from the latest browser capture's storage
-state, instead.
+state, instead. Before the container starts, that cookie is checked (zap_session.py): a
+run whose cookie is logged out is refused before ZAP starts, unless the tester chose to run
+anyway (jobs.session_check = 0). "Check session" on the page runs the same check alone.
 They reach the worker through a one-time 0600 file in a RAM-backed runtime folder
 ($XDG_RUNTIME_DIR/wstg2, else /dev/shm), deleted as the job starts (or is cancelled), and
 reach the container as environment variables of the docker client (`-e NAME` without a
@@ -41,7 +43,8 @@ from . import catalog as catmod
 from . import db as dbmod
 from . import evidence as evmod
 from . import targets as tmod
-from . import scanjob, zap_report, zapgen
+from . import resolve as resmod
+from . import scanjob, zap_report, zap_session, zapgen
 from .config import Config
 
 EVIDENCE_ID = zap_report.EVIDENCE_ID
@@ -194,6 +197,38 @@ def preconditions(cfg: Config, db: dbmod.Database, t: tmod.Target) -> list[dict]
     return out
 
 
+# ---- session check ---------------------------------------------------------------------
+
+def session_check(runner, t: tmod.Target, ok: dict, cookie: str) -> dict:
+    """zap_session.check for the approved plan `ok` (from check()) with the job's environment:
+    the upstream proxy and, on an origin-direct tag, the same IP as the container's --add-host."""
+    scope = tmod.get_scope(runner.db, t)
+    fqdn, ip = ok["add_host"]
+    env = runner.env(resmod.entry(fqdn, scope.base_port, ip) if fqdn else "")
+    return zap_session.check(ok["plan"], ok["yaml"], scope.base_url or f"https://{t.name}", cookie, env,
+                             scope_ok=lambda u: tmod.check_command(t, scope, [u], passive=False))
+
+
+def check_session_now(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, t: tmod.Target, actor: str, *,
+                      cookie: str = "", cookie_from_capture: bool = False) -> dict:
+    """The session check alone (page button, `wstg zap-session-check`): no job, no ZAP. Two GETs
+    of one page of the target, with and without the cookie."""
+    from . import runner as rmod
+    ok = check(cfg, db, t)
+    if credential_kind(ok["plan"]) != "session":
+        raise ZapRunError("the approved plan does not use a person's session cookie: nothing to check")
+    if cookie_from_capture:
+        cookie, info = capture_session(cfg, db, t, ok["plan"])
+        source = f"har-browse v{info['version']} {info['role']}"
+    else:
+        cookie, source = clean_cookie(cookie), "pasted"
+    res = session_check(rmod.Runner(cfg, db, cat, evmod.Store(cfg, db)), t, ok, cookie)
+    with db.tx() as conn:
+        db.audit(conn, actor, "zap.session.check", target=t.name, state=res["state"], url=res["url"], session=source)
+    res["source"] = source
+    return res
+
+
 # ---- credentials hand-over -------------------------------------------------------------
 
 def runtime_dir() -> Path:
@@ -221,7 +256,7 @@ def drop_credentials(job_id: int) -> None:
 
 def enqueue(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, t: tmod.Target, actor: str, *,
             agree: bool, user: str = "", password: str = "", cookie: str = "",
-            cookie_from_capture: bool = False) -> int:
+            cookie_from_capture: bool = False, session_check: bool = True) -> int:
     from . import runner as rmod
     if not agree:
         raise ZapRunError("ZAP's active scan sends attack traffic: confirm the owner agreed (--agree)")
@@ -251,9 +286,11 @@ def enqueue(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, t: tmod.Target
     except rmod.RunError as e:
         raise ZapRunError(str(e)) from None
     with db.tx() as conn:
-        conn.execute("UPDATE jobs SET zap_config = ? WHERE id = ?", (ok["plan"]["id"], job_id))
+        conn.execute("UPDATE jobs SET zap_config = ?, session_check = ? WHERE id = ?",
+                     (ok["plan"]["id"], 1 if (session_check or kind != "session") else 0, job_id))
         db.audit(conn, actor, "zap.run.enqueue", target=t.name, job=job_id, config=ok["plan"]["id"],
-                 sha256=ok["plan"]["sha256"], image=cfg.zap_image, agree=True, session=source or None)
+                 sha256=ok["plan"]["sha256"], image=cfg.zap_image, agree=True, session=source or None,
+                 session_check=None if kind != "session" else bool(session_check))
     if (user and password) or cookie:
         put_credentials(job_id, user, password, cookie)
     return job_id
@@ -349,6 +386,12 @@ def _run(runner, job: dict, t: tmod.Target, creds: dict | None):
         proxy_args(cfg.http_proxy)                 # refuses a proxy URL with credentials
     except ZapRunError as e:
         return Outcome("refused", str(e))
+    sc = None
+    if kind == "session" and job.get("session_check", 1):
+        sc = session_check(runner, t, ok, creds["cookie"])
+        if sc["state"] == "logged-out":
+            return Outcome("failed", zap_session.summary(sc) + ". ZAP was not started: log in again (capture "
+                           "again or paste a fresh Cookie header) and start the run again")
 
     tmp = store.begin(t, EVIDENCE_ID)
     os.chmod(tmp, 0o700)
@@ -403,12 +446,16 @@ def _run(runner, job: dict, t: tmod.Target, creds: dict | None):
                                  "zap_config": job["zap_config"], "plan_sha256": ok["plan"]["sha256"],
                                  "proxy": bool(cfg.http_proxy), "message": message,
                                  "resolve": f"{ok['add_host'][0]}:{ok['add_host'][1]}" if ok["add_host"][0] else None,
+                                 "session_check": {k: sc[k] for k in ("state", "url", "reasons")} if sc else
+                                 ("skipped" if kind == "session" else None),
                                  "files": {"command.txt": {}}})
     if status != "complete":
         return Outcome("cancelled" if cancelled else "failed", message, v.version, exit_code)
     rep = zap_report.index_report(db, runner.cat, t, data, json_reports[-1].name, v.version, "worker",
                                   parsed=parsed, job=job_id)
     msg = f"{rep['instances']} alert instance(s); exit code {exit_code}"
+    if sc and sc["state"] != "logged-in":
+        msg += "; " + zap_session.summary(sc)
     if rep["warnings"]:
         msg += "; " + "; ".join(rep["warnings"])
     return Outcome("complete", msg, v.version, exit_code)

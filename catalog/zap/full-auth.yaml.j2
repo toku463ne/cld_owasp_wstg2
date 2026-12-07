@@ -3,8 +3,8 @@
   Delimiters: double angle brackets for values, angle bracket + percent for blocks,
   angle bracket + hash for comments - so ZAP's own {{...}} and {%...%} pass through untouched. Every value goes through `q` (a double-quoted YAML string).
   Variables: target, tag, generated, inputs, ai_summary, warnings, urls, include, exclude,
-  tech_exclude, session (None, or url: the regex of the target's URLs the person's session
-  cookie is put on), auth (None = no login by ZAP; method, loginPageUrl, loginRequestUrl,
+  tech_exclude, session (None, or urls: the regexes of the target's URLs the person's session
+  cookie is put on, one replacer rule each; url: the first of them, for older templates), auth (None = no login by ZAP; method, loginPageUrl, loginRequestUrl,
   loginRequestBody, verification, loggedInRegex, loggedOutRegex), user, filters.
   The rendered plan must keep urls / includePaths exactly as given (checked).
 #>

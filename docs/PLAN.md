@@ -316,6 +316,60 @@ include path (description numbered: ZAP keys replacer rules by it); `session.url
 older custom template. Test: `test_session_replacer_covers_every_scheme_of_the_scope`. Next
 (owner, 2026-12-07): a session check before ZAP starts, then a resumable run in parts.
 
+Session check before ZAP starts (owner request, 2026-12-07): delivered.
+- `zap_session.py`: (1) static - the approved plan's Cookie replacer rules must cover the check
+  URL and the base URL (the bug above is refused with no traffic); (2) the plan's
+  `loginPageUrl` (else the base URL) fetched with and without the cookie in a child process
+  (`python -m wstg.zap_session probe`, cookie on stdin, the job's env: upstream proxy and the
+  origin-direct `WSTG_RESOLVE`); the child prints observations only (status, markers seen,
+  login form, redirect to login, line-set similarity with digits/hex tokens masked), never
+  bodies or the cookie; (3) `judge`: logged-out marker, a redirect to the login page, or the
+  same page as the anonymous login page -> logged out; the logged-in marker, or a page that
+  differs from the anonymous login page -> logged in (works with a poor logged-in marker);
+  otherwise unknown.
+- Worker: a 'session' run whose check says logged out fails before the container starts
+  ("ZAP was not started"); unknown runs and the result message says so; the result is in the
+  version's `meta.json` `session_check` ("skipped" when the tester ran anyway). Migration 0025
+  `jobs.session_check` (0 = run anyway: the page's checkbox / `zap-run --no-session-check`).
+- Web: "Check session" button in 3. Run ZAP (the check alone, no job); CLI `wstg
+  zap-session-check TARGET [--cookie-from-capture]` (exit 0 / 1 / 3). Audit `zap.session.check`.
+- Tests: `tests/test_zap_session.py`, session-check cases in `tests/test_zap_run.py`; checked
+  by hand through the real child against a loopback server (live and dead cookie).
+- Open: the check sees one page at the start only; a session that dies during the scan is the
+  next step (the run in parts).
+
+ZAP run in parts, resumable (owner request, 2026-12-07): planned (Z3).
+A session plan's cookie lives about 20 minutes on an ASP site; a 2-hour active scan cannot
+finish on one cookie, and ZAP cannot resume an active scan. The tool splits the run and
+remembers what is done.
+- Two plans derived from the **approved** plan, mechanically (jobs removed, fixed import/export
+  jobs added; env, context, scope, policy unchanged, so the approval still describes what runs):
+  - discovery: replacer, passiveScan-config, spider, spiderAjax, passiveScan-wait,
+    `export` (type har) of what was crawled - one container;
+  - part: replacer, passiveScan-config, `import` (type har, a read-only mount of the part's
+    requests), passiveScan-wait, activeScan, alertFilter, report - one container per part.
+- Parts: the requests of the discovery export plus the capture's (har-browse) requests, in
+  scope and not excluded, login request left out, Cookie/Authorization/Set-Cookie headers and
+  responses dropped (so no session value reaches a file), deduplicated by method + path +
+  parameter names, grouped by their first path segments into parts of at most
+  `WSTG_ZAP_PART_SIZE` requests (default 40). The part files live in the runtime folder, not in
+  the evidence.
+- State: a campaign per (target, tag, approved plan): discovery done?, parts with status
+  pending / complete / failed, which session (source) and job ran each, finished time. A run
+  continues the open campaign: done parts are skipped. A newly approved plan starts a new one.
+- Session: checked (zap_session) before discovery and before each part, and every
+  `WSTG_ZAP_SESSION_EVERY` seconds (default 300) while a container runs; when it is logged out
+  the container is stopped, that part stays pending, and the job ends "session expired after N of
+  M parts: log in again and run again to continue".
+- Reports: each part's JSON report is kept with the campaign (`_zap-run/campaign-N/`), outside the
+  evidence; when the last part is done one zap-report version is committed with all part
+  reports and a merged JSON, and that is indexed (a partial result is never a complete version).
+  The page shows the campaign's progress (parts done / pending, alerts so far per part).
+- Run option "in parts" (default on for a session plan, off for a login plan); the one-container
+  run stays as it is. Hand-run YAML download unchanged.
+- To check on Kali with the real image: the `export` / `import` job options of ZAP 2.17 (exim
+  add-on), that an imported HAR request is active-scanned with the replacer's cookie.
+
 Open items (check on Kali with the real image):
 - File ownership with `--user uid:gid` on the mounted folder, and ZAP honouring
   `HOME=/zap/wrk/.home` (its home and `.ZAP_JVM.properties`).

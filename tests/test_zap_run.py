@@ -18,7 +18,7 @@ from wstg import runner as rmod
 from wstg import tags as tagmod
 from wstg import targets as tm
 from wstg import users
-from wstg import zap_report, zap_run, zapgen
+from wstg import zap_report, zap_run, zap_session, zapgen
 from wstg.web import create_app
 
 SECRET = "Pa55-w0rd-for-scan"
@@ -65,6 +65,29 @@ if args[0] == "run":
         sys.exit(137)
 sys.exit(2)
 '''
+
+
+def _obs(**w):
+    """Observations of zap_session.probe: logged in unless overridden."""
+    base = {"status": 200, "error": "", "length": 100, "location": "", "in_marker": False, "out_marker": False,
+            "login_form": False, "to_login": False}
+    return {"url": BASE, "with": {**base, "in_marker": True, **w},
+            "without": {**base, "login_form": True}, "similarity": 0.2}
+
+
+@pytest.fixture(autouse=True)
+def fake_session_probe(monkeypatch):
+    """The session check never leaves the test: the child process is replaced; `calls` records what it got."""
+    class Probe:
+        obs = _obs()
+        calls = []
+    def child(url, cookie, markers, env):
+        Probe.calls.append({"url": url, "cookie": cookie, "markers": markers, "env": env})
+        if isinstance(Probe.obs, Exception):
+            raise Probe.obs
+        return Probe.obs
+    monkeypatch.setattr(zap_session, "_child", child)
+    return Probe
 
 
 @pytest.fixture
@@ -352,6 +375,8 @@ CSRF_VALUE = "csrf-0a1b2c3d"
 
 def session_world(world, *, state=True, expired=False):
     from test_zap import har
+    # the real template: its replacer rules are what the session check reads
+    world["cfg"] = dataclasses.replace(world["cfg"], zap_template=str(zapgen.DEFAULT_TEMPLATE))
     entries = form_login_entries([("g-recaptcha-response", "x")])
     files = {"items/001-user-20260101-1200.har": har(entries)}
     if state:
@@ -427,3 +452,77 @@ def test_session_run_page_shows_the_capture_not_the_value(world, fake_docker):
     job = zap_run.active(db, world["t"])
     assert job and job["status"] == "queued"
     assert SESSION_VALUE not in "\n".join(db.connect().iterdump())
+
+
+# ---- the session check before ZAP starts ---------------------------------------------------
+
+def test_dead_session_is_refused_before_zap_starts(world, fake_docker, fake_session_probe):
+    cfg, db, t = world["cfg"], world["db"], world["t"]
+    p = session_world(world)
+    fake_session_probe.obs = _obs(in_marker=False, out_marker=True)
+    job = zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True, cookie_from_capture=True)
+    assert run_now(runner(world), job) == "done"
+    item = rmod.job_items(db, job)[0]
+    assert item["status"] == "failed" and "logged-out marker" in item["message"] and "ZAP was not started" in item["message"]
+    assert fake_docker.runs() == []                                   # no container
+    call = fake_session_probe.calls[0]
+    assert call["url"] == p["plan"]["draft"]["auth"]["loginPageUrl"]
+    assert call["cookie"] == f"SID={SESSION_VALUE}; XSRF={CSRF_VALUE}"
+    assert call["markers"]["logged_out"] == p["plan"]["draft"]["auth"]["logged_out_marker"]
+    assert SESSION_VALUE not in item["message"] and SESSION_VALUE not in "\n".join(db.connect().iterdump())
+
+
+def test_run_anyway_skips_the_check_and_records_it(world, fake_docker, fake_session_probe):
+    cfg, db, t = world["cfg"], world["db"], world["t"]
+    session_world(world)
+    fake_session_probe.obs = _obs(in_marker=False, out_marker=True)
+    job = zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True, cookie_from_capture=True,
+                          session_check=False)
+    assert run_now(runner(world), job) == "done"
+    assert rmod.job_items(db, job)[0]["status"] == "complete" and fake_session_probe.calls == []
+    meta = json.loads(next((cfg.evidence_root / t.name / "zap-report").glob("v*/meta.json")).read_text())
+    assert meta["session_check"] == "skipped"
+
+
+def test_unknown_check_runs_and_says_so(world, fake_docker, fake_session_probe):
+    cfg, db, t = world["cfg"], world["db"], world["t"]
+    session_world(world)
+    fake_session_probe.obs = RuntimeError("timed out")
+    job = zap_run.enqueue(cfg, db, catmod.load(), t, "admin", agree=True, cookie_from_capture=True)
+    assert run_now(runner(world), job) == "done"
+    item = rmod.job_items(db, job)[0]
+    assert item["status"] == "complete" and "session check unknown" in item["message"]
+
+
+def test_login_plan_is_not_checked(world, fake_docker, fake_session_probe):
+    approve(world)
+    job = zap_run.enqueue(world["cfg"], world["db"], catmod.load(), world["t"], "admin", agree=True,
+                          user="scan", password=SECRET)
+    assert run_now(runner(world), job) == "done" and fake_session_probe.calls == []
+
+
+def test_check_session_button(world, fake_docker, fake_session_probe):
+    db = world["db"]
+    users.add(db, "admin", ADMIN_PW, "admin", actor="test")
+    users.add(db, "guest", GUEST_PW, "guest", actor="test")
+    session_world(world)
+    app = create_app(world["cfg"], db)
+    app.config["TESTING"] = True
+    admin = app.test_client()
+    login(admin, "admin", ADMIN_PW)
+    page = admin.get("/t/www.example.com/scanners/zap").get_data(as_text=True)
+    assert "Check session</button>" in page and 'name="skip_session_check"' in page
+    r = admin.post("/t/www.example.com/scanners/zap/session-check",
+                   data={"csrf": csrf_of(admin), "cookie_source": "capture"}, follow_redirects=True)
+    text = r.get_data(as_text=True)
+    assert "session check logged-in" in text and SESSION_VALUE not in text
+    assert zap_run.active(db, world["t"]) is None                     # no job, no scan
+    fake_session_probe.obs = _obs(in_marker=False, to_login=True, location=f"{BASE}/login")
+    r = admin.post("/t/www.example.com/scanners/zap/session-check",
+                   data={"csrf": csrf_of(admin), "cookie_source": "paste", "zap_cookie": "SID=x"},
+                   follow_redirects=True)
+    assert "session check logged-out" in r.get_data(as_text=True) and fake_session_probe.calls[-1]["cookie"] == "SID=x"
+    guest = app.test_client()
+    login(guest, "guest", GUEST_PW)
+    r = guest.post("/t/www.example.com/scanners/zap/session-check", data={"csrf": csrf_of(guest)})
+    assert r.status_code == 403

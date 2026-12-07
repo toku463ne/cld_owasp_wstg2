@@ -608,6 +608,23 @@ def _zap_errors():
             evmod.EvidenceError, tmod.TargetError)
 
 
+def cmd_zap_session_check(args) -> int:
+    """The session check of a 'session' plan alone: two GETs of the plan's login page, with and
+    without the cookie. Exit 0 logged in, 1 logged out, 3 cannot tell."""
+    from . import zap_run, zap_session
+    r, t = _zap(args)
+    cookie = ""
+    if not args.cookie_from_capture:
+        cookie = os.environ.get("ZAP_SESSION_COOKIE") or getpass.getpass("Cookie header (ZAP_SESSION_COOKIE): ")
+    try:
+        res = zap_run.check_session_now(r.cfg, r.db, r.cat, t, args.actor, cookie=cookie,
+                                        cookie_from_capture=args.cookie_from_capture)
+    except _zap_errors() as e:
+        raise config.ConfigError(str(e)) from None
+    print(f"{t.name} ({res['source']}): {zap_session.summary(res)}")
+    return {"logged-in": 0, "logged-out": 1}.get(res["state"], 3)
+
+
 def cmd_zap_run(args) -> int:
     """Queue (and with --run, run now) the approved ZAP plan of the selected tag in docker."""
     from . import zap_run
@@ -627,7 +644,8 @@ def cmd_zap_run(args) -> int:
         elif kind == "session":
             cookie = os.environ.get("ZAP_SESSION_COOKIE") or getpass.getpass("Cookie header (ZAP_SESSION_COOKIE): ")
         job = zap_run.enqueue(r.cfg, r.db, r.cat, t, args.actor, agree=args.agree, user=user, password=password,
-                              cookie=cookie, cookie_from_capture=args.cookie_from_capture)
+                              cookie=cookie, cookie_from_capture=args.cookie_from_capture,
+                              session_check=not args.no_session_check)
     except _zap_errors() as e:
         raise config.ConfigError(str(e)) from None
     print(f"{t.name}: ZAP run queued as job {job} ({r.cfg.zap_image})")
@@ -1200,9 +1218,21 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--cookie-from-capture", action="store_true",
                    help="login method 'session': take the session cookie from the latest browser capture "
                         "(otherwise ZAP_SESSION_COOKIE or a prompt)")
+    s.add_argument("--no-session-check", action="store_true",
+                   help="login method 'session': start ZAP even when the check before it says the cookie is "
+                        "logged out")
     s.add_argument("--tag", help="select this tag of the target first")
     s.add_argument("--actor", default="cli")
     s.set_defaults(func=cmd_zap_run)
+
+    s = sub.add_parser("zap-session-check", help="login method 'session': check the session cookie alone (the "
+                       "plan's login page fetched with and without it); exit 0 logged in, 1 logged out, 3 unknown")
+    s.add_argument("target")
+    s.add_argument("--cookie-from-capture", action="store_true",
+                   help="take the cookie from the latest browser capture (otherwise ZAP_SESSION_COOKIE or a prompt)")
+    s.add_argument("--tag", help="select this tag of the target first")
+    s.add_argument("--actor", default="cli")
+    s.set_defaults(func=cmd_zap_session_check)
 
     s = sub.add_parser("zap-import-report", help="import a ZAP JSON report (traditional-json-plus) into zap-report")
     s.add_argument("target")
