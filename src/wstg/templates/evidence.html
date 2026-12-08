@@ -175,9 +175,10 @@
 <form method="post" class="inline" action="{{ url_for('auto_collect_one', name=target.name, eid=ev.id) }}">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="back" value="evidence">
   {% if latest_exists %}<input type="hidden" name="force" value="1">{% endif %}
-  {% if ev.mutating %}<input type="hidden" name="agree" value="1">{% endif %}
+  {% if ev.mutating or ev.level == 'active' %}<input type="hidden" name="agree" value="1">{% endif %}
   <button {{ 'disabled' if job_active }}
     {% if ev.mutating %}data-confirm="{{ ev.id }} MAY CHANGE THE TARGET: {{ ev.load_note }} Only collect this with the owner's agreement. Collect it now?"
+    {% elif ev.level == 'active' %}data-confirm="{{ ev.id }} is an active probe: {{ ev.load_note }} Only collect this with the owner's agreement. Collect it now?"
     {% elif ev.heavy %}data-confirm="{{ ev.id }} is heavy: {{ ev.load_note }}{% if ev.pause_args %} WSTG_PAUSE is {{ 'set to %d: this run adds %s.' % (pause, ev.pause_args | join(' ') | replace('{pause}', pause | string)) if pause else 'not set: this run goes at full speed.' }}{% endif %} Collect it now?"{% endif %}>{{ 'Collect again' if latest_exists else 'Collect' }}</button></form>
 {% if job_active %}<span class="muted small">A job is running for this target (<a href="{{ url_for('auto_tab', name=target.name) }}">Automatic evidence</a>).</span>{% endif %}
 {% endif %}

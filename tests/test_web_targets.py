@@ -187,6 +187,10 @@ def test_collect_one_evidence_buttons(admin_client, guest_client, db, cfg):
     post(admin_client, f"/t/www.example.com/auto/jobs/{job['id']}/cancel")
     post(admin_client, "/t/www.example.com/auto/collect/dns-whois")       # domain evidence on an FQDN: refused
     assert rmod.last_job(db, t)["evidence_id"] == "http-404"
+    # an active (not mutating) probe: the evidence page's button carries the agreement
+    page = admin_client.get("/t/www.example.com/evidence/hidden-params").get_data(as_text=True)
+    form = page.split("/auto/collect/hidden-params")[1].split("</form>")[0]
+    assert 'name="agree" value="1"' in form and "is an active probe" in form
 
 
 def test_status_override_and_tester_review(admin_client, guest_client, db, cfg):
