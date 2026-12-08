@@ -756,3 +756,36 @@ def test_alerts_page_groups_and_links(world):
     rp = guest.get(f"/t/www.example.com/tools/replay?zap_alert={ids[0]}").get_data(as_text=True)
     assert "POST https://www.example.com/form.aspx HTTP/1.1" in rp and "Cookie and Authorization headers were removed" in rp
     assert ZAP_COOKIE not in rp
+
+
+def test_session_headers_never_stay_in_a_stored_report(world):
+    db, store, t, cfg = world["db"], world["store"], world["t"], world["cfg"]
+    _approve_with_login(world)
+    raw = xss_report()
+    assert ZAP_COOKIE.encode() in raw
+    out, n = zap_report.scrub_report_json(raw, ["secret-pass"])
+    assert n == 6 and ZAP_COOKIE.encode() not in out and b"tok-abcdef" not in out and b"Host: www" in out
+    assert zap_report.scrub_report_json(out) == (out, 0)
+    html_text, n = zap_report.scrub_text(f"<pre>POST / HTTP/1.1\nCookie: {ZAP_COOKIE}\n</pre><td>secret-pass</td>",
+                                         ["secret-pass"])
+    assert n == 2 and ZAP_COOKIE not in html_text and "secret-pass" not in html_text and "Cookie: [removed" in html_text
+    # an upload: the stored copy has no session header
+    rep = zap_report.import_report(db, store, catmod.load(), t, raw, "zap.json", "admin")
+    v = store.load(t.name, "zap-report", rep["evidence_ver"])
+    assert ZAP_COOKIE not in (v.path / v.items[0].file).read_text()
+    # a report stored before scrubbing existed: zap-scrub cleans it and keeps meta.json true
+    tmp = store.begin(t, "zap-report")
+    (tmp / "zap.json").write_bytes(raw)
+    (tmp / "zap.html").write_text(f"<pre>Cookie: {ZAP_COOKIE}</pre>")
+    old = store.commit(t, "zap-report", tmp, source="auto", actor="worker", status="complete", summary="old",
+                       items=[evmod.Item("file", "zap.json", "", 0), evmod.Item("file", "zap.html", "", 0)])
+    assert zap_report.scrub_stored(cfg, db, t, "admin", dry_run=True) == \
+        {f"zap-report/v{old.version:04d}/zap.json": 6, f"zap-report/v{old.version:04d}/zap.html": 1}
+    assert ZAP_COOKIE in (old.path / "zap.json").read_text()           # a dry run changes nothing
+    assert len(zap_report.scrub_stored(cfg, db, t, "admin")) == 2
+    v = store.load(t.name, "zap-report", old.version)
+    for it in v.items:
+        f = v.path / it.file
+        assert ZAP_COOKIE not in f.read_text() and it.sha256 == evmod._sha256(f) and it.size == f.stat().st_size
+    assert json.loads((v.path / "meta.json").read_text())["scrubbed"]["removed"] == 7
+    assert zap_report.scrub_stored(cfg, db, t, "admin") == {}

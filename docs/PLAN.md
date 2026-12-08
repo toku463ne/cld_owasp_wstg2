@@ -422,8 +422,16 @@ cut, a Replay link (`/tools/replay?zap_alert=ID` prefills the request; the perso
 and, once confirmed, "Create a finding" (`/findings/new?zap_alert=ID` prefills title, summary,
 reproduction steps from `zap_report.finding_draft`). A report imported before has no rule text,
 cuts or requests until it is imported again.
-Open: the stored zap-report evidence is ZAP's report as written; check whether its request headers
-carry the session cookie (ZAP's replacer adds it on send).
+Session headers out of stored ZAP reports (2026-12-08, found on Kali: the stored json-plus report
+held the replacer's Cookie header): ZAP writes each request as sent, so `zap_report.scrub_*` removes
+the Cookie / Authorization / Proxy-Authorization request headers (JSON: the lines of
+`request-header`; HTML / text: the header values) and replaces the run's secret values (cookie
+values, scan user and password) in every report file before it is kept - the one-go run, each part
+before its reports are moved, and an uploaded report. Set-Cookie (the server's answer) is kept for
+the cookie-flag alerts. `wstg zap-scrub TARGET [--dry-run]` cleans reports stored before: every
+zap-report version (meta.json gets the new hash/size and a "scrubbed" note; audited) and the open
+campaigns' part reports. The fake docker of the tests now writes the cookie and password into its
+reports, so the existing "secret not in the evidence" checks cover both run paths.
 
 Open items (check on Kali with the real image):
 - File ownership with `--user uid:gid` on the mounted folder, and ZAP honouring

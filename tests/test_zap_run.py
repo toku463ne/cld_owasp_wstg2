@@ -62,8 +62,16 @@ if args[0] == "run":
             f.write(json.dumps({"work": work.name, "har": pathlib.Path(part.split(":")[0]).read_text()}) + "\n")
         mode = conf.get("parts", {}).get(work.name, mode)
     if mode == "ok":
-        (work / "reports" / "zap-full.json").write_bytes(pathlib.Path(conf["report"]).read_bytes())
-        (work / "reports" / "zap-full.html").write_text("<html>report</html>")
+        # like ZAP, the report carries the requests as sent: the session cookie / login included
+        sent = "Cookie: " + (os.environ.get("ZAP_SESSION_COOKIE") or "none")
+        login = "Authorization: Basic " + (os.environ.get("ZAP_PASS") or "none")
+        doc = json.loads(pathlib.Path(conf["report"]).read_text())
+        for a in doc["site"][0]["alerts"]:
+            for i in a["instances"]:
+                i["request-header"] = f"GET {i['uri']} HTTP/1.1\r\nHost: www.example.com\r\n{sent}\r\n{login}\r\n"
+        (work / "reports" / "zap-full.json").write_text(json.dumps(doc))
+        (work / "reports" / "zap-full.html").write_text(f"<html><pre>GET / HTTP/1.1\n{sent}\n</pre>report "
+                                                        f"{os.environ.get('ZAP_PASS') or ''}</html>")
         print("Automation plan succeeded", flush=True)
         sys.exit(0)
     if mode == "hang":

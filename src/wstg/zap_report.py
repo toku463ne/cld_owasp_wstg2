@@ -24,6 +24,7 @@ import html
 import json
 import re
 from datetime import date, timedelta
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import catalog as catmod
@@ -101,6 +102,105 @@ def snippet(body: str, evidence: str, attack: str = "") -> str:
                 a, b = max(0, at - SNIPPET), min(len(body), at + len(needle) + SNIPPET)
                 return ("..." if a else "") + body[a:b] + ("..." if b < len(body) else "")
     return ""
+
+
+# ---- session values out of a stored report ----------------------------------------------
+# ZAP writes each request as it sent it: the replacer's Cookie header (a person's session) or
+# the scan user's Authorization is in a json-plus / html-plus report. They are removed before
+# a report is stored (the run, an upload) and by `wstg zap-scrub` from reports stored before.
+# Set-Cookie (the server's answer) is kept: the cookie-flag alerts are judged on it.
+
+SCRUBBED = "[removed by wstg]"
+_HTML_HDR_RE = re.compile(r"(?i)((?:^|[\n>])[ \t]*(?:cookie|authorization|proxy-authorization)[ \t]*:)"
+                          r"(?![ \t]*\[removed by wstg\])[^\r\n<]*")
+_TEXT_SUFFIXES = (".html", ".htm", ".md", ".txt", ".xml")
+
+
+def _drop_secret_headers(head: str) -> tuple[str, int]:
+    n = len(_SECRET_HDR_RE.findall(head))
+    return (_SECRET_HDR_RE.sub("", head) if n else head), n
+
+
+def _replace_secrets(text: str, secrets) -> tuple[str, int]:
+    n = 0
+    for v in secrets or ():
+        if v and v in text:
+            n += text.count(v)
+            text = text.replace(v, SCRUBBED)
+    return text, n
+
+
+def scrub_report_json(data: bytes, secrets=()) -> tuple[bytes, int]:
+    """A JSON report with the request headers' Cookie / Authorization lines removed and any
+    known secret value replaced. (bytes, how many removed); the bytes unchanged when 0."""
+    doc = json.loads(data.decode("utf-8", "replace"))
+    count = 0
+
+    def walk(x):
+        nonlocal count
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if isinstance(v, str):
+                    if k == "request-header":
+                        v, n = _drop_secret_headers(v)
+                        count += n
+                    v, n = _replace_secrets(v, secrets)
+                    count += n
+                    x[k] = v
+                else:
+                    walk(v)
+        elif isinstance(x, list):
+            for i, v in enumerate(x):
+                if isinstance(v, str):
+                    x[i], n = _replace_secrets(v, secrets)
+                    count += n
+                else:
+                    walk(v)
+    walk(doc)
+    return (json.dumps(doc, ensure_ascii=False).encode("utf-8") if count else data), count
+
+
+def scrub_text(text: str, secrets=()) -> tuple[str, int]:
+    """An HTML / text report: Cookie / Authorization header values replaced, secrets too."""
+    n = len(_HTML_HDR_RE.findall(text))
+    text = _HTML_HDR_RE.sub(lambda m: f"{m.group(1)} {SCRUBBED}", text)
+    text, k = _replace_secrets(text, secrets)
+    return text, n + k
+
+
+def scrub_file(path, secrets=()) -> int:
+    """Scrub one report file in place (written to a temp file, then renamed). How many removed."""
+    path = Path(path)
+    suffix = path.suffix.lower()
+    if suffix == ".json":
+        data = path.read_bytes()
+        try:
+            new, n = scrub_report_json(data, secrets)
+        except ValueError:
+            return 0
+    elif suffix in _TEXT_SUFFIXES:
+        text, n = scrub_text(path.read_text(encoding="utf-8", errors="replace"), secrets)
+        new = text.encode("utf-8")
+    else:
+        return 0
+    if n:
+        tmp = path.with_name(path.name + ".scrub-tmp")
+        tmp.write_bytes(new)
+        tmp.replace(path)
+    return n
+
+
+def scrub_tree(root, secrets=()) -> dict[str, int]:
+    """Scrub every report file under `root`. {relative path: removed} of the files changed."""
+    root = Path(root)
+    out = {}
+    if root.is_dir():
+        for p in sorted(root.rglob("*")):
+            if p.is_file() and not p.is_symlink():
+                n = scrub_file(p, secrets)
+                if n:
+                    out[str(p.relative_to(root))] = n
+    return out
 
 
 def parse(data: bytes) -> dict:
@@ -211,6 +311,7 @@ def import_report(db: dbmod.Database, store: evmod.Store, cat: catmod.Catalog, t
                   data: bytes, filename: str, actor: str) -> dict:
     """A report uploaded by hand: stored as a new version of zap-report, then indexed."""
     rep = parse(data)                              # refuse a file that is not a report before storing it
+    data = scrub_report_json(data)[0]              # no session header in the stored copy
     v = store.add_file(t, EVIDENCE_ID, data, filename or "zap-report.json",
                        f"ZAP report {rep['program']} {rep['generated']}".strip(), actor)
     return index_report(db, cat, t, data, filename, v.version, actor, parsed=rep)
@@ -337,6 +438,59 @@ def set_verdicts(db: dbmod.Database, t: tmod.Target, alert_ids: list[int], verdi
     for aid in alert_ids:
         set_verdict(db, t, aid, verdict, actor)
     return len(alert_ids)
+
+
+def scrub_stored(cfg, db: dbmod.Database, t: tmod.Target, actor: str, *, dry_run: bool = False) -> dict:
+    """Remove the session headers from the reports stored before scrubbing existed: every
+    zap-report version and the open campaigns' part reports. A version's meta.json gets the
+    new hash and size of a changed file and a "scrubbed" note. {path: removed}."""
+    root = tmod.evidence_dir(cfg, t.name)
+    found: dict[str, int] = {}
+    for vdir in sorted((root / EVIDENCE_ID).glob("v[0-9]*")):
+        if not vdir.is_dir() or vdir.is_symlink():
+            continue
+        changed = {}
+        for p in sorted(x for x in vdir.rglob("*") if x.is_file() and not x.is_symlink() and x.name != "meta.json"):
+            n = _count_or_scrub(p, dry_run)
+            if n:
+                changed[str(p.relative_to(vdir))] = n
+        if changed and not dry_run:
+            meta_p = vdir / "meta.json"
+            meta = json.loads(meta_p.read_text())
+            for it in meta.get("items") or []:
+                if it.get("file") in changed:
+                    f = vdir / it["file"]
+                    it["sha256"], it["size"] = evmod._sha256(f), f.stat().st_size
+            meta["scrubbed"] = {"at": dbmod.utcnow(), "by": actor, "removed": sum(changed.values()),
+                                "what": "Cookie / Authorization request headers"}
+            tmp = meta_p.with_name("meta.json.tmp")
+            tmp.write_text(json.dumps(meta, indent=2, ensure_ascii=False))
+            tmp.replace(meta_p)
+        found.update({f"{EVIDENCE_ID}/{vdir.name}/{k}": v for k, v in changed.items()})
+    run = root / "_zap-run"
+    for p in sorted(x for x in run.rglob("*") if x.is_file() and not x.is_symlink()) if run.is_dir() else []:
+        if p.suffix.lower() in (".json", *_TEXT_SUFFIXES) and "-reports" in str(p.relative_to(run)):
+            n = _count_or_scrub(p, dry_run)
+            if n:
+                found[str(p.relative_to(root))] = n
+    if found and not dry_run:
+        with db.tx() as conn:
+            db.audit(conn, actor, "zap.report.scrub", target=t.name, files=len(found), removed=sum(found.values()))
+    return found
+
+
+def _count_or_scrub(p: Path, dry_run: bool) -> int:
+    if not dry_run:
+        return scrub_file(p)
+    suffix = p.suffix.lower()
+    try:
+        if suffix == ".json":
+            return scrub_report_json(p.read_bytes())[1]
+        if suffix in _TEXT_SUFFIXES:
+            return scrub_text(p.read_text(encoding="utf-8", errors="replace"))[1]
+    except ValueError:
+        pass
+    return 0
 
 
 # ---- reading the alerts ----------------------------------------------------------------

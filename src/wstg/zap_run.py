@@ -457,6 +457,8 @@ def _run(runner, job: dict, t: tmod.Target, creds: dict | None):
     started, duration = res.started_at, res.duration_s
 
     shutil.rmtree(tmp / ".home", ignore_errors=True)    # ZAP's home: session data, not evidence
+    zap_report.scrub_tree(tmp / "reports", secrets)     # ZAP writes the requests as sent: session headers out
+    secrets = []
     shutil.copyfile(log, tmp / "zap.log")
     reports = sorted(p for p in (tmp / "reports").rglob("*") if p.is_file() and not p.is_symlink())
     json_reports = [p for p in reports if p.suffix.lower() == ".json"]
@@ -667,6 +669,7 @@ def _run_parts(runner, job: dict, t: tmod.Target, creds: dict, ok: dict, kind: s
                 note(f"{what} failed: {why}")
                 shutil.rmtree(work, ignore_errors=True)
                 continue
+            zap_report.scrub_tree(work / "reports", secrets)   # session headers out before it is kept
             rdir = zap_parts.report_dir(cfg, t, cid, p["seq"])
             shutil.rmtree(rdir, ignore_errors=True)
             shutil.move(str(work / "reports"), str(rdir))

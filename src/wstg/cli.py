@@ -756,6 +756,16 @@ def cmd_zap_import_report(args) -> int:
         print(f"  WARNING: {w}")
     return 0
 
+def cmd_zap_scrub(args) -> int:
+    from . import zap_report
+    r, t = _zap(args)
+    found = zap_report.scrub_stored(r.cfg, r.db, t, args.actor, dry_run=args.dry_run)
+    for path, n in found.items():
+        print(f"  {path}: {n}")
+    verb = "would remove" if args.dry_run else "removed"
+    print(f"{t.name}: {verb} {sum(found.values())} session header(s) from {len(found)} file(s)")
+    return 0
+
 # ---- Nuclei ---------------------------------------------------------------------
 
 def _nuclei_errors():
@@ -1245,6 +1255,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--tag", help="select this tag of the target first")
     s.add_argument("--actor", default="cli")
     s.set_defaults(func=cmd_zap_import_report)
+
+    s = sub.add_parser("zap-scrub", help="remove Cookie / Authorization request headers from the ZAP reports "
+                       "already stored (zap-report versions, open campaigns)")
+    s.add_argument("target")
+    s.add_argument("--dry-run", action="store_true", help="only count what would be removed")
+    s.add_argument("--actor", default="cli")
+    s.set_defaults(func=cmd_zap_scrub)
 
     s = sub.add_parser("nuclei-gen", help="build a Nuclei plan (a -config file) from the scope record: a proposal, "
                        "approved before it can run")
