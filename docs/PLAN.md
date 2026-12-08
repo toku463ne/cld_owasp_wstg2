@@ -1384,6 +1384,14 @@ endpoints there was no time for are listed in `not_tried` with the reason, and a
 endpoint is recorded with its error instead of ending the run. Tests: `tests/test_arjun.py`
 (budget cut, per-endpoint failure).
 
+### Findings export as CSV (owner request, 2026-12-08): delivered
+Findings tab > "Export CSV" (`/t/<target>/findings.csv`, guest can read it): WSTG ID, CVSS base score
+(empty when not rated), Title, Summary, Impact, Reproduction steps, in the list order (highest CVSS
+first), UTF-8 with a BOM, newlines kept inside quoted cells, for Google Sheets (File > Import) or
+Excel. A cell starting with = + @ (or "-" not followed by a space) gets a leading ' so the
+spreadsheet does not run text quoted from the target as a formula (`findings.to_csv`). Test:
+`tests/test_findings.py`.
+
 ### A Nuclei run says what it did not test (owner report, 2026-12-08): delivered
 A real run ended with 0 matches and an empty results.jsonl shown as "0 bytes", while its log said
 605 of 12,248 requests ended in an error and 258 templates had a runtime error (not run). The run now

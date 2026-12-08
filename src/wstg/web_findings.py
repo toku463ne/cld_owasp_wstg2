@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, url_for
+from flask import Flask, Response, abort, flash, g, jsonify, redirect, render_template, request, url_for
 
 from . import catalog as catmod
 from . import cvss
@@ -46,6 +46,15 @@ def register(app: Flask, db: dbmod.Database, cat: catmod.Catalog) -> None:
     def findings_tab(name: str):
         t = load_target(name)
         return render_template("findings_tab.html", tab="findings", findings=fmod.list_for(db, t), cat=cat)
+
+    @app.get("/t/<name>/findings.csv")
+    @login_required
+    def findings_csv(name: str):
+        t = load_target(name)
+        body = "\ufeff" + fmod.to_csv(fmod.list_for(db, t))      # BOM: Excel reads it as UTF-8 too
+        fname = f"findings-{t.name}-{dbmod.utcnow()[:10]}.csv"
+        return Response(body.encode("utf-8"), mimetype="text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
     @app.route("/t/<name>/findings/new", methods=["GET", "POST"])
     @admin_required

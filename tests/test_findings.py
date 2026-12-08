@@ -50,3 +50,25 @@ def test_web_create_list_edit(admin_client, guest_client, db, cfg):
     j = admin_client.get("/api/cvss?vector=" + VEC).json
     assert j["score"] == 5.3 and j["severity"] == "Medium"
     assert admin_client.get("/api/cvss?vector=bad").status_code == 400
+
+
+def test_findings_export_as_csv(admin_client, guest_client, db, cfg):
+    import csv
+    import io
+    tm.create(db, cfg, "www.example.com", "fqdn")
+    base = "/t/www.example.com"
+    post(admin_client, base + "/findings/new?test=WSTG-INFO-02", title="Server version disclosed",
+         status="open", summary="Server: Apache/2.4.49\nseen on every page", impact="=HYPERLINK(\"x\")",
+         reproduction="- curl -I https://www.example.com/\n-2+3", cvss_vector=VEC)
+    post(admin_client, base + "/findings/new?test=WSTG-CONF-07", title="No HSTS", status="open")
+    assert "Export CSV" in admin_client.get(base + "/findings").get_data(as_text=True)
+    r = guest_client.get(base + "/findings.csv")
+    assert r.status_code == 200 and r.mimetype == "text/csv"
+    assert "findings-www.example.com-" in r.headers["Content-Disposition"]
+    text = r.get_data().decode("utf-8")
+    assert text.startswith("\ufeff")
+    rows = list(csv.reader(io.StringIO(text[1:])))
+    assert rows[0] == ["WSTG ID", "CVSS", "Title", "Summary", "Impact", "Reproduction steps"]
+    assert rows[1] == ["WSTG-INFO-02", "5.3", "Server version disclosed", "Server: Apache/2.4.49\nseen on every page",
+                       "'=HYPERLINK(\"x\")", "- curl -I https://www.example.com/\n-2+3"]
+    assert rows[2][:3] == ["WSTG-CONF-07", "", "No HSTS"]

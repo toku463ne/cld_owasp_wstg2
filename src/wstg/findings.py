@@ -200,3 +200,31 @@ def list_for(db: dbmod.Database, target: tmod.Target, test_id: str | None = None
     rows.sort(key=lambda r: r["updated_at"], reverse=True)
     rows.sort(key=lambda r: -(r["cvss"]["score"] if r["cvss"] else -1))
     return rows
+
+
+# ---- CSV export (for a spreadsheet: Google Sheets File > Import, or Excel) ----------------
+
+CSV_COLUMNS = ("WSTG ID", "CVSS", "Title", "Summary", "Impact", "Reproduction steps")
+
+
+def _cell(v: str) -> str:
+    """A text cell a spreadsheet will not run as a formula: finding text quotes what the
+    target sent, so a leading = + @ (or "-" not followed by a space, e.g. -2+3) gets a '."""
+    v = (v or "").replace("\r\n", "\n")
+    if v[:1] in ("=", "+", "@", "\t", "\r") or (v[:1] == "-" and v[1:2] not in (" ", "")):
+        return "'" + v
+    return v
+
+
+def to_csv(rows: list[dict]) -> str:
+    """The findings in list order (highest CVSS first): WSTG ID, CVSS base score (empty when
+    not rated), title, summary, impact, reproduction steps. Newlines stay inside quoted cells."""
+    import csv
+    import io
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\r\n")
+    w.writerow(CSV_COLUMNS)
+    for r in rows:
+        w.writerow([r["test_id"], r["cvss"]["score"] if r.get("cvss") else "", _cell(r["title"]),
+                    _cell(r["summary"]), _cell(r["impact"]), _cell(r["reproduction"])])
+    return buf.getvalue()
