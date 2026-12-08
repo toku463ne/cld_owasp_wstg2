@@ -879,6 +879,8 @@ def test_zap_page_offers_the_probes_again_with_the_zap_results(world):
     login(c, "admin", ADMIN_PW)
     page = c.get("/t/www.example.com/scanners/zap").get_data(as_text=True)
     assert 'id="probes-again"' in page and "Collect again with the ZAP results (1)" in page
+    box = page.split('id="probes-again"')[1].split("</div>")[0]
+    assert ">sqli-tests</a>" in box and "<td>active</td>" in box and "mutating</span>" in box and "~2 min" in box and "min in all" in box
     assert "ssrf-tests" in page.split('id="probes-again"')[1].split("</div>")[0]    # not collected yet
     csrf = csrf_of(c)
     c.post("/t/www.example.com/auto/collect-stale", data={"csrf": csrf, "mode": "full", "from": "zap-report"})

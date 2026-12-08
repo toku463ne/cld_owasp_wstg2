@@ -225,10 +225,26 @@
 {% if redo or not_yet %}
 <div class="overview" id="probes-again"><b>Active probes that can use this report</b>
   <p class="small">These probes add the requests ZAP found (zap-requests.json) to their own candidates.
-  {% if redo %}{{ redo | length }} were collected from an older ZAP report or none: {{ redo | map(attribute='id') | join(', ') }}.
-  Collecting them again keeps the earlier versions; an interrupted run goes on with the ones still to do.{% endif %}
+  {% if redo %}These {{ redo | length }} were collected from an older ZAP report or none, and are the ones the button
+  collects again, in this order (earlier versions are kept; an interrupted run goes on with the ones still to do):{% endif %}
   {% if not_yet %}<br>Not collected yet (the <a href="{{ url_for('auto_tab', name=target.name) }}">Active probes</a> run
   collects them, with this report): {{ not_yet | map(attribute='id') | join(', ') }}.{% endif %}</p>
+  {% if redo %}
+  <table class="small">
+    <tr><th>Evidence</th><th>Level</th><th>Heavy</th><th>May change the target</th><th>Rough time</th></tr>
+    {% for e in redo %}
+    <tr><td><a href="{{ url_for('evidence_page', name=target.name, eid=e.id) }}">{{ e.id }}</a>
+          <span class="muted">{{ e.title }}</span></td>
+      <td>{{ e.level }}</td>
+      <td>{% if e.heavy %}<span class="chip warn">heavy</span>{% else %}-{% endif %}</td>
+      <td>{% if e.mutating %}<span class="chip warn">mutating</span>{% else %}-{% endif %}</td>
+      <td class="nowrap">~{{ (est[e.id] / 60) | round(0, 'ceil') | int }} min</td></tr>
+    {% endfor %}
+  </table>
+  <p class="muted small">Level "active": payloads are sent (owner agreement needed). "Mutating": a payload may change
+    the target's state (write methods, destructive input). Rough time is the catalog's estimate per probe
+    (~{{ (est.values() | sum / 60) | round(0, 'ceil') | int }} min in all); it grows with the number of requests found.</p>
+  {% endif %}
   {% if can_write and redo %}
   {% set heavy = redo | selectattr('heavy') | map(attribute='id') | list %}
   <form method="post" class="inline" action="{{ url_for('auto_collect_stale', name=target.name) }}">

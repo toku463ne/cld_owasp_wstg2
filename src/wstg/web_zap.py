@@ -106,6 +106,7 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         return render_template(
             "scanner_zap.html", tab="scanners", problem=problem, proposed=proposed, approved=approved,
             run_job=run_job, run_item=run_item, running=running, redo=redo, not_yet=not_yet,
+            est={e.id: rmod.est_seconds(e) for e in redo},
             run_log=zap_run.log_tail(cfg, t, run_job["id"]) if run_job else "",
             run_checks=[] if (problem or running) else zap_run.preconditions(cfg, db, t),
             run_kind=run_kind, capture_session=cap_info, capture_session_error=cap_error,
