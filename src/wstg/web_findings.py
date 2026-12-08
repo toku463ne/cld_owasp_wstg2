@@ -11,6 +11,7 @@ from . import findings as fmod
 from . import tags as tagmod
 from . import targets as tmod
 from . import users
+from . import zap_report
 from .web import admin_required, login_required
 
 
@@ -55,6 +56,11 @@ def register(app: Flask, db: dbmod.Database, cat: catmod.Catalog) -> None:
         if not test:
             abort(400, "a finding is created from a WSTG page (test=WSTG-...)")
         data = {"status": "open", "title": "", "cvss_vector": ""}
+        if request.method == "GET" and request.args.get("zap_alert", "").isdigit():
+            try:                                   # a draft from a ZAP alert, for the person to check
+                data = zap_report.finding_draft(db, t, int(request.args["zap_alert"]))
+            except zap_report.ZapReportError as e:
+                flash(str(e))
         if request.method == "POST":
             data = form_data()
             try:

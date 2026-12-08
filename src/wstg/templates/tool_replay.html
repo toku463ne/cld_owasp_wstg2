@@ -4,6 +4,10 @@
 {% if ev %}<div class="okbox">For evidence <a href="{{ url_for('evidence_page', name=target.name, eid=ev.id) }}"><b>{{ ev.title }}</b></a>
   <code class="muted">{{ ev.id }}</code>: after <i>Send once</i>, look at the result and choose
   <i>Add to {{ ev.id }}</i> to keep the request as sent and the response there (it is not sent again).</div>{% endif %}
+{% if from_zap %}<div class="okbox">The request ZAP sent for alert {{ from_zap.id }} ({{ from_zap.name }},
+  parameter <code>{{ from_zap.param or '-' }}</code>). Its Cookie and Authorization headers were removed when the report
+  was imported: to send it logged in, put the session cookie under <i>Changes &gt; Cookies</i>. Then <i>Send once</i>
+  and look in the response for <code>{{ from_zap.evidence or from_zap.attack }}</code>.</div>{% endif %}
 <p class="muted">Paste a request from Burp: in Proxy history or Repeater, select the request and use
   <i>Copy to file</i> or select all and copy (a <i>Save items</i> XML export works too).
   A raw request has no scheme: https is assumed unless the Host header names port 80.

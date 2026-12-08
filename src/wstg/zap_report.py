@@ -20,6 +20,7 @@ report each filter matches (what it would remove).
 """
 from __future__ import annotations
 
+import html
 import json
 import re
 from datetime import date, timedelta
@@ -70,6 +71,38 @@ def _wstg(tags) -> list[str]:
     return out
 
 
+_TAG_RE = re.compile(r"<[^>]+>")
+_SECRET_HDR_RE = re.compile(r"(?im)^(?:cookie|authorization|proxy-authorization)[ \t]*:[^\n]*\n?")
+SNIPPET = 240                   # characters kept on each side of the evidence
+MAX_REQUEST = 16 * 1024
+
+
+def _text(v) -> str:
+    """ZAP's HTML-ish rule text (<p>..</p>) as plain text."""
+    s = _TAG_RE.sub("\n", str(v or ""))
+    s = html.unescape(s)
+    return "\n".join(x.strip() for x in s.splitlines() if x.strip())
+
+
+def mask_request(head: str, body: str) -> str:
+    """The request ZAP sent with its Cookie / Authorization headers removed (never stored:
+    the session is the person's; Replay adds it back from its Cookies box), cut."""
+    head = _SECRET_HDR_RE.sub("", head.replace("\r\n", "\n").rstrip("\n") + "\n").rstrip("\n")
+    raw = head + "\n\n" + (body or "") if head else ""
+    return raw if len(raw) <= MAX_REQUEST else raw[:MAX_REQUEST] + "\n... (cut)"
+
+
+def snippet(body: str, evidence: str, attack: str = "") -> str:
+    """The response around where the evidence (else the attack) landed, or ""."""
+    for needle in (evidence, attack):
+        if needle and len(needle) >= 3:
+            at = body.find(needle)
+            if at >= 0:
+                a, b = max(0, at - SNIPPET), min(len(body), at + len(needle) + SNIPPET)
+                return ("..." if a else "") + body[a:b] + ("..." if b < len(body) else "")
+    return ""
+
+
 def parse(data: bytes) -> dict:
     """{"generated", "program", "instances": [...], "truncated": bool}. Each instance:
     rule_id, name, risk, confidence, method, url, param, attack, evidence, wstg [ids],
@@ -81,7 +114,7 @@ def parse(data: bytes) -> dict:
     if not isinstance(doc, dict) or not isinstance(doc.get("site"), list):
         raise ZapReportError("not a ZAP JSON report (no 'site' list): export it with the "
                              "traditional-json or traditional-json-plus template")
-    out, truncated = [], False
+    out, truncated, rules = [], False, {}
     for site in doc["site"]:
         for a in (site or {}).get("alerts") or []:
             riskdesc = str(a.get("riskdesc") or "")
@@ -90,6 +123,13 @@ def parse(data: bytes) -> dict:
             conf = m.group(2) if m else _CONFS.get(str(a.get("confidence", "")), "")
             rid = str(a.get("pluginid") or a.get("alertRef") or "").split("-")[0]
             wstg = _wstg(a.get("tags"))
+            rules.setdefault(rid, {"rule_id": rid, "name": _cut(a.get("name") or a.get("alert"), 200),
+                                   "description": _text(a.get("desc")), "solution": _text(a.get("solution")),
+                                   "reference": "\n".join(re.findall(r"https?://[^\s<>\"']+",
+                                                                     str(a.get("reference") or ""))),
+                                   "cwe": str(a.get("cweid") or "") if str(a.get("cweid") or "") not in
+                                   ("", "-1", "0") else "",
+                                   "otherinfo": _cut(_text(a.get("otherinfo")), 2000)})
             for inst in a.get("instances") or []:
                 if len(out) >= MAX_INSTANCES:
                     truncated = True
@@ -106,10 +146,15 @@ def parse(data: bytes) -> dict:
                     "status": int(sm.group(1)) if sm else None, "location": loc.group(1) if loc else "",
                     "body": str(inst.get("response-body") or ""),
                     "has_response": bool(head or inst.get("response-body")),
+                    "otherinfo": _cut(_text(inst.get("otherinfo")), 2000),
+                    "snippet": snippet(str(inst.get("response-body") or ""), str(inst.get("evidence") or ""),
+                                       str(inst.get("attack") or "")),
+                    "request": mask_request(str(inst.get("request-header") or ""),
+                                            str(inst.get("request-body") or "")),
                 })
     return {"generated": str(doc.get("@generated") or doc.get("created") or ""),
             "program": f"{doc.get('@programName', '')} {doc.get('@version', '')}".strip(),
-            "instances": out, "truncated": truncated}
+            "instances": out, "truncated": truncated, "rules": list(rules.values())}
 
 
 def login_state(instances: list[dict], markers: dict) -> tuple[int, int]:
@@ -208,10 +253,17 @@ def index_report(db: dbmod.Database, cat: catmod.Catalog, t: tmod.Target, data: 
         rid = cur.lastrowid
         conn.executemany(
             "INSERT INTO zap_alerts (report_id, target_id, tag_id, rule_id, name, risk, confidence, method, url, "
-            "param, attack, evidence, wstg, logged_out) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "param, attack, evidence, wstg, logged_out, otherinfo, snippet, request) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [(rid, t.id, tag_id, i["rule_id"], i["name"], i["risk"], i["confidence"], i["method"], i["url"],
-              i["param"], i["attack"], i["evidence"], " ".join(i["wstg"]), int(i.get("logged_out", False)))
+              i["param"], i["attack"], i["evidence"], " ".join(i["wstg"]), int(i.get("logged_out", False)),
+              i.get("otherinfo", ""), i.get("snippet", ""), i.get("request", ""))
              for i in rep["instances"]])
+        conn.executemany(
+            "INSERT OR IGNORE INTO zap_rules (report_id, rule_id, name, description, solution, reference, cwe, "
+            "otherinfo) VALUES (?,?,?,?,?,?,?,?)",
+            [(rid, r["rule_id"], r["name"], r["description"], r["solution"], r["reference"], r["cwe"],
+              r["otherinfo"]) for r in rep.get("rules") or []])
         db.audit(conn, actor, "zap.report.import", target=t.name, report=rid, instances=len(rep["instances"]),
                  evidence_version=version, job=job)
     return report(db, t, rid)
@@ -278,6 +330,89 @@ def set_verdict(db: dbmod.Database, t: tmod.Target, alert_id: int, verdict: str,
         conn.execute("UPDATE zap_alerts SET verdict = ?, verdict_by = ?, verdict_at = ? WHERE id = ?",
                      (verdict, actor, dbmod.utcnow(), a["id"]))
         db.audit(conn, actor, "zap.alert.verdict", target=t.name, alert=a["id"], rule=a["rule_id"], verdict=verdict)
+
+
+def set_verdicts(db: dbmod.Database, t: tmod.Target, alert_ids: list[int], verdict: str, actor: str) -> int:
+    """One verdict for several alerts (a group of one rule on one request). Returns how many."""
+    for aid in alert_ids:
+        set_verdict(db, t, aid, verdict, actor)
+    return len(alert_ids)
+
+
+# ---- reading the alerts ----------------------------------------------------------------
+
+HIDE = {"info": "Informational", "decided": "with a verdict", "logged_out": "logged out"}
+
+
+def rules(db: dbmod.Database, report_id: int) -> dict[str, dict]:
+    return {r["rule_id"]: r for r in db.query("SELECT * FROM zap_rules WHERE report_id = ?", (report_id,))}
+
+
+def visible(rows: list[dict], hide: set[str]) -> list[dict]:
+    """The alerts left when `hide` (keys of HIDE) are left out."""
+    return [a for a in rows if not ("info" in hide and a["risk"] in ("Informational", "")
+                                    or "decided" in hide and a["verdict"] != "-"
+                                    or "logged_out" in hide and a["logged_out"])]
+
+
+def groups(rows: list[dict]) -> list[dict]:
+    """The alerts of one rule on one request (method + URL) as one group, in the order of
+    `rows` (riskiest first): ZAP reports each parameter apart, the issue is usually one."""
+    out: dict[tuple, dict] = {}
+    for a in rows:
+        k = (a["rule_id"], a["method"], a["url"])
+        g = out.get(k)
+        if not g:
+            g = out[k] = {"id": a["id"], "rule_id": a["rule_id"], "name": a["name"], "risk": a["risk"],
+                          "confidence": a["confidence"], "method": a["method"], "url": a["url"],
+                          "alerts": [], "params": [], "wstg": [], "verdicts": set(), "ai": set(),
+                          "logged_out": 0}
+        g["alerts"].append(a)
+        if a["param"] and a["param"] not in g["params"]:
+            g["params"].append(a["param"])
+        g["wstg"] += [w for w in a["wstg"] if w not in g["wstg"]]
+        g["verdicts"].add(a["verdict"])
+        if a.get("ai_verdict"):
+            g["ai"].add(a["ai_verdict"])
+        g["logged_out"] += int(bool(a["logged_out"]))
+    for g in out.values():
+        g["verdict"] = next(iter(g["verdicts"])) if len(g["verdicts"]) == 1 else "mixed"
+        g["ids"] = [a["id"] for a in g["alerts"]]
+    return list(out.values())
+
+
+def finding_draft(db: dbmod.Database, t: tmod.Target, alert_id: int) -> dict:
+    """Finding fields filled from a ZAP alert and the other alerts of its rule on the same
+    request: a draft for the person, who checks it, writes the impact and scores it."""
+    a = alert(db, t, alert_id)
+    rule = rules(db, a["report_id"]).get(a["rule_id"]) or {}
+    same = [x for x in alerts(db, a["report_id"])
+            if (x["rule_id"], x["method"], x["url"]) == (a["rule_id"], a["method"], a["url"])]
+    params = [x["param"] for x in same if x["param"]]
+    path = urlsplit(a["url"]).path or "/"
+    title = f"{a['name']} in {a['method']} {path}"
+    summary = (f"ZAP rule {a['rule_id']} ({a['name']}, risk {a['risk']}, confidence {a['confidence']}) "
+               f"reported {len(same)} instance(s) on {a['method']} {a['url']}"
+               + (f", parameter(s): {', '.join(params)}" if params else "") + ".")
+    if rule.get("description"):
+        summary += "\n\n" + rule["description"]
+    if rule.get("solution"):
+        summary += "\n\nZAP's suggested solution: " + rule["solution"]
+    steps = []
+    for n, x in enumerate(same, 1):
+        line = f"{n}. Send {x['method']} {x['url']}"
+        if x["param"]:
+            line += f" with `{x['param']}` set to `{x['attack'] or '(the attack value)'}`"
+        line += "."
+        if x["evidence"]:
+            line += f" The response contains `{x['evidence']}`."
+        steps.append(line)
+    repro = "\n".join(steps) + (f"\n\nResponse around the evidence (first instance):\n{same[0]['snippet']}"
+                                if same and same[0].get("snippet") else "")
+    repro += f"\n\nSource: ZAP report #{a['report_id']}, alert {a['id']}. Confirm it by hand (Tools > Replay) " \
+             "before scoring it."
+    return {"title": title[:200], "status": "open", "summary": summary, "reproduction": repro,
+            "impact": "", "cvss_vector": "", "cvss_rationale": ""}
 
 
 # ---- filters ---------------------------------------------------------------------------

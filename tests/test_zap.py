@@ -666,3 +666,93 @@ def test_login_state_judges_only_what_shows_a_sign():
              inst("<html>Google Chrome</html>")]                                 # logged in
     assert zap_report.login_state(insts, m) == (4, 2)
     assert [i["logged_out"] for i in insts] == [False, False, False, True, True, False]
+
+
+# ---- reading the alerts: rule text, where the evidence landed, groups -----------------------
+
+ZAP_COOKIE = "SID=zap-session-value-123456"
+
+
+def xss_report():
+    """A json-plus report: one reflected XSS on three POST parameters of one form, one Low."""
+    def inst(param):
+        return {"uri": f"{BASE}/form.aspx", "method": "POST", "param": param, "attack": "';alert(1);'",
+                "evidence": "';alert(1);'", "otherinfo": "<p>in a script string</p>",
+                "request-header": f"POST {BASE}/form.aspx HTTP/1.1\r\nHost: www.example.com\r\n"
+                                  f"Cookie: {ZAP_COOKIE}\r\nAuthorization: Bearer tok-abcdef\r\n"
+                                  "Content-Type: application/x-www-form-urlencoded\r\n\r\n",
+                "request-body": f"{param}=%27%3Balert%281%29%3B%27",
+                "response-header": "HTTP/1.1 200 OK\r\nContent-Type: text/html",
+                "response-body": "<html>" + "x" * 400 + "<script>var v = '';alert(1);'';</script>Logout</html>"}
+    return json.dumps({"@programName": "ZAP", "@version": "2.16.0", "@generated": "Mon, 7 Dec 2026", "site": [{
+        "@name": BASE, "alerts": [
+            {"pluginid": "40012", "name": "Cross Site Scripting (Reflected)", "riskdesc": "High (Medium)",
+             "desc": "<p>Cross-site Scripting (XSS) is an attack technique &amp; more.</p>",
+             "solution": "<p>Encode output.</p>", "reference": "<p>https://owasp.org/xss</p>", "cweid": "79",
+             "tags": {"WSTG-v42-INPV-01": "u"}, "instances": [inst(p) for p in ("birthDate", "birthMonth", "c")]},
+            {"pluginid": "10021", "name": "X-Content-Type-Options Header Missing", "riskdesc": "Low (Medium)",
+             "cweid": "-1", "tags": {}, "instances": [{"uri": f"{BASE}/", "method": "GET"}]}]}]}).encode()
+
+
+def test_report_keeps_what_a_person_needs_and_no_session(world):
+    db, t = world["db"], world["t"]
+    _approve_with_login(world)
+    rep = zap_report.import_report(db, world["store"], catmod.load(), t, xss_report(), "zap.json", "admin")
+    rule = zap_report.rules(db, rep["id"])["40012"]
+    assert rule["description"] == "Cross-site Scripting (XSS) is an attack technique & more."
+    assert (rule["solution"], rule["reference"], rule["cwe"]) == ("Encode output.", "https://owasp.org/xss", "79")
+    assert zap_report.rules(db, rep["id"])["10021"]["cwe"] == ""
+    a = [x for x in zap_report.alerts(db, rep["id"]) if x["param"] == "birthDate"][0]
+    assert a["otherinfo"] == "in a script string"
+    assert "<script>var v = '';alert(1);''" in a["snippet"] and a["snippet"].startswith("...")
+    assert a["request"].startswith(f"POST {BASE}/form.aspx HTTP/1.1\nHost: www.example.com\nContent-Type")
+    assert a["request"].endswith("birthDate=%27%3Balert%281%29%3B%27")
+    dump = "\n".join(db.connect().iterdump())
+    assert ZAP_COOKIE not in dump and "tok-abcdef" not in dump and "Cookie:" not in a["request"]
+    gs = zap_report.groups(zap_report.alerts(db, rep["id"]))
+    assert [(g["rule_id"], g["params"], len(g["ids"])) for g in gs] == \
+        [("40012", ["birthDate", "birthMonth", "c"], 3), ("10021", [], 1)]
+    assert gs[0]["wstg"] == ["WSTG-INPV-01"] and gs[0]["verdict"] == "-"
+    zap_report.set_verdict(db, t, gs[0]["ids"][0], "confirmed", "admin")
+    rows = zap_report.alerts(db, rep["id"])
+    assert zap_report.groups(rows)[0]["verdict"] == "mixed"
+    assert len(zap_report.visible(rows, {"decided"})) == 3 and len(zap_report.visible(rows, set())) == 4
+    d = zap_report.finding_draft(db, t, gs[0]["ids"][0])
+    assert d["title"] == "Cross Site Scripting (Reflected) in POST /form.aspx"
+    assert "birthDate, birthMonth, c" in d["summary"] and "Encode output." in d["summary"]
+    assert "3. Send POST" in d["reproduction"] and "<script>var v" in d["reproduction"]
+
+
+def test_alerts_page_groups_and_links(world):
+    db, t = world["db"], world["t"]
+    users.add(db, "admin", ADMIN_PW, "admin", actor="test")
+    users.add(db, "guest", GUEST_PW, "guest", actor="test")
+    _approve_with_login(world)
+    rep = zap_report.import_report(db, world["store"], catmod.load(), t, xss_report(), "zap.json", "admin")
+    ids = zap_report.groups(zap_report.alerts(db, rep["id"]))[0]["ids"]
+    app = create_app(world["cfg"], db)
+    app.config["TESTING"] = True
+    admin, guest = app.test_client(), app.test_client()
+    login(admin, "admin", ADMIN_PW)
+    login(guest, "guest", GUEST_PW)
+    base = "/t/www.example.com/scanners/zap"
+    page = admin.get(base).get_data(as_text=True)
+    assert "2 issue(s) from 4 of 4 alert(s)" in page and "birthDate, birthMonth, c" in page
+    assert "Cross-site Scripting (XSS) is an attack technique" in page and "CWE-79" in page
+    assert f"/t/www.example.com/tools/replay?zap_alert={ids[0]}" in page
+    assert "Create a finding" not in page                               # nothing confirmed yet
+    form = {"csrf": csrf_of(guest), "verdict": "confirmed", "alert": [str(i) for i in ids]}
+    assert guest.post(base + "/alerts/verdict", data=form).status_code == 403
+    form["csrf"] = csrf_of(admin)
+    admin.post(base + "/alerts/verdict", data=form)
+    assert {a["verdict"] for a in zap_report.alerts(db, rep["id"]) if a["id"] in ids} == {"confirmed"}
+    page = admin.get(base).get_data(as_text=True)
+    assert f"findings/new?test=WSTG-INPV-01&amp;zap_alert={ids[0]}" in page
+    page = admin.get(base + "?hide_form=1&hide=decided&hide=info").get_data(as_text=True)
+    assert "1 issue(s) from 1 of 4 alert(s)" in page                    # the Low one left; kept in the session
+    assert "1 issue(s) from 1 of 4" in admin.get(base).get_data(as_text=True)
+    new = admin.get(f"/t/www.example.com/findings/new?test=WSTG-INPV-01&zap_alert={ids[0]}").get_data(as_text=True)
+    assert "Cross Site Scripting (Reflected) in POST /form.aspx" in new and "3. Send POST" in new
+    rp = guest.get(f"/t/www.example.com/tools/replay?zap_alert={ids[0]}").get_data(as_text=True)
+    assert "POST https://www.example.com/form.aspx HTTP/1.1" in rp and "Cookie and Authorization headers were removed" in rp
+    assert ZAP_COOKIE not in rp

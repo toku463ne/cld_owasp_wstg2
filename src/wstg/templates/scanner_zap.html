@@ -235,37 +235,85 @@
 </form>
 {% endif %}
 
-<table class="small">
-  <tr><th>Risk</th><th>Rule</th><th>Method / URL</th><th>Param</th><th>WSTG</th><th>AI draft</th><th>Verdict</th><th></th></tr>
-  {% for a in alerts %}
-  <tr id="a{{ a.id }}">
-    <td>{{ a.risk }}<br><span class="muted">{{ a.confidence }}</span></td>
-    <td>{{ a.rule_id }}<br>{{ a.name }}</td>
-    <td><code>{{ a.method }}</code> {{ a.url }}{% if a.logged_out %}<br><span class="status s-fail">logged out</span>{% endif %}
-      {% if a.evidence %}<br><span class="muted">evidence: {{ a.evidence }}</span>{% endif %}</td>
-    <td>{{ a.param }}</td>
-    <td>{% for w in a.wstg %}<a href="{{ url_for('wstg_page', name=target.name, test_id=w) }}">{{ w }}</a> {% endfor %}</td>
-    <td>{% if a.ai_verdict %}{{ a.ai_verdict }}<br><span class="muted">{{ a.ai_reason }}</span>{% endif %}</td>
+<form method="get" class="inline small" action="{{ url_for('scanner_zap', name=target.name) }}#report">
+  <input type="hidden" name="hide_form" value="1">Hide:
+  {% for k, label in hide_choices.items() %}<label><input type="checkbox" name="hide" value="{{ k }}" {{ 'checked' if k in hide }}> {{ label }}</label>
+  {% endfor %}<button>Apply</button>
+  <span class="muted">· {{ groups | length }} issue(s) from {{ shown }} of {{ alerts | length }} alert(s), riskiest first.
+    One row = one ZAP rule on one request; ZAP reports each parameter apart, the cause is usually one. Open a row
+    to read what ZAP saw.</span>
+</form>
+
+<table class="small zap-alerts">
+  <tr><th>Risk</th><th>Issue</th><th>Request</th><th>Parameters</th><th>WSTG</th><th>Verdict</th></tr>
+  {% for gr in groups %}{% set rule = rule_text.get(gr.rule_id, {}) %}
+  <tr id="g{{ gr.id }}">
+    <td><span class="status s-{{ 'fail' if gr.risk == 'High' else ('started' if gr.risk in ('Medium', 'Low') else 'none') }}">{{ gr.risk or '-' }}</span>
+      <br><span class="muted">confidence {{ gr.confidence }}</span></td>
+    <td><b>{{ gr.name }}</b> <span class="muted">(rule {{ gr.rule_id }}{% if rule.cwe %}, CWE-{{ rule.cwe }}{% endif %})</span>
+      {% if gr.logged_out %}<br><span class="status s-fail">{{ gr.logged_out }} logged out</span>{% endif %}
+      {% if gr.ai %}<br><span class="muted">AI draft: {{ gr.ai | join(', ') }}</span>{% endif %}</td>
+    <td><code>{{ gr.method }}</code> {{ gr.url }}</td>
+    <td>{{ gr.params | join(', ') if gr.params else '-' }}{% if gr.alerts | length > 1 %}<br><span class="muted">{{ gr.alerts | length }} alerts</span>{% endif %}</td>
+    <td>{% for w in gr.wstg %}<a href="{{ url_for('wstg_page', name=target.name, test_id=w) }}">{{ w }}</a> {% endfor %}</td>
     <td>{% if can_write %}
-      <form method="post" class="inline" action="{{ url_for('scanner_zap_alert', name=target.name, alert_id=a.id) }}">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <select name="verdict" data-autosubmit aria-label="Verdict of alert {{ a.id }}">
-          {% for v in verdicts %}<option value="{{ v }}" {{ 'selected' if a.verdict == v }}>{{ v }}</option>{% endfor %}
+      <form method="post" class="inline" action="{{ url_for('scanner_zap_alerts_verdict', name=target.name) }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="group" value="{{ gr.id }}">
+        {% for i in gr.ids %}<input type="hidden" name="alert" value="{{ i }}">{% endfor %}
+        <select name="verdict" data-autosubmit aria-label="Verdict of the {{ gr.alerts | length }} alert(s) of this issue">
+          {% if gr.verdict == 'mixed' %}<option value="" selected disabled>mixed</option>{% endif %}
+          {% for v in verdicts %}<option value="{{ v }}" {{ 'selected' if gr.verdict == v }}>{{ v }}</option>{% endfor %}
         </select><noscript><button>Set</button></noscript></form>
-      {% else %}{{ a.verdict }}{% endif %}</td>
-    <td>{% if can_write and a.verdict == 'false-positive' %}
-      <details><summary>Make filter</summary>
-      <form method="post" class="stack" action="{{ url_for('scanner_zap_filter', name=target.name) }}">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <input type="hidden" name="alert" value="{{ a.id }}">
-        <input type="hidden" name="rule_id" value="{{ a.rule_id }}">
-        <label>URL regex <input name="url_regex" value="{{ suggested(a.url) }}" size="50"></label>
-        <label>Parameter <input name="param" value="{{ a.param }}"></label>
-        <label>Why it is a false positive <input name="reason" required></label>
-        <label>Review by <input name="review_by" placeholder="YYYY-MM-DD (default: {{ review_days }} days)"></label>
-        <button>Add filter</button>
-      </form></details>{% endif %}</td>
+      {% else %}{{ gr.verdict }}{% endif %}</td>
   </tr>
+  <tr class="zap-detail"><td></td><td colspan="5">
+    <details><summary>What ZAP saw, how to check it</summary>
+      {% if rule.description %}<p><b>What it means.</b> {{ rule.description }}</p>{% endif %}
+      {% if rule.solution %}<p><b>Fix (ZAP).</b> {{ rule.solution }}</p>{% endif %}
+      {% if rule.otherinfo %}<p class="muted">{{ rule.otherinfo }}</p>{% endif %}
+      {% if rule.reference %}<p class="small">{% for r in rule.reference.split('\n') %}<a href="{{ r }}" rel="noreferrer" target="_blank">{{ r }}</a><br>{% endfor %}</p>{% endif %}
+      {% if not rule %}<p class="muted">ZAP's description of this rule is not stored for this report (imported
+        before 2026-12-08): import the report again to see it.</p>{% endif %}
+      <p class="small"><b>Check it:</b> open the request in Replay, add the session cookie, send it once and look for
+        the evidence in the response; then set the verdict.
+        {% if can_write and 'confirmed' in gr.verdicts %}{% for w in gr.wstg %}
+        <a href="{{ url_for('finding_new', name=target.name, test=w, zap_alert=gr.id) }}">Create a finding ({{ w }})</a>
+        {% endfor %}{% endif %}</p>
+      <table class="small">
+        <tr><th>Param</th><th>Attack / evidence</th><th>Response around the evidence</th><th></th><th>Verdict</th></tr>
+        {% for a in gr.alerts %}
+        <tr id="a{{ a.id }}">
+          <td>{{ a.param or '-' }}</td>
+          <td>{% if a.attack %}attack: <code>{{ a.attack }}</code><br>{% endif %}{% if a.evidence %}evidence: <code>{{ a.evidence }}</code>{% endif %}
+            {% if a.otherinfo %}<br><span class="muted">{{ a.otherinfo }}</span>{% endif %}
+            {% if a.logged_out %}<br><span class="status s-fail">logged out</span>{% endif %}</td>
+          <td>{% if a.snippet %}<pre class="small zap-snippet">{{ a.snippet }}</pre>{% else %}<span class="muted">-</span>{% endif %}</td>
+          <td>{% if a.request %}<a href="{{ url_for('tool_replay', name=target.name, zap_alert=a.id) }}">Replay</a>{% endif %}</td>
+          <td>{% if can_write %}
+            <form method="post" class="inline" action="{{ url_for('scanner_zap_alert', name=target.name, alert_id=a.id) }}">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <select name="verdict" data-autosubmit aria-label="Verdict of alert {{ a.id }}">
+                {% for v in verdicts %}<option value="{{ v }}" {{ 'selected' if a.verdict == v }}>{{ v }}</option>{% endfor %}
+              </select><noscript><button>Set</button></noscript></form>
+            {% else %}{{ a.verdict }}{% endif %}
+            {% if a.ai_verdict %}<br><span class="muted">AI: {{ a.ai_verdict }} - {{ a.ai_reason }}</span>{% endif %}
+            {% if can_write and a.verdict == 'false-positive' %}
+            <details><summary>Make filter</summary>
+            <form method="post" class="stack" action="{{ url_for('scanner_zap_filter', name=target.name) }}">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="alert" value="{{ a.id }}">
+              <input type="hidden" name="rule_id" value="{{ a.rule_id }}">
+              <label>URL regex <input name="url_regex" value="{{ suggested(a.url) }}" size="50"></label>
+              <label>Parameter <input name="param" value="{{ a.param }}"></label>
+              <label>Why it is a false positive <input name="reason" required></label>
+              <label>Review by <input name="review_by" placeholder="YYYY-MM-DD (default: {{ review_days }} days)"></label>
+              <button>Add filter</button>
+            </form></details>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </table>
+    </details>
+  </td></tr>
   {% endfor %}
 </table>
 {% endif %}

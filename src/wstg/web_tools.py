@@ -49,6 +49,7 @@ from . import replay as rp
 from . import runner as rmod
 from . import targets as tmod
 from . import xss_run as xrun
+from . import zap_report
 from . import xxe_run as xxerun
 from . import rawreq_run as rawrun
 from . import hostinj_run as hostrun
@@ -2699,6 +2700,16 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
                "scope_error": "", "proxy": cfg.http_proxy, "ev": ev, "saved": None, "pending": "",
                "caption": ""}
         if request.method == "GET":
+            if request.args.get("zap_alert", "").isdigit():      # the request ZAP sent, Cookie removed
+                try:
+                    a = zap_report.alert(db, t, int(request.args["zap_alert"]))
+                    if a["request"]:
+                        ctx["form"] = {"raw": a["request"]}
+                        ctx["from_zap"] = a
+                    else:
+                        flash("This ZAP alert has no request in the report (import a traditional-json-plus report).")
+                except zap_report.ZapReportError as e:
+                    flash(str(e))
             return render_template("tool_replay.html", **ctx)
         raw = f.get("raw", "")
         if len(raw) > MAX_RAW:

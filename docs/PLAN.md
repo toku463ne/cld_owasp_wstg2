@@ -411,6 +411,19 @@ fixed one of `catalog/zap/exclude.yaml`); a body with neither sign is not checke
 logged-in marker candidate only when it is on at least half of the captured logged-in pages
 (`MARKER_COVERAGE`), sorted by how many show it. A report imported before is checked again only
 by importing it again.
+Readable ZAP alerts (owner request, 2026-12-08: "the alert table means nothing to me"): migration
+0027 (`zap_rules`: ZAP's description / solution / references / CWE per report and rule;
+`zap_alerts.otherinfo`, `.snippet` = the response around the evidence, `.request` = the request ZAP
+sent with its Cookie / Authorization headers removed). The table shows one row per rule and
+request (`zap_report.groups`; ZAP reports each parameter apart) with a verdict for the whole group
+(`/scanners/zap/alerts/verdict`), hides Informational / decided / logged-out alerts (kept in the
+session), and folds out what ZAP saw: the rule text, each parameter's attack / evidence / response
+cut, a Replay link (`/tools/replay?zap_alert=ID` prefills the request; the person adds the cookie)
+and, once confirmed, "Create a finding" (`/findings/new?zap_alert=ID` prefills title, summary,
+reproduction steps from `zap_report.finding_draft`). A report imported before has no rule text,
+cuts or requests until it is imported again.
+Open: the stored zap-report evidence is ZAP's report as written; check whether its request headers
+carry the session cookie (ZAP's replacer adds it on send).
 
 Open items (check on Kali with the real image):
 - File ownership with `--user uid:gid` on the mounted folder, and ZAP honouring

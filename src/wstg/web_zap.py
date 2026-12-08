@@ -74,6 +74,12 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
                 prompt_error = str(e)
         rep = zap_report.latest_report(db, t)
         alerts = zap_report.alerts(db, rep["id"]) if rep else []
+        if "hide_form" in request.args:                     # the filter form was sent: remember it
+            session["zap_hide"] = [h for h in request.args.getlist("hide") if h in zap_report.HIDE]
+        hide = set(session.get("zap_hide", []))
+        shown = zap_report.visible(alerts, hide)
+        groups = zap_report.groups(shown)
+        rule_text = zap_report.rules(db, rep["id"]) if rep else {}
         alerts_prompt = ""
         if rep and request.args.get("prompt") == "alerts":
             alerts_prompt = zap_ai.alerts_prompt(db, t)
@@ -98,7 +104,8 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
             other_job=None if running else rmod.active_job(db, t),
             zap_image=cfg.zap_image, zap_timeout=cfg.zap_timeout, zap_memory=cfg.zap_memory,
             diff_lines=diff_lines, diff_label=diff_label, prompt=prompt, prompt_error=prompt_error,
-            plan_answer=zap_ai.load_plan_answer(cfg, t), report=rep, alerts=alerts,
+            plan_answer=zap_ai.load_plan_answer(cfg, t), report=rep, alerts=alerts, groups=groups,
+            rule_text=rule_text, hide=hide, hide_choices=zap_report.HIDE, shown=len(shown),
             alerts_prompt=alerts_prompt, filters=zap_report.filters(db, t),
             tag=tagmod.selected_name(db, t), verdicts=zap_report.VERDICTS,
             suggested=zap_report.suggested_regex, review_days=zap_report.FILTER_REVIEW_DAYS,
@@ -187,6 +194,19 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         except zap_report.ZapReportError as e:
             flash(str(e))
         return back(t, f"a{alert_id}")
+
+    @app.post("/t/<name>/scanners/zap/alerts/verdict")
+    @admin_required
+    def scanner_zap_alerts_verdict(name: str):
+        """One verdict for every alert of a group (one rule on one request)."""
+        t = load_target(name)
+        try:
+            ids = [int(x) for x in request.form.getlist("alert")]
+            n = zap_report.set_verdicts(db, t, ids, request.form.get("verdict", ""), g.user["username"])
+            flash(f"Verdict set on {n} alert(s).")
+        except (ValueError, zap_report.ZapReportError) as e:
+            flash(str(e))
+        return back(t, f"g{request.form.get('group', '')}")
 
     @app.post("/t/<name>/scanners/zap/ai-alerts")
     @admin_required
