@@ -204,7 +204,7 @@ def list_for(db: dbmod.Database, target: tmod.Target, test_id: str | None = None
 
 # ---- CSV export (for a spreadsheet: Google Sheets File > Import, or Excel) ----------------
 
-CSV_COLUMNS = ("WSTG ID", "CVSS", "Title", "Summary", "Impact", "Reproduction steps")
+CSV_COLUMNS = ("WSTG ID", "CVSS", "Status", "Title", "Summary", "Impact", "Reproduction steps")
 
 
 def _cell(v: str) -> str:
@@ -218,13 +218,13 @@ def _cell(v: str) -> str:
 
 def to_csv(rows: list[dict]) -> str:
     """The findings in list order (highest CVSS first): WSTG ID, CVSS base score (empty when
-    not rated), title, summary, impact, reproduction steps. Newlines stay inside quoted cells."""
+    not rated), status (open / in progress / closed), title, summary, impact, reproduction steps. Newlines stay inside quoted cells."""
     import csv
     import io
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\r\n")
     w.writerow(CSV_COLUMNS)
     for r in rows:
-        w.writerow([r["test_id"], r["cvss"]["score"] if r.get("cvss") else "", _cell(r["title"]),
+        w.writerow([r["test_id"], r["cvss"]["score"] if r.get("cvss") else "", r["status"], _cell(r["title"]),
                     _cell(r["summary"]), _cell(r["impact"]), _cell(r["reproduction"])])
     return buf.getvalue()

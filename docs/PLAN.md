@@ -1386,7 +1386,7 @@ endpoint is recorded with its error instead of ending the run. Tests: `tests/tes
 
 ### Findings export as CSV (owner request, 2026-12-08): delivered
 Findings tab > "Export CSV" (`/t/<target>/findings.csv`, guest can read it): WSTG ID, CVSS base score
-(empty when not rated), Title, Summary, Impact, Reproduction steps, in the list order (highest CVSS
+(empty when not rated), Status, Title, Summary, Impact, Reproduction steps, in the list order (highest CVSS
 first), UTF-8 with a BOM, newlines kept inside quoted cells, for Google Sheets (File > Import) or
 Excel. A cell starting with = + @ (or "-" not followed by a space) gets a leading ' so the
 spreadsheet does not run text quoted from the target as a formula (`findings.to_csv`). Test:

@@ -68,7 +68,7 @@ def test_findings_export_as_csv(admin_client, guest_client, db, cfg):
     text = r.get_data().decode("utf-8")
     assert text.startswith("\ufeff")
     rows = list(csv.reader(io.StringIO(text[1:])))
-    assert rows[0] == ["WSTG ID", "CVSS", "Title", "Summary", "Impact", "Reproduction steps"]
-    assert rows[1] == ["WSTG-INFO-02", "5.3", "Server version disclosed", "Server: Apache/2.4.49\nseen on every page",
+    assert rows[0] == ["WSTG ID", "CVSS", "Status", "Title", "Summary", "Impact", "Reproduction steps"]
+    assert rows[1] == ["WSTG-INFO-02", "5.3", "open", "Server version disclosed", "Server: Apache/2.4.49\nseen on every page",
                        "'=HYPERLINK(\"x\")", "- curl -I https://www.example.com/\n-2+3"]
-    assert rows[2][:3] == ["WSTG-CONF-07", "", "No HSTS"]
+    assert rows[2][:4] == ["WSTG-CONF-07", "", "open", "No HSTS"]

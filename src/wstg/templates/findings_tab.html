@@ -3,7 +3,7 @@
 <p class="muted">Findings are created from a WSTG page ("Create finding"). Severity is computed from the CVSS 3.1 vector.
 {% if target_tags %}A finding is one record for all tags; <b>Reproduced under</b> lists the tags it was found under.{% endif %}</p>
 {% if findings %}<p class="small"><a href="{{ url_for('findings_csv', name=target.name) }}">Export CSV</a>
-  <span class="muted">(WSTG ID, CVSS, Title, Summary, Impact, Reproduction steps; highest CVSS first. Google Sheets:
+  <span class="muted">(WSTG ID, CVSS, Status, Title, Summary, Impact, Reproduction steps; highest CVSS first. Google Sheets:
   File &gt; Import &gt; Upload, separator "Comma", and untick "Convert text to numbers, dates, and formulas")</span></p>{% endif %}
 <table>
   <tr><th>Finding</th><th>WSTG</th><th>Status</th><th>CVSS</th>{% if target_tags %}<th title="The tags (conditions) the finding was reproduced under">Reproduced under</th>{% endif %}<th>Updated</th></tr>
