@@ -361,3 +361,30 @@ def set_verdict(db: dbmod.Database, t: tmod.Target, hit_id: int, verdict: str, a
         conn.execute("UPDATE scanner_hits SET verdict = ?, verdict_by = ?, verdict_at = ? WHERE id = ?",
                      (verdict, actor, dbmod.utcnow(), hit_id))
         db.audit(conn, actor, "nuclei.hit.verdict", target=t.name, hit=hit_id, rule=r["rule_id"], verdict=verdict)
+
+
+PROMPT_HITS = 20
+
+
+def prompt_lines(db: dbmod.Database, t: tmod.Target, test_id: str) -> list[str]:
+    """The Nuclei hits linked to one test, for its AI prompt ([] when there are none);
+    hits a person marked false positive left out."""
+    rep = latest_report(db, t)
+    if not rep:
+        return []
+    rows = hits(db, rep["id"], test_id)
+    kept = [h for h in rows if h["verdict"] != "false-positive"]
+    if not kept:
+        return []
+    fp = len(rows) - len(kept)
+    out = [f"Nuclei results #{rep['id']} ({rep['imported_at']}, evidence nuclei-report v{rep['evidence_ver']}): "
+           f"{len(kept)} hit(s) linked to this test" + (f"; {fp} marked false positive by a person, left out"
+                                                         if fp else "") + "."]
+    for h in kept[:PROMPT_HITS]:
+        checked = "CONFIRMED by a person" if h["verdict"] == "confirmed" else "not checked by a person yet"
+        out.append(f"- Nuclei {h['rule_id']} {h['name']} [severity {h['severity']}] on {h['url']}"
+                   + (f", matcher {h['matcher']}" if h["matcher"] else "")
+                   + (f", extracted: {h['extracted']}" if h["extracted"] else "") + f"; {checked}")
+    if len(kept) > PROMPT_HITS:
+        out.append(f"- ... {len(kept) - PROMPT_HITS} more hit(s): Scanners > Nuclei")
+    return out

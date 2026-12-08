@@ -58,6 +58,9 @@ def _base_args(cfg: Config, t: tmod.Target, base_url: str) -> list[str]:
     arjun = _ev_latest(cfg, t, "hidden-params")
     if arjun:
         argv += ["--arjun", arjun]
+    zap = _ev_latest(cfg, t, "zap-report")
+    if zap:
+        argv += ["--zap", zap]
     return argv
 
 

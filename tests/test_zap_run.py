@@ -659,7 +659,11 @@ def test_session_run_in_parts_end_to_end(world, fake_docker, fake_session_probe)
     assert not any("logout" in u or "delete" in u or "other.example.net" in u for _, u in sent)
     vdir = cfg.evidence_root / t.name / "zap-report" / f"v{item['version']:04d}"
     names = {p.name for p in vdir.rglob("*")}
-    assert {"plan.yaml", "plan-discovery.yaml", "plan-part.yaml", "parts.txt", f"zap-parts-campaign-{camp['id']}.json"} <= names
+    assert {"plan.yaml", "plan-discovery.yaml", "plan-part.yaml", "parts.txt", f"zap-parts-campaign-{camp['id']}.json",
+            zap_report.SURFACE_FILE} <= names
+    found = zap_report.load_surface(vdir)                                      # the active probes' extra input
+    assert sorted({(r["method"], r["url"]) for r in found}) == sorted(set(sent))
+    assert all(set(r) <= {"method", "url", "content_type", "query", "form", "body"} for r in found)
     rep = zap_report.latest_report(db, t)
     assert rep and rep["evidence_ver"] == item["version"]
     assert not zap_parts.campaign_dir(cfg, t, camp["id"]).exists()             # part files dropped when done

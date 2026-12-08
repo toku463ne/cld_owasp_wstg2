@@ -432,6 +432,22 @@ the cookie-flag alerts. `wstg zap-scrub TARGET [--dry-run]` cleans reports store
 zap-report version (meta.json gets the new hash/size and a "scrubbed" note; audited) and the open
 campaigns' part reports. The fake docker of the tests now writes the cookie and password into its
 reports, so the existing "secret not in the evidence" checks cover both run paths.
+ZAP results as additional evidence of other tests (owner request, 2026-12-08; no test depends on a
+ZAP run): (1) the AI prompt of a test gets a "Scanner results" section - the ZAP alerts (one per rule
+and request: risk, confidence, parameters, attack, evidence, other info, response cut, the person's
+check, logged-out count, report warnings) and Nuclei hits linked to it, person-marked false
+positives left out, with the rule that an alert is a lead and no alert never means safe
+(`zap_report.prompt_lines`, `nuclei.prompt_lines`, `ai_files.scanner_material`; so `ai-run`,
+`ai-bundle` and the prompt files carry it too); (2) `catalog/zap/wstg.yaml` links ZAP rules (by id
+or alert name) to WSTG tests in addition to ZAP's own WSTG tags, read when alerts are shown (applies
+to reports already imported; `zap_report.links`, checked by `check_map` in the tests); (3) a link
+can name a step (`WSTG-SESS-02#2`): the WSTG page shows the alerts next to that step and the ZAP box
+has a Step column, the prompt says "ZAP alerts for this step: N"; (4) a run in parts keeps the
+requests ZAP found (`zap-requests.json` in the zap-report version: method, URL, query, form / flat
+JSON body, no header) and `inject.gather` adds them (base host only, no logout / delete / login
+path) to the candidates of wstg-inject / wstg-ssrf / wstg-redir / wstg-errh (`--zap {ev:zap-report}`
+in their catalog argv, zap-report in `inputs`, passed by the Tools tab too); a report without that
+file gives its GET alert instances with a query. A missing ZAP report changes nothing.
 
 Open items (check on Kali with the real image):
 - File ownership with `--user uid:gid` on the mounted folder, and ZAP honouring

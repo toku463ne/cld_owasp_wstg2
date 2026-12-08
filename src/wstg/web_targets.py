@@ -562,6 +562,9 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
                 s["collect_item"] = rmod.latest_item(db, t, s["step"].collects)
         zap_rep = zap_report.latest_report(db, t)
         zap_alerts = zap_report.alerts(db, zap_rep["id"], test_id) if zap_rep else []
+        for s in steps:      # the ZAP alerts the map puts at a step: shown with its evidence
+            s["zap"] = zap_report.groups([a for a in zap_report.for_step(zap_alerts, test_id, s["n"])
+                                          if a["verdict"] != "false-positive"])
         nuclei_rep = nuclei.latest_report(db, t)
         nuclei_hits = nuclei.hits(db, nuclei_rep["id"], test_id) if nuclei_rep else []
         return render_template("wstg_page.html", tab="index", test=test, scenario=sc, steps=steps,

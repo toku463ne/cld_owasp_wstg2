@@ -1,0 +1,108 @@
+# ZAP alerts -> WSTG tests (and the step an alert belongs to).
+#
+# A ZAP alert is linked to the WSTG tests named in its own WSTG tags (WSTG-v42-INPV-05) and,
+# in addition, to the tests of every rule below that matches it: by ZAP rule id (`ids`, the
+# pluginId without the "-n" variant suffix) or by alert name (`name`, a regular expression).
+# `wstg` lists the tests as "WSTG-XXXX-NN" or "WSTG-XXXX-NN#STEP": with a step, the WSTG page
+# shows the alert next to that step's evidence and the AI prompt names it under that step.
+#
+# A link says where to look: a ZAP alert is material for the judge, never a pass or a fail by
+# itself, and a test without ZAP alerts was not shown to be safe by ZAP. The links are read
+# when the alerts are shown, so a change here applies to reports already imported.
+
+rules:
+  # Information gathering
+  - ids: ["10036", "10037", "10039", "10061"]
+    name: '(?i)(server leaks|x-powered-by|x-aspnet-version|x-backend-server)'
+    wstg: ["WSTG-INFO-02#1"]
+  - ids: ["10027"]
+    name: '(?i)suspicious comments'
+    wstg: ["WSTG-INFO-05#4"]
+  - ids: ["10003"]
+    name: '(?i)vulnerable js library'
+    wstg: ["WSTG-INFO-08#5"]
+  - name: '(?i)proxy disclosure'
+    wstg: ["WSTG-INFO-10#1"]
+
+  # Configuration and deployment
+  - name: '(?i)(backup file disclosure|hidden file found|\.htaccess information leak|\.env information leak)'
+    wstg: ["WSTG-CONF-04#7"]
+  - name: '(?i)(elmah information leak|trace\.axd information leak)'
+    wstg: ["WSTG-CONF-05#4"]
+  - name: '(?i)insecure http method'
+    wstg: ["WSTG-CONF-06#5"]
+  - ids: ["10035"]
+    name: '(?i)strict-transport-security'
+    wstg: ["WSTG-CONF-07#1"]
+  - ids: ["10021", "10038"]
+    name: '(?i)(x-content-type-options|content security policy)'
+    wstg: ["WSTG-CONF-07#5"]
+
+  # Authentication, authorization, sessions
+  - name: '(?i)(storable and cacheable|re-examine cache-control|storable but non-cacheable)'
+    wstg: ["WSTG-ATHN-06#2"]
+  - name: '(?i)path traversal'
+    wstg: ["WSTG-ATHZ-01#2"]
+  - name: '(?i)session management response identified'
+    wstg: ["WSTG-SESS-01#1"]
+  - ids: ["10010", "10011", "10054"]
+    name: '(?i)(cookie no httponly|cookie without secure|cookie without samesite|loosely scoped cookie)'
+    wstg: ["WSTG-SESS-02#2"]
+  - ids: ["10011"]
+    wstg: ["WSTG-CRYP-03#5"]
+  - ids: ["10202"]
+    name: '(?i)anti-csrf'
+    wstg: ["WSTG-SESS-05#1"]
+
+  # Input validation
+  - ids: ["40012"]
+    name: '(?i)(cross site scripting \(reflected\)|user controllable (html element attribute|javascript event))'
+    wstg: ["WSTG-INPV-01#2"]
+  - ids: ["40014"]
+    name: '(?i)cross site scripting \(persistent'
+    wstg: ["WSTG-INPV-02#2"]
+  - ids: ["40018"]
+    name: '(?i)^sql injection'
+    wstg: ["WSTG-INPV-05#2"]
+  - name: '(?i)ldap injection'
+    wstg: ["WSTG-INPV-06#2"]
+  - name: '(?i)(xml external entity|xxe)'
+    wstg: ["WSTG-INPV-07#2"]
+  - name: '(?i)server side include'
+    wstg: ["WSTG-INPV-08#2"]
+  - name: '(?i)xpath injection'
+    wstg: ["WSTG-INPV-09#2"]
+  - name: '(?i)(server side code injection|remote file inclusion|expression language injection)'
+    wstg: ["WSTG-INPV-11#2"]
+  - name: '(?i)remote os command injection'
+    wstg: ["WSTG-INPV-12#2"]
+  - name: '(?i)(format string error|buffer overflow)'
+    wstg: ["WSTG-INPV-13#2"]
+  - name: '(?i)crlf injection'
+    wstg: ["WSTG-INPV-15#2"]
+  - name: '(?i)server side template injection'
+    wstg: ["WSTG-INPV-18#2"]
+  - name: '(?i)cloud metadata'
+    wstg: ["WSTG-INPV-19#2"]
+
+  # Error handling, cryptography
+  - ids: ["90022"]
+    name: '(?i)(application error disclosure|debug error messages|parameter tampering)'
+    wstg: ["WSTG-ERRH-01#1"]
+  - name: '(?i)padding oracle'
+    wstg: ["WSTG-CRYP-02#3"]
+  - name: '(?i)(mixed content|sensitive information in url)'
+    wstg: ["WSTG-CRYP-03"]
+
+  # Client side
+  - ids: ["40026"]
+    name: '(?i)cross site scripting \(dom based\)'
+    wstg: ["WSTG-CLNT-01#2"]
+  - name: '(?i)external redirect'
+    wstg: ["WSTG-CLNT-04#2"]
+  - ids: ["10098"]
+    name: '(?i)cross-domain misconfiguration'
+    wstg: ["WSTG-CLNT-07#1"]
+  - ids: ["10020"]
+    name: '(?i)(anti-clickjacking|missing anti-clickjacking)'
+    wstg: ["WSTG-CLNT-09#2"]

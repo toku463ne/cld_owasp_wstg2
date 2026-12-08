@@ -249,13 +249,16 @@ def findings_lines(findings: list[dict]) -> list[str]:
 
 def build(*, test: catmod.Test, scenario: catmod.Scenario, target, steps: list[dict],
           store: evmod.Store, findings: list[dict], kinds: list | None = None,
-          all_tests: bool = False, excerpts: bool = True, findings_file: str | None = None) -> str:
+          all_tests: bool = False, excerpts: bool = True, findings_file: str | None = None,
+          scanners: list[str] | None = None, scanner_steps: dict[int, int] | None = None) -> str:
     """`findings`: existing findings to show (this test's, or with all_tests the
     whole target's, for an AI agent). `kinds`: the scenario's finding kinds.
     `excerpts=False` is for a reader that has the evidence files next to the prompt (the
     evidence bundle): each evidence is listed by file name and size instead of quoted, which
     keeps the prompt small. `findings_file` names one shared file that holds the recorded
-    findings, so the list is not repeated in every prompt."""
+    findings, so the list is not repeated in every prompt. `scanners`: the outside scanners'
+    results linked to this test (zap_report / nuclei prompt_lines), `scanner_steps`:
+    {step: ZAP alerts the map puts at that step}."""
     budget = [TOTAL]
     lines = [
         "You are reviewing the result of an OWASP WSTG v4.2 test. Decide pass or fail for each step and",
@@ -313,6 +316,8 @@ def build(*, test: catmod.Test, scenario: catmod.Scenario, target, steps: list[d
                 lines.append("\n".join("     " + ln for ln in text[:cut].splitlines()) + more)
         if s["step"].ai_task:
             lines.append(f"   YOUR TASK for this step: {s['step'].ai_task}")
+        if (scanner_steps or {}).get(s["n"]):
+            lines.append(f"   ZAP alerts for this step: {scanner_steps[s['n']]} (see \"Scanner results\" below)")
         for e in s["evidence"]:
             ev = e["ev"]
             if ev.id in seen:
@@ -339,6 +344,15 @@ def build(*, test: catmod.Test, scenario: catmod.Scenario, target, steps: list[d
                     cmd = cmd[:LIST_COMMAND] + " [... full command in command.txt]"
                 lines.append(f"     command: {cmd} (exit {version.meta.get('exit_code')})")
             lines += _excerpt(version, budget) if excerpts else _listing(ev.id, version)
+    if scanners:
+        lines += ["", "Scanner results (additional material, linked to this test by rule):",
+                  "An outside scanner's alert is a lead from automated matching, not a verdict. Use it together",
+                  "with the steps' evidence: it can support a fail when what it shows (the attack, the evidence,",
+                  "the response) demonstrates the problem, and it can point at a request the steps did not try.",
+                  "\"CONFIRMED by a person\" means the tester reproduced it; \"not checked\" ones may be false",
+                  "positives (person-marked false positives are left out). No alert never means safe: do not",
+                  "answer \"pass\" because the scanner found nothing. An alert on a response that looked logged",
+                  "out tested the logged-out page only.", *scanners]
     where = "on this target (all tests)" if all_tests else "for this test"
     if findings and findings_file:
         lines += ["", f"Findings already recorded {where}: {len(findings)}, listed in {findings_file}"

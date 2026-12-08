@@ -150,6 +150,17 @@ def steps_for(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod
 FINDINGS_FILE = "findings-recorded.md"   # in the evidence bundle, next to prompts/
 
 
+def scanner_material(db: dbmod.Database, t: tmod.Target, test_id: str) -> dict:
+    """The outside scanners' results linked to a test, for prompt.build: ZAP alerts and
+    Nuclei hits of the latest reports of the selected tag (additional material; a test
+    reads its own evidence whether or not a scanner ran)."""
+    from . import nuclei, zap_report
+    lines = zap_report.prompt_lines(db, t, test_id) + nuclei.prompt_lines(db, t, test_id)
+    rep = zap_report.latest_report(db, t)
+    steps = zap_report.step_counts(zap_report.alerts(db, rep["id"], test_id), test_id) if rep else {}
+    return {"scanners": lines, "scanner_steps": steps}
+
+
 def build_prompt(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Store,
                  t: tmod.Target, test_id: str, steps: list[dict] | None = None, *,
                  for_file: bool = False, run_auto: bool = True, listed: bool = False) -> str:
@@ -162,7 +173,8 @@ def build_prompt(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: ev
                         findings=fmod.list_for(db, t, None if for_file else test_id),
                         kinds=[cat.finding_kinds[k] for k in sc.finding_kinds if k in cat.finding_kinds],
                         all_tests=for_file, excerpts=not listed,
-                        findings_file=FINDINGS_FILE if listed else None)
+                        findings_file=FINDINGS_FILE if listed else None,
+                        **scanner_material(db, t, test_id))
     if not for_file:
         return text
     lines = ["", "Evidence folders on this host (latest complete version; do not read *.har or storage-state*.json files):"]

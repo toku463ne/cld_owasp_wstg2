@@ -13,7 +13,7 @@ from wstg import evidence as evmod
 from wstg import tags as tagmod
 from wstg import targets as tm
 from wstg import users
-from wstg import zap_ai, zap_report, zapgen
+from wstg import ai_files, inject, zap_ai, zap_report, zapgen
 from wstg.web import create_app
 
 TEMPLATE = r"""<# test template #>
@@ -789,3 +789,74 @@ def test_session_headers_never_stay_in_a_stored_report(world):
         assert ZAP_COOKIE not in f.read_text() and it.sha256 == evmod._sha256(f) and it.size == f.stat().st_size
     assert json.loads((v.path / "meta.json").read_text())["scrubbed"]["removed"] == 7
     assert zap_report.scrub_stored(cfg, db, t, "admin") == {}
+
+
+def test_wstg_map_is_valid():
+    assert zap_report.check_map(catmod.load()) == []
+
+
+def test_map_links_alerts_to_more_tests_and_to_steps(world):
+    db, t = world["db"], world["t"]
+    _approve_with_login(world)
+    rep = zap_report.import_report(db, world["store"], catmod.load(), t, report_json(), "zap.json", "admin")
+    sqli = zap_report.alerts(db, rep["id"], "WSTG-INPV-05")[0]
+    assert sqli["links"] == {"WSTG-INPV-05": [2]} and sqli["wstg_tags"] == ["WSTG-INPV-05"]
+    nosniff = zap_report.alerts(db, rep["id"], "WSTG-CONF-07")            # tag CONF-07, map CONF-07 step 5
+    assert len(nosniff) == 6 and nosniff[0]["links"]["WSTG-CONF-07"] == [5]
+    assert zap_report.step_counts(nosniff, "WSTG-CONF-07") == {5: 6}
+    assert zap_report.links("10010", "Cookie No HttpOnly Flag", []) == {"WSTG-SESS-02": [2]}
+    assert zap_report.links("99999", "Something else", ["WSTG-INFO-01"]) == {"WSTG-INFO-01": []}
+
+
+def test_prompt_and_page_carry_the_zap_alerts_of_a_test(world):
+    db, t, cfg, store = world["db"], world["t"], world["cfg"], world["store"]
+    users.add(db, "admin", ADMIN_PW, "admin", actor="test")
+    _approve_with_login(world)
+    cat = catmod.load()
+    before = ai_files.build_prompt(cfg, db, cat, store, t, "WSTG-INPV-01", run_auto=False)
+    assert "Scanner results" not in before
+    rep = zap_report.import_report(db, store, cat, t, xss_report(), "zap.json", "admin")
+    text = ai_files.build_prompt(cfg, db, cat, store, t, "WSTG-INPV-01", run_auto=False)
+    assert "Scanner results (additional material" in text and "No alert never means safe" in text
+    assert "ZAP 40012 Cross Site Scripting (Reflected) [risk High, confidence Medium] on POST " \
+           f"{BASE}/form.aspx, parameter(s): birthDate, birthMonth, c (step 2); not checked by a person yet" in text
+    assert "   ZAP alerts for this step: 3" in text and "attack: ';alert(1);'" in text
+    assert ZAP_COOKIE not in text and "tok-abcdef" not in text
+    app = create_app(cfg, db)
+    app.config["TESTING"] = True
+    c = app.test_client()
+    login(c, "admin", ADMIN_PW)
+    page = c.get("/t/www.example.com/wstg/WSTG-INPV-01").get_data(as_text=True)
+    assert 'id="step-2-zap"' in page and "Cross Site Scripting (Reflected)</a>" in page
+    ids = [a["id"] for a in zap_report.alerts(db, rep["id"], "WSTG-INPV-01")]
+    zap_report.set_verdicts(db, t, ids, "false-positive", "admin")        # a person ruled them out
+    assert "Scanner results" not in ai_files.build_prompt(cfg, db, cat, store, t, "WSTG-INPV-01", run_auto=False)
+    assert 'id="step-2-zap"' not in c.get("/t/www.example.com/wstg/WSTG-INPV-01").get_data(as_text=True)
+
+
+def test_requests_zap_found_add_to_the_probe_candidates(tmp_path):
+    def e(method, url, text="", mime=""):
+        req = {"method": method, "url": url, "headers": [{"name": "Cookie", "value": "sid=zz"}]}
+        if text:
+            req["postData"] = {"mimeType": mime, "text": text}
+        return {"request": req}
+    found = zap_report.surface_from_har([
+        e("GET", f"{BASE}/list?page=2"), e("GET", f"{BASE}/list?page=3"),
+        e("POST", f"{BASE}/profile", "name=a&city=b", "application/x-www-form-urlencoded"),
+        e("POST", f"{BASE}/api/item", '{"id": 4}', "application/json"),
+        e("GET", f"{BASE}/logout?next=/"), e("GET", "https://other.example.net/x?a=1")])
+    assert len(found) == 5 and "sid=zz" not in json.dumps(found)            # one per path+names, no header
+    d = tmp_path / "zap-report"
+    d.mkdir()
+    (d / zap_report.SURFACE_FILE).write_text(json.dumps({"requests": found}))
+    reqs = inject.gather(f"{BASE}/", None, None, None, d)
+    got = {(r.method, r.template, tuple(r.names)) for r in reqs}
+    assert got == {("GET", "/list", ("page",)), ("POST", "/profile", ("name", "city")),
+                   ("POST", "/api/item", ("id",))}                          # no logout, no other host
+    assert next(r for r in reqs if r.template == "/api/item").is_json
+    assert inject.gather(f"{BASE}/", None, None, None, tmp_path / "none") == []
+    # a report without zap-requests.json: the GET alert instances with a query
+    old = tmp_path / "old"
+    (old / "items").mkdir(parents=True)
+    (old / "items" / "001-zap.json").write_bytes(report_json())
+    assert [r["url"] for r in zap_report.load_surface(old)] == [f"{BASE}/search?q=1"]

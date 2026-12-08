@@ -79,13 +79,13 @@
     <a href="{{ url_for('scanner_zap', name=target.name) }}#report">Scanners &gt; ZAP</a></div>
   <p class="small">Report #{{ zap_report.id }} ({{ zap_report.generated or zap_report.imported_at }}), evidence
     <a href="{{ url_for('evidence_page', name=target.name, eid='zap-report') }}">zap-report v{{ zap_report.evidence_ver }}</a>:
-    {{ zap_alerts | length }} alert instance(s) tagged {{ test.id }}. Material for the judge; not a pass or fail by itself.</p>
+    {{ zap_alerts | length }} alert instance(s) linked to {{ test.id }} (by ZAP's WSTG tags and catalog/zap/wstg.yaml). Material for the judge, also in the AI prompt (false positives left out); not a pass or fail by itself.</p>
   {% for w in zap_report.warnings %}<div class="warnbox">{{ w }}</div>{% endfor %}
   <table class="small">
-    <tr><th>Risk</th><th>Rule</th><th>URL</th><th>Param</th><th>Verdict</th></tr>
+    <tr><th>Risk</th><th>Rule</th><th>URL</th><th>Param</th><th>Step</th><th>Verdict</th></tr>
     {% for a in zap_alerts %}<tr><td>{{ a.risk }}</td><td>{{ a.rule_id }} {{ a.name }}</td>
       <td><code>{{ a.method }}</code> {{ a.url }}{% if a.logged_out %} <span class="status s-fail">logged out</span>{% endif %}</td>
-      <td>{{ a.param }}</td><td>{{ a.verdict }}{% if a.ai_verdict %} <span class="muted">(AI draft: {{ a.ai_verdict }})</span>{% endif %}</td></tr>{% endfor %}
+      <td>{{ a.param }}</td><td>{% for n in a.links[test.id] %}<a href="#step-{{ n }}">{{ n }}</a> {% else %}-{% endfor %}</td><td>{{ a.verdict }}{% if a.ai_verdict %} <span class="muted">(AI draft: {{ a.ai_verdict }})</span>{% endif %}</td></tr>{% endfor %}
   </table>
 </section>
 {% endif %}
@@ -96,7 +96,7 @@
     <a href="{{ url_for('scanner_nuclei', name=target.name) }}#results">Scanners &gt; Nuclei</a></div>
   <p class="small">Results #{{ nuclei_report.id }} ({{ nuclei_report.imported_at }}), evidence
     <a href="{{ url_for('evidence_page', name=target.name, eid='nuclei-report') }}">nuclei-report v{{ nuclei_report.evidence_ver }}</a>:
-    {{ nuclei_hits | length }} hit(s) linked to {{ test.id }}. Material for the judge; not a pass or fail by itself.</p>
+    {{ nuclei_hits | length }} hit(s) linked to {{ test.id }}. Material for the judge, also in the AI prompt (false positives left out); not a pass or fail by itself.</p>
   <table class="small">
     <tr><th>Severity</th><th>Template</th><th>URL</th><th>Matcher</th><th>Verdict</th></tr>
     {% for h in nuclei_hits %}<tr><td>{{ h.severity }}</td><td>{{ h.rule_id }} {{ h.name }}</td><td>{{ h.url }}</td>
@@ -161,6 +161,13 @@
   {% if s.step.load_note %}<div class="note warn">{{ s.step.load_note | ticks }}</div>{% endif %}
   {% if s.command %}
   <div class="cmd"><pre id="cmd-{{ s.n }}">{{ s.command | cmdtext }}</pre><button type="button" data-copy="#cmd-{{ s.n }}">Copy</button></div>
+  {% endif %}
+  {% if s.zap %}
+  <div class="note small" id="step-{{ s.n }}-zap"><b>ZAP</b> (additional material, not a verdict):
+    {% for g in s.zap[:5] %}<a href="{{ url_for('scanner_zap', name=target.name) }}#g{{ g.id }}">{{ g.name }}</a>
+    <span class="muted">{{ g.method }} {{ g.url }}{% if g.params %} [{{ g.params | join(', ') }}]{% endif %} · {{ g.risk }} ·
+    {{ 'not checked' if g.verdict == '-' else g.verdict }}{% if g.logged_out %} · logged out{% endif %}</span>{% if not loop.last %}; {% endif %}{% endfor %}
+    {% if s.zap | length > 5 %} and {{ s.zap | length - 5 }} more in <a href="#zap">ZAP</a>{% endif %}</div>
   {% endif %}
   {% for st in s.stale %}
   <div class="warnbox small"><span class="chip warn">stale</span>

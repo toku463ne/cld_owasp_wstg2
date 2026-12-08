@@ -105,9 +105,9 @@ def _payloads(oob: str | None, schemes: bool) -> list[Payload]:
 # ---- candidate URL-taking parameters -----------------------------------------------
 
 def candidates(base: str, katana: Path | None, har: Path | None, cap: int = MAX_TARGETS,
-               only: set[str] | None = None, arjun: Path | None = None) -> list[tuple[Req, str]]:
+               only: set[str] | None = None, arjun: Path | None = None, zap: Path | None = None) -> list[tuple[Req, str]]:
     out, seen = [], set()
-    for r in injmod.gather(base, katana, har, arjun):
+    for r in injmod.gather(base, katana, har, arjun, zap):
         values = dict(r.query) | dict(r.body_params)
         for name in r.names:
             if only and name.lower() not in only:
@@ -213,7 +213,8 @@ def run(args) -> int:
     only = {n.strip().lower() for n in args.only.split(",")} if args.only else None
     cands = candidates(base, Path(args.katana) if args.katana else None,
                        Path(args.har) if args.har else None, args.max, only,
-                       Path(args.arjun) if args.arjun else None)
+                       Path(args.arjun) if args.arjun else None,
+                       Path(args.zap) if getattr(args, "zap", None) else None)
     payloads = _payloads(args.oob, args.agree_schemes)
     tok = next((p.value for p in payloads if p.group == "oob"), "")
     token = re.search(r"wstgssrf[0-9a-f]+", tok)
@@ -283,6 +284,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--katana", help="katana-crawl evidence version folder")
     ap.add_argument("--har", help="har-browse evidence version folder")
     ap.add_argument("--arjun", help="hidden-params evidence version folder (optional): Arjun\'s hidden parameters")
+    ap.add_argument("--zap", help="zap-report evidence version folder (optional): the requests ZAP found")
     ap.add_argument("--list", action="store_true", help="list the URL/host inputs, send nothing")
     ap.add_argument("--request", type=int, action="append", default=[], metavar="N",
                     help="1-based input to probe (repeatable; see --list)")

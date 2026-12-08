@@ -387,14 +387,112 @@ def latest_report(db: dbmod.Database, t: tmod.Target, tag_id: int | None = None)
 _RISK_ORDER = "CASE risk WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 WHEN 'Low' THEN 2 ELSE 3 END"
 
 
+# ---- WSTG links: ZAP's own tags + catalog/zap/wstg.yaml -------------------------------
+
+WSTG_MAP = catmod.CATALOG_DIR / "zap" / "wstg.yaml"
+_LINK_RE = re.compile(r"(WSTG-[A-Z]{4}-\d{2})(?:#(\d+))?")
+_map_cache: dict = {}
+
+
+def load_map(path: Path | None = None) -> list[dict]:
+    """The rules of catalog/zap/wstg.yaml, read again when the file changes."""
+    import yaml
+    path = path or WSTG_MAP
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return []
+    hit = _map_cache.get(path)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    doc = yaml.safe_load(path.read_text()) or {}
+    rules_ = []
+    for r in doc.get("rules") or []:
+        rules_.append({"ids": {str(x) for x in r.get("ids") or []},
+                       "name": re.compile(r["name"]) if r.get("name") else None,
+                       "wstg": [str(x) for x in r.get("wstg") or []]})
+    _map_cache[path] = (mtime, rules_)
+    return rules_
+
+
+def check_map(cat: catmod.Catalog, path: Path | None = None) -> list[str]:
+    """Problems of the WSTG map (for catalog tests): unknown tests, steps out of range."""
+    import yaml
+    doc = yaml.safe_load((path or WSTG_MAP).read_text()) or {}
+    probs = []
+    for i, r in enumerate(doc.get("rules") or []):
+        if not (r.get("ids") or r.get("name")):
+            probs.append(f"rule {i}: needs ids or name")
+        if r.get("name"):
+            try:
+                re.compile(r["name"])
+            except re.error as e:
+                probs.append(f"rule {i}: name is not a regular expression: {e}")
+        if not r.get("wstg"):
+            probs.append(f"rule {i}: no WSTG test")
+        for x in r.get("wstg") or []:
+            m = _LINK_RE.fullmatch(str(x))
+            if not m:
+                probs.append(f"rule {i}: {x!r} is not WSTG-XXXX-NN or WSTG-XXXX-NN#STEP")
+                continue
+            sc = cat.scenarios.get(m.group(1))
+            if m.group(1) not in cat.tests or not sc:
+                probs.append(f"rule {i}: unknown WSTG test {m.group(1)}")
+            elif m.group(2) and not 1 <= int(m.group(2)) <= len(sc.steps):
+                probs.append(f"rule {i}: {m.group(1)} has no step {m.group(2)}")
+    return probs
+
+
+def links(rule_id: str, name: str, tagged: list[str], rules_: list[dict] | None = None) -> dict[str, list[int]]:
+    """{WSTG id: [steps]} of an alert: the tests of its WSTG tags (no step) plus those of
+    every map rule that matches its rule id or name."""
+    out: dict[str, list[int]] = {x: [] for x in tagged}
+    for r in load_map() if rules_ is None else rules_:
+        if rule_id in r["ids"] or (r["name"] and r["name"].search(name or "")):
+            for x in r["wstg"]:
+                m = _LINK_RE.fullmatch(x)
+                if not m:
+                    continue
+                steps = out.setdefault(m.group(1), [])
+                if m.group(2) and int(m.group(2)) not in steps:
+                    steps.append(int(m.group(2)))
+    return out
+
+
+def _linked(r: dict, rules_: list[dict]) -> dict:
+    r["wstg_tags"] = r["wstg"].split() if isinstance(r["wstg"], str) else list(r["wstg"])
+    r["links"] = links(r["rule_id"], r["name"], r["wstg_tags"], rules_)
+    r["wstg"] = list(r["links"])
+    return r
+
+
 def alerts(db: dbmod.Database, report_id: int, test_id: str | None = None) -> list[dict]:
+    """The alerts of a report, riskiest first. `wstg` = every linked test (its tags and the
+    map), `links` = {test: [steps]}; with `test_id`, only the alerts linked to that test."""
     rows = db.query(f"SELECT * FROM zap_alerts WHERE report_id = ? ORDER BY {_RISK_ORDER}, rule_id, url, param, id",
                     (report_id,))
+    rules_ = load_map()
     for r in rows:
-        r["wstg"] = r["wstg"].split()
+        _linked(r, rules_)
     if test_id:
-        rows = [r for r in rows if test_id in r["wstg"]]
+        rows = [r for r in rows if test_id in r["links"]]
     return rows
+
+
+def for_step(rows: list[dict], test_id: str, step: int) -> list[dict]:
+    """The alerts (of `alerts(..., test_id)`) the map puts at that step of the test."""
+    return [a for a in rows if step in a["links"].get(test_id, [])]
+
+
+def step_counts(rows: list[dict], test_id: str) -> dict[int, int]:
+    """{step: alert instances} of the alerts linked to `test_id`, left out: false positives."""
+    out: dict[int, int] = {}
+    for a in rows:
+        if a["verdict"] == "false-positive":
+            continue
+        for s in a["links"].get(test_id, []):
+            out[s] = out.get(s, 0) + 1
+    return out
 
 
 def by_test(db: dbmod.Database, t: tmod.Target) -> dict[str, dict]:
@@ -419,8 +517,7 @@ def alert(db: dbmod.Database, t: tmod.Target, alert_id: int) -> dict:
                (alert_id, t.id, tagmod.selected_id(db, t)))
     if not r:
         raise ZapReportError("no such alert under the selected tag")
-    r["wstg"] = r["wstg"].split()
-    return r
+    return _linked(r, load_map())
 
 
 def set_verdict(db: dbmod.Database, t: tmod.Target, alert_id: int, verdict: str, actor: str) -> None:
@@ -718,3 +815,126 @@ def filters(db: dbmod.Database, t: tmod.Target, tag_id: int | None = None) -> li
         f["in_plan"] = bool(f["active"]) and not f["expired"]
         f["hits"] = sum(1 for a in al if matches(f, a))
     return rows
+
+
+# ---- AI prompt -------------------------------------------------------------------------
+
+PROMPT_GROUPS = 20          # alert groups (one rule on one request) quoted per test
+PROMPT_PARAMS = 8
+
+
+def prompt_lines(db: dbmod.Database, t: tmod.Target, test_id: str) -> list[str]:
+    """The ZAP alerts linked to one test, for its AI prompt ([] when there are none): the
+    latest report of the selected tag, alerts a person marked false positive left out, one
+    entry per rule and request with what ZAP sent and saw."""
+    rep = latest_report(db, t)
+    if not rep:
+        return []
+    rows = alerts(db, rep["id"], test_id)
+    kept = [a for a in rows if a["verdict"] != "false-positive"]
+    if not kept:
+        return []
+    fp = len(rows) - len(kept)
+    when = rep.get("generated") or rep.get("imported_at")
+    out = [f"ZAP report #{rep['id']} ({when}, evidence zap-report v{rep['evidence_ver']}): {len(kept)} alert "
+           f"instance(s) linked to this test" + (f"; {fp} marked false positive by a person, left out" if fp else "")
+           + "."]
+    out += [f"  REPORT WARNING: {w}" for w in rep["warnings"]]
+    gs = groups(kept)
+    for g in gs[:PROMPT_GROUPS]:
+        a = g["alerts"][0]
+        steps = sorted({s for x in g["alerts"] for s in x["links"].get(test_id, [])})
+        params = g["params"][:PROMPT_PARAMS] + (["..."] if len(g["params"]) > PROMPT_PARAMS else [])
+        checked = {"confirmed": "CONFIRMED by a person", "-": "not checked by a person yet",
+                   "mixed": "partly confirmed by a person"}.get(g["verdict"], g["verdict"])
+        out.append(f"- ZAP {g['rule_id']} {g['name']} [risk {g['risk']}, confidence {g['confidence']}] on "
+                   f"{g['method']} {g['url']}" + (f", parameter(s): {', '.join(params)}" if params else "")
+                   + (f" (step {', '.join(map(str, steps))})" if steps else "") + f"; {checked}")
+        if g["logged_out"]:
+            out.append(f"    {g['logged_out']} of {len(g['alerts'])} response(s) looked logged out")
+        if a.get("attack"):
+            out.append(f"    attack: {_cut(a['attack'], 200)}")
+        if a.get("evidence"):
+            out.append(f"    evidence: {_cut(a['evidence'], 200)}")
+        if a.get("otherinfo"):
+            out.append(f"    other info: {_cut(' '.join(a['otherinfo'].split()), 300)}")
+        if a.get("snippet"):
+            out.append("    response around the evidence: " + _cut(' '.join(a['snippet'].split()), 300))
+    if len(gs) > PROMPT_GROUPS:
+        out.append(f"- ... {len(gs) - PROMPT_GROUPS} more alert group(s): Scanners > ZAP")
+    return out
+
+
+# ---- attack surface for the active probes ------------------------------------------------
+
+SURFACE_FILE = "zap-requests.json"   # in a zap-report version: the requests ZAP found (no headers)
+SURFACE_MAX = 3000
+SURFACE_BODY = 4096
+
+
+def surface_from_har(entries: list[dict]) -> list[dict]:
+    """The requests of ZAP's crawl (the HAR entries of a run in parts) as plain records for
+    the probes: method, URL, content type, query, form / flat-JSON body. No header and no
+    cookie is kept; one record per method, path and parameter names."""
+    from urllib.parse import parse_qsl
+    out, seen = [], set()
+    for e in entries:
+        req = (e or {}).get("request") or {}
+        method, url = str(req.get("method") or "").upper(), str(req.get("url") or "")
+        sp = urlsplit(url)
+        if not method or sp.scheme not in ("http", "https"):
+            continue
+        post = req.get("postData") or {}
+        ct = str(post.get("mimeType") or "").split(";")[0].strip()
+        query = parse_qsl(sp.query, keep_blank_values=True)
+        text = str(post.get("text") or "")
+        form = [(str(p.get("name", "")), str(p.get("value", ""))) for p in post.get("params") or [] if p.get("name")]
+        if not form and text and "x-www-form-urlencoded" in ct:
+            form = parse_qsl(text, keep_blank_values=True)
+        key = (method, sp.path, tuple(sorted(n for n, _ in query)), tuple(sorted(n for n, _ in form)))
+        if key in seen:
+            continue
+        seen.add(key)
+        rec = {"method": method, "url": url, "content_type": ct, "query": [list(x) for x in query],
+               "form": [list(x) for x in form]}
+        if not form and text and len(text) <= SURFACE_BODY:
+            rec["body"] = text
+        out.append(rec)
+        if len(out) >= SURFACE_MAX:
+            break
+    return out
+
+
+def load_surface(folder: Path | None) -> list[dict]:
+    """The requests ZAP saw, from a zap-report version folder ([] when there is none):
+    zap-requests.json (a run in parts keeps ZAP's crawl there), else the alert instances
+    of its report (GET requests with a query)."""
+    from urllib.parse import parse_qsl
+    if not folder or not Path(folder).is_dir():
+        return []
+    folder = Path(folder)
+    f = folder / SURFACE_FILE
+    if f.is_file():
+        try:
+            doc = json.loads(f.read_text())
+            return [r for r in doc.get("requests") or [] if isinstance(r, dict) and r.get("url")]
+        except (OSError, ValueError):
+            return []
+    reports = sorted(folder.glob("zap-parts-campaign-*.json")) or sorted(folder.glob("items/*.json")) \
+        or sorted(folder.glob("reports/*.json"))
+    out, seen = [], set()
+    for rp in reports[:1]:
+        try:
+            doc = json.loads(rp.read_text(errors="replace"))
+        except (OSError, ValueError):
+            continue
+        for site in doc.get("site") or []:
+            for a in (site or {}).get("alerts") or []:
+                for inst in a.get("instances") or []:
+                    url, method = str(inst.get("uri") or ""), str(inst.get("method") or "").upper()
+                    if method == "GET" and "?" in url and url not in seen:
+                        seen.add(url)
+                        out.append({"method": "GET", "url": url, "content_type": "", "form": [],
+                                    "query": [list(x) for x in parse_qsl(urlsplit(url).query,
+                                                                          keep_blank_values=True)]})
+    return out[:SURFACE_MAX]

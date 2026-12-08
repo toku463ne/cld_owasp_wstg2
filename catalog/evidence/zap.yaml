@@ -10,6 +10,9 @@ evidence:
       The JSON report of a ZAP Automation Framework run (template traditional-json-plus,
       so the responses are included), imported from Tools > ZAP plan. Each import adds the
       file as a new version under the selected tag; the alerts are indexed and linked to
-      the WSTG tests named in their WSTG tags, where they show as "ZAP". A ZAP alert is
-      material for the judge, never a pass by itself; a test without ZAP alerts was not
-      shown to be safe by ZAP.
+      the WSTG tests named in their WSTG tags and in catalog/zap/wstg.yaml, where they show
+      as "ZAP" (next to the step the map names) and go into the test's AI prompt (false
+      positives left out). A run in parts also keeps the requests ZAP found
+      (zap-requests.json, no headers), which the active probes add to their candidates. A
+      ZAP alert is material for the judge, never a pass by itself; a test without ZAP
+      alerts was not shown to be safe by ZAP.

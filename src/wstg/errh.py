@@ -82,8 +82,8 @@ _TRANSFORMS = [
 
 
 def candidates(base: str, katana: Path | None, har: Path | None, cap: int = MAX_REQUESTS,
-               arjun: Path | None = None) -> list[Req]:
-    return injmod.gather(base, katana, har, arjun)[:cap]
+               arjun: Path | None = None, zap: Path | None = None) -> list[Req]:
+    return injmod.gather(base, katana, har, arjun, zap)[:cap]
 
 
 def _replace(r: Req, name: str, value: str) -> ep.Answer:
@@ -164,7 +164,8 @@ def run(args) -> int:
     origin = f"{sp.scheme}://{sp.netloc}"
     cands = candidates(base, Path(args.katana) if args.katana else None,
                        Path(args.har) if args.har else None, args.max,
-                       Path(args.arjun) if args.arjun else None)
+                       Path(args.arjun) if args.arjun else None,
+                       Path(args.zap) if getattr(args, "zap", None) else None)
 
     print(f"# error-handling probe (WSTG-ERRH-01) on {host}; {len(cands)} endpoint(s); "
           "quote/oversized/type triggers + broken JSON + a non-existent path; the request's own method only")
@@ -225,6 +226,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--katana", help="katana-crawl evidence version folder")
     ap.add_argument("--har", help="har-browse evidence version folder")
     ap.add_argument("--arjun", help="hidden-params evidence version folder (optional): Arjun\'s hidden parameters")
+    ap.add_argument("--zap", help="zap-report evidence version folder (optional): the requests ZAP found")
     ap.add_argument("--list", action="store_true", help="list the endpoints, send nothing")
     ap.add_argument("--request", type=int, action="append", default=[], metavar="N",
                     help="1-based endpoint to probe (repeatable; see --list)")

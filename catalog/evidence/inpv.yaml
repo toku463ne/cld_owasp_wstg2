@@ -121,8 +121,8 @@ evidence:
     kind: auto
     level: active
     mutating: true
-    inputs: [katana-crawl, har-browse, hidden-params]
-    argv: [wstg-inject, --pack, sqli, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --arjun, "{ev:hidden-params}",
+    inputs: [katana-crawl, har-browse, hidden-params, zap-report]
+    argv: [wstg-inject, --pack, sqli, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --arjun, "{ev:hidden-params}", --zap, "{ev:zap-report}",
            --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
     pause_args: [--pause, "{pause}"]
     est: 120
@@ -141,8 +141,8 @@ evidence:
     kind: auto
     level: active
     mutating: true
-    inputs: [katana-crawl, har-browse, hidden-params]
-    argv: [wstg-inject, --pack, ldap, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --arjun, "{ev:hidden-params}",
+    inputs: [katana-crawl, har-browse, hidden-params, zap-report]
+    argv: [wstg-inject, --pack, ldap, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --arjun, "{ev:hidden-params}", --zap, "{ev:zap-report}",
            --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
     pause_args: [--pause, "{pause}"]
     est: 120
@@ -180,8 +180,8 @@ evidence:
     kind: auto
     level: active
     mutating: true
-    inputs: [katana-crawl, har-browse, hidden-params]
-    argv: [wstg-inject, --pack, ssi, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --arjun, "{ev:hidden-params}",
+    inputs: [katana-crawl, har-browse, hidden-params, zap-report]
+    argv: [wstg-inject, --pack, ssi, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --arjun, "{ev:hidden-params}", --zap, "{ev:zap-report}",
            --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
     pause_args: [--pause, "{pause}"]
     est: 120
@@ -198,8 +198,8 @@ evidence:
     target_type: fqdn
     kind: auto
     level: active
-    inputs: [katana-crawl, har-browse, hidden-params]
-    argv: [wstg-inject, --pack, xpath, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --arjun, "{ev:hidden-params}",
+    inputs: [katana-crawl, har-browse, hidden-params, zap-report]
+    argv: [wstg-inject, --pack, xpath, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --arjun, "{ev:hidden-params}", --zap, "{ev:zap-report}",
            --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
     pause_args: [--pause, "{pause}"]
     est: 120
@@ -228,8 +228,8 @@ evidence:
     kind: auto
     level: active
     mutating: true
-    inputs: [katana-crawl, har-browse, hidden-params]
-    argv: [wstg-inject, --pack, code, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --arjun, "{ev:hidden-params}",
+    inputs: [katana-crawl, har-browse, hidden-params, zap-report]
+    argv: [wstg-inject, --pack, code, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --arjun, "{ev:hidden-params}", --zap, "{ev:zap-report}",
            --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
     pause_args: [--pause, "{pause}"]
     est: 120
@@ -248,8 +248,8 @@ evidence:
     kind: auto
     level: active
     mutating: true
-    inputs: [katana-crawl, har-browse, hidden-params]
-    argv: [wstg-inject, --pack, cmd, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --arjun, "{ev:hidden-params}",
+    inputs: [katana-crawl, har-browse, hidden-params, zap-report]
+    argv: [wstg-inject, --pack, cmd, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --arjun, "{ev:hidden-params}", --zap, "{ev:zap-report}",
            --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
     pause_args: [--pause, "{pause}"]
     est: 120
@@ -316,8 +316,8 @@ evidence:
     kind: auto
     level: active
     mutating: true
-    inputs: [katana-crawl, har-browse, hidden-params]
-    argv: [wstg-inject, --pack, crlf, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --arjun, "{ev:hidden-params}",
+    inputs: [katana-crawl, har-browse, hidden-params, zap-report]
+    argv: [wstg-inject, --pack, crlf, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --arjun, "{ev:hidden-params}", --zap, "{ev:zap-report}",
            --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
     pause_args: [--pause, "{pause}"]
     est: 120
@@ -376,8 +376,8 @@ evidence:
     kind: auto
     level: active
     mutating: true
-    inputs: [katana-crawl, har-browse, hidden-params]
-    argv: [wstg-inject, --pack, ssti, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --arjun, "{ev:hidden-params}",
+    inputs: [katana-crawl, har-browse, hidden-params, zap-report]
+    argv: [wstg-inject, --pack, ssti, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --arjun, "{ev:hidden-params}", --zap, "{ev:zap-report}",
            --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
     pause_args: [--pause, "{pause}"]
     est: 120
@@ -396,8 +396,8 @@ evidence:
     kind: auto
     level: active
     mutating: true
-    inputs: [katana-crawl, har-browse, hidden-params]
-    argv: [wstg-ssrf, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --arjun, "{ev:hidden-params}",
+    inputs: [katana-crawl, har-browse, hidden-params, zap-report]
+    argv: [wstg-ssrf, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --arjun, "{ev:hidden-params}", --zap, "{ev:zap-report}",
            --har, "{ev:har-browse}", --all, --agree, "{pause_args}"]
     pause_args: [--pause, "{pause}"]
     est: 120

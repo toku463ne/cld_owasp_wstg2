@@ -32,6 +32,7 @@ from urllib.parse import quote, urlencode, urlsplit
 from . import entrypoints as ep
 from . import har as harmod
 from . import reflect as reflmod
+from . import session as se
 from .forge import Req, _send, _set, gather_requests
 
 MAX_PARAMS = 60
@@ -152,10 +153,13 @@ PACKS: dict[str, Pack] = {
 
 # ---- request gathering -------------------------------------------------------------
 
-def gather(base: str, katana: Path | None, har: Path | None, arjun: Path | None = None) -> list[Req]:
+def gather(base: str, katana: Path | None, har: Path | None, arjun: Path | None = None,
+           zap: Path | None = None) -> list[Req]:
     """Candidate requests: the har requests forge finds (state-changing and parameterised
     GET), plus every parameterised GET from the crawl, plus (with `arjun`, a hidden-params
-    folder) a GET per endpoint carrying the hidden parameters Arjun found, deduplicated."""
+    folder) a GET per endpoint carrying the hidden parameters Arjun found, plus (with `zap`,
+    a zap-report folder) the requests ZAP found on the base host, deduplicated. Arjun and
+    ZAP only add candidates: without them the probe reads its own inputs as before."""
     reqs = list(gather_requests(base, har))
     seen = {(r.method, r.template, tuple(sorted(r.names))) for r in reqs}
     sp = urlsplit(base)
@@ -181,6 +185,26 @@ def gather(base: str, katana: Path | None, har: Path | None, arjun: Path | None 
         seen.add(key)
         reqs.append(Req("GET", f"{origin}{u.path or '/'}?{urlencode(pairs, quote_via=quote)}",
                         cookie=cookie, query=pairs))
+    from . import zap_report
+    for z in zap_report.load_surface(zap):
+        u = urlsplit(z["url"])
+        if u.netloc != sp.netloc or u.scheme != sp.scheme or harmod._STATIC_RE.search(u.path):
+            continue                                   # only the base host, whatever the file says
+        if ep.STATE_PATH_RE.search(u.path) or ep.LOGIN_URL_RE.search(u.path) or se.LOGOUT_PATH_RE.search(u.path):
+            continue                                   # no logout / delete / login request from ZAP's crawl
+        query = [(str(n), str(v)) for n, v in z.get("query") or []]
+        form = [(str(n), str(v)) for n, v in z.get("form") or []]
+        body, ct, is_json = z.get("body") or "", z.get("content_type") or "", False
+        if body and "json" in ct.lower():
+            from .forge import _body
+            form, body, is_json = _body({"postData": {"text": body, "mimeType": ct}}, ct)
+        if not (query or form):
+            continue                                   # nothing to put a payload in
+        key = (z["method"], harmod._template(u.path or "/"), tuple(sorted(n for n, _ in query + form)))
+        if key in seen:
+            continue
+        seen.add(key)
+        reqs.append(Req(z["method"], z["url"], "zap", cookie, ct, query, form, body, is_json))
     return reqs
 
 
@@ -434,7 +458,8 @@ def run(args) -> int:
     base = args.base.rstrip("/")
     host = (urlsplit(base).hostname or "").lower()
     reqs = gather(base, Path(args.katana) if args.katana else None,
-                  Path(args.har) if args.har else None, Path(args.arjun) if args.arjun else None)
+                  Path(args.har) if args.har else None, Path(args.arjun) if args.arjun else None,
+                  Path(args.zap) if getattr(args, "zap", None) else None)
     pairs = _targets(reqs)
     if args.only:
         wanted = {s.strip() for s in args.only.split(",") if s.strip()}
@@ -515,6 +540,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--katana", help="katana-crawl evidence version folder (optional)")
     ap.add_argument("--har", help="har-browse evidence version folder (optional)")
     ap.add_argument("--arjun", help="hidden-params evidence version folder (optional): Arjun's hidden parameters")
+    ap.add_argument("--zap", help="zap-report evidence version folder (optional): the requests ZAP found")
     ap.add_argument("--list", action="store_true", help="list the candidate parameters, send nothing")
     ap.add_argument("--request", type=int, action="append", default=[], metavar="N",
                     help="1-based parameter to probe (repeatable; see --list)")

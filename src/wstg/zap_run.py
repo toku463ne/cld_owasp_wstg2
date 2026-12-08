@@ -720,6 +720,18 @@ def _finish_campaign(runner, job: dict, t: tmod.Target, ok: dict, camp: dict, di
         lines.append(f"part {p['seq']}: {p['label']} - {p['requests']} request(s), {p['instances']} alert "
                      f"instance(s), job {p['job_id']}, session {p['session'] or '-'}, {p['finished_at']}")
     (tmp / "parts.txt").write_text("\n".join(lines) + "\n")
+    # The requests ZAP found (its crawl, slimmed: no header, no cookie) for the active probes,
+    # which add them to their own candidates (zap_report.load_surface).
+    from . import har as harmod
+    entries = []
+    for f in sorted(zap_parts.campaign_dir(cfg, t, cid).glob("part-*.har")):
+        entries += harmod._load(f) or []
+    surface = zap_report.surface_from_har(entries)
+    if surface:
+        (tmp / zap_report.SURFACE_FILE).write_text(json.dumps({"requests": surface}, indent=1))
+        items.append(evmod.Item("file", zap_report.SURFACE_FILE, "", 0, name=zap_report.SURFACE_FILE,
+                                caption=f"requests ZAP found ({len(surface)}; no headers): extra input of the "
+                                        "active probes"))
     items.append(evmod.Item("text", "parts.txt", "", 0, caption="parts: which job and session scanned each",
                             mime="text/plain"))
     merged = zap_parts.merge_reports(docs)
