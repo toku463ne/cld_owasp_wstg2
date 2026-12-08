@@ -193,7 +193,7 @@ uv run wstg zap-scrub TARGET [--dry-run]   # remove Cookie / Authorization reque
 uv run wstg nuclei-gen TARGET [--severity low,medium,high,critical] [--rate 20] [--full]
                                           # Nuclei plan (a -config file, template WSTG_NUCLEI_TEMPLATE) from the scope record: http/ + ssl/ templates, third-party / lockout / fuzz / DoS tags left out, no interactsh; a proposal
 uv run wstg nuclei-approve TARGET ID SHA  # approve the current Nuclei proposal
-uv run wstg nuclei-run TARGET --agree [--run]  # run the approved plan in docker (WSTG_NUCLEI_IMAGE pinned; templates WSTG_NUCLEI_TEMPLATES mounted read-only; WSTG_NUCLEI_TIMEOUT 2 h; WSTG_NUCLEI_MEMORY 2g) as a worker job; results -> nuclei-report, hits linked to WSTG by catalog/nuclei/wstg.yaml
+uv run wstg nuclei-run TARGET --agree [--run]  # run the approved plan in docker (WSTG_NUCLEI_IMAGE pinned; templates WSTG_NUCLEI_TEMPLATES mounted read-only; WSTG_NUCLEI_TIMEOUT 2 h; WSTG_NUCLEI_MEMORY 2g) as a worker job; results -> nuclei-report, hits linked to WSTG by catalog/nuclei/wstg.yaml; the run's own numbers (matches, request errors, templates with a runtime error, from the log and -elog) -> errors-summary.txt + report warnings: an errored request was not tested
 uv run wstg nuclei-import TARGET FILE     # JSONL export of a Nuclei run made by hand -> nuclei-report
 uv run wstg backup [--dest DIR] [--keep 14]
 

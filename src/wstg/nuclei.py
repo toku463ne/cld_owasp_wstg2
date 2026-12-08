@@ -237,6 +237,110 @@ def parse(data: bytes) -> dict:
     return {"hits": hits[:MAX_HITS], "bad_lines": bad, "truncated": truncated}
 
 
+# ---- what the run itself says: the log's stats line and the error log ------------------
+
+ERROR_LOG = "errors.jsonl"
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m|\[\d+(?:;\d+)*m")
+_STATS_RE = re.compile(r"Matched: (\d+) \| Errors: (\d+) \| Requests: (\d+)/(\d+)")
+_RUNTIME_RE = re.compile(r"Found (\d+) templates? with runtime error")
+_LOADED_RE = re.compile(r"Templates loaded for current scan: (\d+)")
+_DONE_RE = re.compile(r"Scan completed in .*?(\d+) matches? found")
+_ERROR_CLASSES = [("timeout", re.compile(r"timeout|deadline exceeded|timed out", re.I)),
+                  ("connection refused", re.compile(r"connection refused", re.I)),
+                  ("connection reset / closed", re.compile(r"connection reset|broken pipe|\bEOF\b|closed", re.I)),
+                  ("name resolution", re.compile(r"no such host|lookup |dns", re.I)),
+                  ("TLS", re.compile(r"tls|x509|certificate|handshake", re.I)),
+                  ("too many redirects", re.compile(r"redirect", re.I))]
+_NOISE_RE = re.compile(r"https?://\S+|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b|\[[0-9a-f:]+\](?::\d+)?|\b\d+\b", re.I)
+
+
+def log_stats(text: str) -> dict:
+    """What Nuclei's own log says about the run: the last stats line (matched, errors,
+    requests sent / planned), templates loaded, templates with a runtime error (not run),
+    and whether it printed "Scan completed"."""
+    text = _ANSI_RE.sub("", text)
+    out = {"matched": None, "errors": None, "requests": None, "planned": None, "loaded": None,
+           "runtime_errors": 0, "completed": False}
+    for m in _STATS_RE.finditer(text):
+        out.update(matched=int(m[1]), errors=int(m[2]), requests=int(m[3]), planned=int(m[4]))
+    if m := _LOADED_RE.search(text):
+        out["loaded"] = int(m[1])
+    if m := _RUNTIME_RE.search(text):
+        out["runtime_errors"] = int(m[1])
+    if m := _DONE_RE.search(text):
+        out["completed"] = True
+        out["matched"] = int(m[1]) if out["matched"] is None else out["matched"]
+    return out
+
+
+def error_class(message: str) -> str:
+    for name, rx in _ERROR_CLASSES:
+        if rx.search(message):
+            return name
+    return "other"
+
+
+def error_summary(data: bytes, top: int = 10) -> dict:
+    """Nuclei's error log (-elog, one JSON object per line) counted by kind of error, by
+    message (URLs, addresses and numbers taken out) and by template."""
+    from collections import Counter
+    kinds, msgs, tmpls = Counter(), Counter(), Counter()
+    n = 0
+    for raw in data.decode("utf-8", "replace").splitlines():
+        if not raw.strip():
+            continue
+        try:
+            o = json.loads(raw)
+        except ValueError:
+            o = {"error": raw}
+        if not isinstance(o, dict):
+            continue
+        n += 1
+        err = str(o.get("error") or o.get("err") or o.get("message") or "")
+        kinds[error_class(err) if not o.get("kind") else f"{error_class(err)} ({o['kind']})"] += 1
+        msgs[_cut(_NOISE_RE.sub("N", err), 160)] += 1
+        if o.get("template"):
+            tmpls[str(o["template"])] += 1
+    return {"total": n, "kinds": kinds.most_common(), "messages": msgs.most_common(top),
+            "templates": tmpls.most_common(top)}
+
+
+def summary_text(stats: dict, errs: dict | None) -> str:
+    lines = ["# What Nuclei said about this run (from nuclei.log and its error log)"]
+    lines.append(f"matches: {stats['matched'] if stats['matched'] is not None else '?'}")
+    if stats["requests"] is not None:
+        lines.append(f"requests: {stats['requests']} sent of {stats['planned']} planned; "
+                     f"{stats['errors']} ended in an error")
+    if stats["loaded"] is not None:
+        lines.append(f"templates loaded: {stats['loaded']}; with a runtime error (not run): {stats['runtime_errors']}")
+    lines.append("scan completed: " + ("yes" if stats["completed"] else "no 'Scan completed' line in the log"))
+    if errs and errs["total"]:
+        lines += ["", f"error log: {errs['total']} line(s)", "by kind:"]
+        lines += [f"  {n:6d}  {k}" for k, n in errs["kinds"]]
+        lines += ["most common messages (URLs, addresses and numbers shown as N):"]
+        lines += [f"  {n:6d}  {k}" for k, n in errs["messages"]]
+        if errs["templates"]:
+            lines += ["templates with the most errors:"]
+            lines += [f"  {n:6d}  {k}" for k, n in errs["templates"]]
+    return "\n".join(lines) + "\n"
+
+
+def run_warnings(stats: dict, errs: dict | None) -> list[str]:
+    """Report warnings from the run's own numbers: what was not tested is never a pass."""
+    out = []
+    if stats["errors"]:
+        pct = f" ({100 * stats['errors'] / stats['requests']:.1f}%)" if stats["requests"] else ""
+        top = f"; mostly {errs['kinds'][0][0]}" if errs and errs["kinds"] else ""
+        out.append(f"{stats['errors']} of {stats['requests']} requests ended in an error{pct}{top}: those "
+                   "checks were not made, so no match there is not a pass (see errors-summary.txt)")
+    if stats["runtime_errors"]:
+        out.append(f"{stats['runtime_errors']} templates did not run (runtime error: written for another "
+                   "Nuclei version, or broken); update the templates folder (WSTG_NUCLEI_TEMPLATES) to cover them")
+    if stats["matched"] is not None and not stats["completed"]:
+        out.append("the log has no 'Scan completed' line: the scan may have stopped before the end")
+    return out
+
+
 def load_map(path: Path | None = None) -> list[dict]:
     doc = yaml.safe_load((path or NUCLEI_DIR / "wstg.yaml").read_text()) or {}
     return doc.get("rules") or []
@@ -284,10 +388,10 @@ def import_report(db: dbmod.Database, store: evmod.Store, cat: catmod.Catalog, t
 
 
 def index_report(db: dbmod.Database, cat: catmod.Catalog, t: tmod.Target, filename: str, version: int,
-                 actor: str, *, parsed: dict, job: int | None = None) -> dict:
+                 actor: str, *, parsed: dict, job: int | None = None, notes=()) -> dict:
     known = set(cat.tests)
     rules = load_map()
-    warnings = []
+    warnings = list(notes)
     if parsed["truncated"]:
         warnings.append(f"only the first {MAX_HITS} hits were indexed")
     if parsed["bad_lines"]:

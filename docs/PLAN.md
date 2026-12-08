@@ -1384,6 +1384,18 @@ endpoints there was no time for are listed in `not_tried` with the reason, and a
 endpoint is recorded with its error instead of ending the run. Tests: `tests/test_arjun.py`
 (budget cut, per-endpoint failure).
 
+### A Nuclei run says what it did not test (owner report, 2026-12-08): delivered
+A real run ended with 0 matches and an empty results.jsonl shown as "0 bytes", while its log said
+605 of 12,248 requests ended in an error and 258 templates had a runtime error (not run). The run now
+passes `-elog /work/errors.jsonl`; `nuclei.log_stats` reads the log's last stats line, the templates
+loaded / with a runtime error and "Scan completed"; `error_summary` counts the error log by kind
+(timeout, refused, reset, DNS, TLS, redirects), by message with URLs / addresses / numbers taken out
+and by template. Stored with the version: errors-summary.txt, errors.jsonl, `meta.run_stats`, the
+version summary ("0 hits; 605 request errors; 258 templates not run") and the results file captioned
+"no match: Nuclei found nothing". The report warnings (Scanners > Nuclei, job message) say that an
+errored request was not tested and is never a pass, that templates with a runtime error need a
+templates update, and when the log has no "Scan completed" line. Tests: `tests/test_nuclei.py`.
+
 ### Active probes again with the ZAP results, in one job (owner request, 2026-12-08): delivered
 The probes that read zap-report count as stale once a newer report is stored (or when they were
 collected before zap-report was their input), so `wstg collect TARGET --stale --from zap-report

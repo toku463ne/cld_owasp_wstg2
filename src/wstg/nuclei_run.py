@@ -4,7 +4,7 @@
         -v <tmp>:/work:rw -v <nuclei-templates>:/templates:ro -e HOME=/work/.home
         -e DISABLE_NUCLEI_TEMPLATES_*_DOWNLOAD=true [--add-host <fqdn>:<origin ip>]
         <WSTG_NUCLEI_IMAGE> -config /work/plan.yaml -jle /work/results.jsonl
-        -duc -ni -nc -stats -si 60 [-proxy http://host:port]
+        -elog /work/errors.jsonl -duc -ni -nc -stats -si 60 [-proxy http://host:port]
 
 Preconditions, checked when the job is queued and again by the worker before it starts: an
 FQDN target; the approved plan of the selected tag whose sha256 matches (and, in the worker, is
@@ -144,7 +144,7 @@ def build_argv(cfg: Config, job_id: int, workdir: Path, add_host: tuple[str, str
     argv += scanjob.add_host_args(add_host)
     argv += d_proxy
     argv += [cfg.nuclei_image, "-config", f"{WORKDIR}/plan.yaml", "-jle", f"{WORKDIR}/results.jsonl",
-             "-duc", "-ni", "-nc", "-stats", "-si", "60"]
+             "-elog", f"{WORKDIR}/{nuclei.ERROR_LOG}", "-duc", "-ni", "-nc", "-stats", "-si", "60"]
     if host:
         argv += ["-proxy", f"http://{host}:{port}"]
     return argv
@@ -193,9 +193,13 @@ def _run(runner, job: dict, t: tmod.Target):
     message, exit_code = res.message, res.exit_code
     shutil.rmtree(tmp / ".home", ignore_errors=True)
     shutil.copyfile(log, tmp / "nuclei.log")
-    results = tmp / "results.jsonl"
-    if results.is_symlink():
-        results.unlink()
+    results, elog = tmp / "results.jsonl", tmp / nuclei.ERROR_LOG
+    for p in (results, elog):
+        if p.is_symlink():
+            p.unlink()
+    stats = nuclei.log_stats(log.read_text(errors="replace"))
+    errs = nuclei.error_summary(elog.read_bytes()) if elog.is_file() else None
+    (tmp / "errors-summary.txt").write_text(nuclei.summary_text(stats, errs))
     parsed = None
     if not message and exit_code != 0:
         message = scanjob.exit_reason(res, cfg.nuclei_memory, "WSTG_NUCLEI_MEMORY") or \
@@ -209,20 +213,39 @@ def _run(runner, job: dict, t: tmod.Target):
     status = "failed" if message else "complete"
     items = [evmod.Item("text", "nuclei.log", "", 0, caption="Nuclei log", mime="text/plain"),
              evmod.Item("text", "plan.yaml", "", 0, caption="plan run (approved)", mime="text/plain")]
+    items.append(evmod.Item("text", "errors-summary.txt", "", 0, mime="text/plain",
+                            caption="what Nuclei said: matches, request errors, templates not run"))
     if results.is_file():
-        items.append(evmod.Item("file", "results.jsonl", "", 0, name="results.jsonl"))
-    summary = f"Nuclei run ({len(parsed['hits'])} hits)" if parsed else f"Nuclei run failed: {message}"
+        n = len(parsed["hits"]) if parsed else None
+        items.append(evmod.Item("file", "results.jsonl", "", 0, name="results.jsonl",
+                                caption="no match: Nuclei found nothing (an empty file)" if n == 0
+                                else (f"{n} hit(s)" if n else "")))
+    if elog.is_file():
+        items.append(evmod.Item("file", nuclei.ERROR_LOG, "", 0, name=nuclei.ERROR_LOG,
+                                caption="Nuclei error log: requests that ended in an error (not tested)"))
+    notes = nuclei.run_warnings(stats, errs)
+    if parsed:
+        parts = [f"{len(parsed['hits'])} hits"]
+        if stats["errors"]:
+            parts.append(f"{stats['errors']} request errors")
+        if stats["runtime_errors"]:
+            parts.append(f"{stats['runtime_errors']} templates not run")
+        summary = f"Nuclei run ({'; '.join(parts)})"
+    else:
+        summary = f"Nuclei run failed: {message}"
     v = store.commit(t, EVIDENCE_ID, tmp, source="auto", actor="worker", status=status, summary=summary,
                      items=items,
                      extra_meta={"argv": argv, "exit_code": exit_code, "started_at": res.started_at,
                                  "duration_s": res.duration_s, "tool": "docker", "image": cfg.nuclei_image,
                                  "job_id": job_id, "scan_plan": job["scan_plan"], "plan_sha256": ok["plan"]["sha256"],
                                  "templates": info, "proxy": bool(cfg.http_proxy), "message": message,
+                                 "run_stats": stats,
                                  "resolve": f"{ok['add_host'][0]}:{ok['add_host'][1]}" if ok["add_host"][0] else None,
                                  "files": {"command.txt": {}}})
     if status != "complete":
         return Outcome("cancelled" if res.cancelled else "failed", message, v.version, exit_code)
-    rep = nuclei.index_report(db, runner.cat, t, "results.jsonl", v.version, "worker", parsed=parsed, job=job_id)
+    rep = nuclei.index_report(db, runner.cat, t, "results.jsonl", v.version, "worker", parsed=parsed, job=job_id,
+                              notes=notes)
     msg = f"{rep['hits']} hit(s); {info['files']} templates read"
     if rep["warnings"]:
         msg += "; " + "; ".join(rep["warnings"])

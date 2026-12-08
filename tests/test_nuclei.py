@@ -42,6 +42,9 @@ if args[0] == "run":
     work = pathlib.Path([v for v in vols if ":/work:" in v][0].split(":")[0])
     assert (work / "plan.yaml").is_file()
     print("[INF] Templates loaded for current scan: 42", flush=True)
+    print(conf.get("log", ""), flush=True)
+    if conf.get("elog"):
+        (work / "errors.jsonl").write_text(conf["elog"])
     mode = conf.get("mode", "ok")
     if mode == "ok":
         (work / "results.jsonl").write_text(conf["results"])
@@ -274,6 +277,47 @@ def test_run_without_hits_is_complete(world, fake_docker):
     run_now(runner(world), job)
     item = rmod.job_items(world["db"], job)[0]
     assert item["status"] == "complete" and "0 hit(s)" in item["message"]
+
+
+NUCLEI_LOG = """[\x1b[33mWRN\x1b[0m] Found 1 templates loaded with deprecated protocol syntax
+[WRN] Found 258 templates with runtime error (use -validate flag for further examination)
+[0:01:00] | Templates: 42 | Hosts: 1 | RPS: 7 | Matched: 0 | Errors: 2 | Requests: 431/1200 (35%)
+[0:02:00] | Templates: 42 | Hosts: 1 | RPS: 4 | Matched: 0 | Errors: 3 | Requests: 1210/1200 (100%)
+[INF] Scan completed in 2m. 0 matches found."""
+
+
+def test_run_without_hits_says_what_was_not_tested(world, fake_docker):
+    approve(world)
+    elog = "\n".join([json.dumps({"template": "a", "input": f"{BASE}/a", "error": "context deadline exceeded"}),
+                       json.dumps({"template": "a", "input": f"{BASE}/b",
+                                   "error": "read tcp 192.0.2.1:443: i/o timeout"}),
+                       json.dumps({"template": "b", "input": f"{BASE}/", "error": "connection reset by peer"})])
+    fake_docker.set(mode="none", log=NUCLEI_LOG, elog=elog)
+    job = nuclei_run.enqueue(world["cfg"], world["db"], catmod.load(), world["t"], "admin", agree=True)
+    assert "-elog" in nuclei_run.build_argv(world["cfg"], job, world["tdir"], ("", ""))
+    run_now(runner(world), job)
+    item = rmod.job_items(world["db"], job)[0]
+    assert item["status"] == "complete" and "0 hit(s)" in item["message"]
+    assert "3 of 1210 requests ended in an error (0.2%); mostly timeout" in item["message"]
+    assert "258 templates did not run" in item["message"]
+    v = world["store"].load(world["t"].name, "nuclei-report")
+    assert v.meta["summary"] == "Nuclei run (0 hits; 3 request errors; 258 templates not run)"
+    assert v.meta["run_stats"]["completed"] and v.meta["run_stats"]["planned"] == 1200
+    caps = {i.file: i.caption for i in v.items}
+    assert caps["errors.jsonl"].startswith("Nuclei error log")
+    text = (v.path / "errors-summary.txt").read_text()
+    assert "     2  timeout" in text and "     1  connection reset / closed" in text
+    assert "192.0.2.1" not in text and "read tcp N.N.N.N:N: i/o timeout" not in text
+    rep = nuclei.latest_report(world["db"], world["t"])
+    assert any("not a pass" in w for w in rep["warnings"])
+
+
+def test_log_stats_of_a_run_that_stopped():
+    st = nuclei.log_stats("[0:01:00] | Templates: 9 | Hosts: 1 | RPS: 7 | Matched: 1 | Errors: 0 | Requests: 5/90 (5%)")
+    assert st["matched"] == 1 and not st["completed"]
+    assert nuclei.run_warnings(st, None) == [
+        "the log has no 'Scan completed' line: the scan may have stopped before the end"]
+    assert nuclei.run_warnings(nuclei.log_stats(""), None) == []
 
 
 def test_out_of_memory_and_changed_plan(world, fake_docker):
