@@ -1,7 +1,7 @@
 """wstg-arjun: hidden-parameter discovery with Arjun on the endpoints already found.
 
-    wstg-arjun --base URL --katana DIR --har DIR --out DIR [--max N] [--rate N] [--pause S]
-               [--budget SECONDS] --agree
+    wstg-arjun --base URL --katana DIR --har DIR --out DIR [--resume DIR] [--max N] [--rate N]
+               [--pause S] [--budget SECONDS] --agree
 
 Picks the GET endpoints of the base host from the crawl (katana-crawl) and the browser capture
 (har-browse) - pages and API paths, not static files, not logout/delete-like paths - up to
@@ -21,6 +21,12 @@ run keeps to --budget seconds (below the collection's time limit, see catalog hi
 the endpoints it had no time for are listed as not tried, most promising ones having gone
 first, instead of the whole run being killed and every result lost.
 
+With --resume DIR (the collection's {resume} folder, kept between runs until one is stored
+complete) each endpoint Arjun finished is also kept there, so a run stopped part way - a
+worker restart, a stop, the time limit - goes on from the next endpoint instead of starting
+over. The kept results are used only when the base URL, the endpoint list and the rate /
+pause / max settings are the same; an endpoint where Arjun failed is tried again.
+
 and prints one line per endpoint. Arjun is a separate program: it uses http(s)_proxy from the
 environment, but it resolves the host name itself, so an origin-direct tag (WSTG_RESOLVE) is
 refused rather than silently scanning through the CDN.
@@ -31,6 +37,7 @@ capture with an endpoint of the host), Arjun's own code when it failed.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -136,6 +143,13 @@ def run(args) -> int:
     t0, logs, found, errors = time.monotonic(), [], {}, []
     done: list[dict] = []
     not_tried = [{"url": e["url"], "why": f"over --max {args.max}"} for e in skipped]
+    resume = Path(args.resume) if getattr(args, "resume", None) else None
+    key = _key(base, eps, args)
+    kept = _load_resume(resume, key)
+    if kept:
+        done, found, logs = kept["done"], kept["found"], kept["logs"]
+        print(f"# {len(done)} endpoint(s) already done in an earlier run, going on from there", flush=True)
+    already = {d["url"] for d in done}
 
     def write() -> None:
         tmp = out / "hidden-params.json.tmp"
@@ -146,9 +160,12 @@ def run(args) -> int:
 
     left_over: list[dict] = []
     for n, e in enumerate(eps):
+        if e["url"] in already:
+            continue
         left = args.budget - (time.monotonic() - t0)
         if left < MIN_LEFT:
-            left_over = [{"url": x["url"], "why": f"time budget of {args.budget} s used up"} for x in eps[n:]]
+            left_over = [{"url": x["url"], "why": f"time budget of {args.budget} s used up"}
+                         for x in eps[n:] if x["url"] not in already]
             break
         raw = out / f".arjun-{n:02d}.json"
         try:
@@ -158,7 +175,8 @@ def run(args) -> int:
         except subprocess.TimeoutExpired as x:
             logs.append(_ANSI_RE.sub("", (x.stdout or b"").decode("utf-8", "replace")))
             left_over = [{"url": x2["url"], "why": f"time budget of {args.budget} s used up"
-                          + (" while Arjun ran on it" if k == 0 else "")} for k, x2 in enumerate(eps[n:])]
+                          + (" while Arjun ran on it" if k == 0 else "")}
+                         for k, x2 in enumerate(x3 for x3 in eps[n:] if x3["url"] not in already)]
             raw.unlink(missing_ok=True)
             break
         logs.append(f"### {e['url']}\n" + _ANSI_RE.sub("", text))
@@ -182,8 +200,9 @@ def run(args) -> int:
         done.append({"url": e["url"], "query": [list(p) for p in e["query"]], "known": known, "hidden": hidden,
                      **({"error": f"arjun exit code {code}"} if code != 0 else {})})
         write()
+        _save_resume(resume, key, done, found, logs)
     write()
-    if errors and len(errors) == len(done):
+    if errors and not any(not d.get("error") for d in done):
         print("".join(logs)[-2000:], file=sys.stderr)
         print(f"arjun failed on every endpoint it was run on (exit code {errors[-1]})", file=sys.stderr)
         return errors[-1]
@@ -197,12 +216,49 @@ def run(args) -> int:
     return 0
 
 
+RESUME_FILE = "arjun-resume.json"
+
+
+def _key(base: str, eps: list[dict], args) -> str:
+    """What the kept results depend on: a different endpoint list or setting starts over."""
+    doc = {"base": base, "urls": [e["url"] for e in eps], "max": args.max, "rate": args.rate,
+           "pause": args.pause, "threads": THREADS}
+    return hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()
+
+
+def _load_resume(resume: Path | None, key: str) -> dict | None:
+    if not resume:
+        return None
+    try:
+        doc = json.loads((resume / RESUME_FILE).read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict) or doc.get("key") != key:
+        return None
+    return {"done": [d for d in doc.get("done") or [] if isinstance(d, dict) and d.get("url")],
+            "found": doc.get("found") or {}, "logs": [str(x) for x in doc.get("logs") or []]}
+
+
+def _save_resume(resume: Path | None, key: str, done: list[dict], found: dict, logs: list[str]) -> None:
+    """The endpoints Arjun finished (a failed one is left out: tried again next time)."""
+    if not resume:
+        return
+    resume.mkdir(mode=0o700, parents=True, exist_ok=True)
+    ok = [d for d in done if not d.get("error")]
+    tmp = resume / (RESUME_FILE + ".part")
+    tmp.write_text(json.dumps({"key": key, "done": ok, "found": {u: v for u, v in found.items()
+                                                                 if u in {d["url"] for d in ok}},
+                               "logs": logs}, indent=1))
+    tmp.rename(resume / RESUME_FILE)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="wstg-arjun", description=__doc__.split("\n\n")[0])
     ap.add_argument("--base", required=True, help="base URL of the target (the only host contacted)")
     ap.add_argument("--katana", help="katana-crawl evidence version folder (optional)")
     ap.add_argument("--har", help="har-browse evidence version folder (optional)")
     ap.add_argument("--out", required=True, help="folder for targets.txt, arjun.json, hidden-params.json")
+    ap.add_argument("--resume", help="folder kept between runs: the endpoints already done are not tried again")
     ap.add_argument("--max", type=int, default=MAX_ENDPOINTS, help="endpoints to try at most")
     ap.add_argument("--rate", type=int, default=DEFAULT_RATE, help="requests per second at most")
     ap.add_argument("--pause", type=float, default=0, help="seconds between requests (one thread)")

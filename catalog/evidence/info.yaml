@@ -236,7 +236,7 @@ evidence:
     heavy: true
     inputs: [katana-crawl, har-browse]
     argv: [wstg-arjun, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --har, "{ev:har-browse}",
-           --out, "{out}", --agree, "{pause_args}"]
+           --out, "{out}", --resume, "{resume}", --agree, "{pause_args}"]
     files: [targets.txt, arjun.log, arjun.json, hidden-params.json]
     pause_args: [--pause, "{pause}"]
     est: 600
@@ -248,7 +248,9 @@ evidence:
       archive. Not on an origin-direct tag (Arjun resolves the host name itself). One endpoint
       at a time, most promising first, within a 55-minute budget (wstg-arjun --budget, under
       the 60-minute timeout): with WSTG_PAUSE=1 an endpoint takes two minutes or more, so the
-      ones there was no time for are listed as not tried in hidden-params.json.
+      ones there was no time for are listed as not tried in hidden-params.json. A run stopped
+      part way (a worker restart, a stop) keeps the endpoints already done and the next
+      collection goes on from there.
     description: >-
       Parameters the pages accept although no link or form shows them (debug, admin,
       callback, id-like names), found by Arjun on the GET endpoints of the crawl and the

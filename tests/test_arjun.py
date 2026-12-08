@@ -156,3 +156,43 @@ def test_one_failing_endpoint_does_not_lose_the_others(fake_arjun, katana, tmp_p
     doc = json.loads((out / "hidden-params.json").read_text())
     errs = [e["url"] for e in doc["endpoints"] if e.get("error")]
     assert errs == [f"{BASE}/search"] and len(doc["endpoints"]) > 1
+
+
+def test_a_stopped_run_goes_on_from_the_next_endpoint(fake_arjun, katana, tmp_path, capsys, monkeypatch):
+    out, resume = tmp_path / "out", tmp_path / "resume"
+    args = ["--base", BASE + "/", "--katana", str(katana), "--agree", "--resume", str(resume)]
+    monkeypatch.setattr(arjunrun, "MIN_LEFT", 1)
+    (fake_arjun / "mode").write_text("slow")
+    # stopped after the first endpoint (here: the time budget; a worker restart leaves the same)
+    assert arjunrun.main(args + ["--out", str(out), "--budget", "5"]) == 0
+    kept = json.loads((resume / arjunrun.RESUME_FILE).read_text())
+    assert [d["url"] for d in kept["done"]] == [f"{BASE}/search"]
+    (fake_arjun / "calls.txt").unlink()
+    (fake_arjun / "mode").write_text("ok")
+    out2 = tmp_path / "out2"                                       # a new collection: a new temp folder
+    assert arjunrun.main(args + ["--out", str(out2)]) == 0
+    assert "1 endpoint(s) already done in an earlier run" in capsys.readouterr().out
+    calls = (fake_arjun / "calls.txt").read_text().split()
+    assert f"{BASE}/search" not in calls and len(calls) == len(arjunrun.endpoints(BASE, katana, None)) - 1
+    doc = json.loads((out2 / "hidden-params.json").read_text())
+    assert doc["endpoints"][0] == kept["done"][0] and doc["not_tried"] == []
+    assert len(doc["endpoints"]) == len(calls) + 1
+    assert json.loads((out2 / "arjun.json").read_text())[f"{BASE}/search"]["params"] == ["q", "debug", "admin"]
+    # other settings: the kept results are not used
+    (fake_arjun / "calls.txt").unlink()
+    assert arjunrun.main(args + ["--out", str(tmp_path / "out3"), "--rate", "5"]) == 0
+    assert f"{BASE}/search" in (fake_arjun / "calls.txt").read_text().split()
+
+
+def test_a_failed_endpoint_is_tried_again(fake_arjun, katana, tmp_path):
+    resume = tmp_path / "resume"
+    (fake_arjun / "mode").write_text("failone")
+    assert arjunrun.main(["--base", BASE + "/", "--katana", str(katana), "--agree", "--resume", str(resume),
+                          "--out", str(tmp_path / "out")]) == 0
+    kept = json.loads((resume / arjunrun.RESUME_FILE).read_text())
+    assert f"{BASE}/search" not in [d["url"] for d in kept["done"]] and kept["done"]
+
+
+def test_catalog_keeps_the_progress_between_runs():
+    ev = catmod.load().evidence["hidden-params"]
+    assert "--resume" in ev.argv and "{resume}" in ev.argv

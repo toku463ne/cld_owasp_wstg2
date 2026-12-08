@@ -1384,6 +1384,17 @@ endpoints there was no time for are listed in `not_tried` with the reason, and a
 endpoint is recorded with its error instead of ending the run. Tests: `tests/test_arjun.py`
 (budget cut, per-endpoint failure).
 
+### hidden-params resumes after an interrupted run (owner request, 2026-12-08): delivered
+A worker restart during wstg-arjun marked the job interrupted and the recovery removed its temp
+folder, so the endpoints already done were lost and the next collection started over. The catalog
+argv now passes the collection's `{resume}` folder (`--resume`, kept between runs, removed once a
+version is stored complete, removed on a tag switch): after each endpoint Arjun finished,
+`arjun-resume.json` keeps the done endpoints, Arjun's JSON and log lines; the next run skips them
+and writes them into its own hidden-params.json. The kept results are used only when the base URL,
+the endpoint list and max / rate / pause / threads are the same (`_key`); an endpoint where Arjun
+failed is not kept, so it is tried again. Tests: `tests/test_arjun.py` (go on from the next
+endpoint, other settings start over, failed endpoint retried, catalog wiring).
+
 ### cloud-storage-urls survives malformed URLs (2026-12-07): delivered
 On a real target `wstg-cloud find` stopped with "ValueError: Invalid IPv6 URL": minified script
 held a `https://[` fragment that `urlsplit` refuses. `cloudstore.parse` now treats text that is
