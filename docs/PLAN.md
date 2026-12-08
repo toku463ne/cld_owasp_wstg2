@@ -1384,6 +1384,15 @@ endpoints there was no time for are listed in `not_tried` with the reason, and a
 endpoint is recorded with its error instead of ending the run. Tests: `tests/test_arjun.py`
 (budget cut, per-endpoint failure).
 
+### Active probes again with the ZAP results, in one job (owner request, 2026-12-08): delivered
+The probes that read zap-report count as stale once a newer report is stored (or when they were
+collected before zap-report was their input), so `wstg collect TARGET --stale --from zap-report
+--agree --run` already ran them in one job. Scanners > ZAP now shows, under the report, the
+collected probes that can use it ("Collect again with the ZAP results (N)", the owner-agreement box
+required, `--from zap-report` so other stale evidence is left alone; resumable like every stale
+job) and the ones never collected (the Active probes run collects them). `wstg zap-import-report`
+prints the command. Test: `test_zap_page_offers_the_probes_again_with_the_zap_results`.
+
 ### hidden-params resumes after an interrupted run (owner request, 2026-12-08): delivered
 A worker restart during wstg-arjun marked the job interrupted and the recovery removed its temp
 folder, so the endpoints already done were lost and the next collection started over. The catalog

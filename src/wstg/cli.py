@@ -754,6 +754,11 @@ def cmd_zap_import_report(args) -> int:
           f"zap-report v{rep['evidence_ver']}")
     for w in rep["warnings"]:
         print(f"  WARNING: {w}")
+    from . import runner as rmod
+    again, _ = rmod.stale_plan(r.cat, r.store, r.cfg, t, "full", from_ids=("zap-report",), agreed=True)
+    if again:
+        print(f"  {len(again)} active probe(s) can use the requests ZAP found: " + ", ".join(e.id for e in again))
+        print(f"    uv run wstg collect {t.name} --stale --from zap-report --agree --run")
     return 0
 
 def cmd_zap_scrub(args) -> int:

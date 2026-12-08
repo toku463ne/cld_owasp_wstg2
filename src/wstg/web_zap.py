@@ -44,6 +44,15 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         return redirect(f"/t/{name}/scanners/zap{rest}" + (f"?{request.query_string.decode()}"
                                                             if request.query_string else ""), code=301)
 
+    def _probes_again(t: tmod.Target) -> tuple[list[catmod.Evidence], list[catmod.Evidence]]:
+        """(collected probes that read an older zap-report or none, probes that read it but
+        were never collected): the first are queued by "Collect again with the ZAP results"."""
+        reads = rmod.dependents(cat.evidence, ("zap-report",))
+        redo = rmod.stale_plan(cat, store, cfg, t, "full", from_ids=("zap-report",), agreed=True)[0]
+        not_yet = [cat.evidence[i] for i in sorted(reads) if cat.evidence[i].kind == "auto"
+                   and cat.evidence[i].target_type == t.type and store.load(t.name, i) is None]
+        return redo, not_yet
+
     @app.get("/t/<name>/scanners/zap")
     @login_required
     def scanner_zap(name: str):
@@ -93,9 +102,10 @@ def register(app: Flask, cfg: Config, db: dbmod.Database, cat: catmod.Catalog, s
         run_job = zap_run.active(db, t)
         running = bool(run_job and run_job["status"] in rmod.ACTIVE)
         run_item = rmod.job_items(db, run_job["id"])[0] if run_job else None
+        redo, not_yet = _probes_again(t) if rep and not running else ([], [])
         return render_template(
             "scanner_zap.html", tab="scanners", problem=problem, proposed=proposed, approved=approved,
-            run_job=run_job, run_item=run_item, running=running,
+            run_job=run_job, run_item=run_item, running=running, redo=redo, not_yet=not_yet,
             run_log=zap_run.log_tail(cfg, t, run_job["id"]) if run_job else "",
             run_checks=[] if (problem or running) else zap_run.preconditions(cfg, db, t),
             run_kind=run_kind, capture_session=cap_info, capture_session_error=cap_error,

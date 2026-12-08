@@ -14,6 +14,7 @@ from wstg import tags as tagmod
 from wstg import targets as tm
 from wstg import users
 from wstg import ai_files, inject, zap_ai, zap_report, zapgen
+from wstg import runner as rmod
 from wstg.web import create_app
 
 TEMPLATE = r"""<# test template #>
@@ -860,3 +861,30 @@ def test_requests_zap_found_add_to_the_probe_candidates(tmp_path):
     (old / "items").mkdir(parents=True)
     (old / "items" / "001-zap.json").write_bytes(report_json())
     assert [r["url"] for r in zap_report.load_surface(old)] == [f"{BASE}/search?q=1"]
+
+
+def test_zap_page_offers_the_probes_again_with_the_zap_results(world):
+    db, t, cfg, store = world["db"], world["t"], world["cfg"], world["store"]
+    users.add(db, "admin", ADMIN_PW, "admin", actor="test")
+    _approve_with_login(world)
+    tmp = store.begin(t, "sqli-tests")                                   # collected before it read zap-report
+    (tmp / "result.txt").write_text("no finding")
+    store.commit(t, "sqli-tests", tmp, source="auto", actor="test", summary="s",
+                 items=[evmod.Item("text", "result.txt", "", 0)], extra_meta={"inputs": {}})
+    cat = catmod.load()
+    zap_report.import_report(db, store, cat, t, xss_report(), "zap.json", "admin")
+    app = create_app(cfg, db)
+    app.config["TESTING"] = True
+    c = app.test_client()
+    login(c, "admin", ADMIN_PW)
+    page = c.get("/t/www.example.com/scanners/zap").get_data(as_text=True)
+    assert 'id="probes-again"' in page and "Collect again with the ZAP results (1)" in page
+    assert "ssrf-tests" in page.split('id="probes-again"')[1].split("</div>")[0]    # not collected yet
+    csrf = csrf_of(c)
+    c.post("/t/www.example.com/auto/collect-stale", data={"csrf": csrf, "mode": "full", "from": "zap-report"})
+    assert db.one("SELECT COUNT(*) AS n FROM jobs")["n"] == 0             # no owner agreement: not queued
+    c.post("/t/www.example.com/auto/collect-stale",
+           data={"csrf": csrf, "mode": "full", "from": "zap-report", "agree": "1"})
+    job = db.one("SELECT * FROM jobs")
+    assert job["stale"] == 1
+    assert [r["evidence_id"] for r in rmod.job_items(db, job["id"])] == ["sqli-tests"]

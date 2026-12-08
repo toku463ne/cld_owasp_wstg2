@@ -222,6 +222,29 @@
   {% if report.checked %}· login state: {{ report.logged_out }} of {{ report.checked }} checked responses logged out{% endif %}</p>
 {% for w in report.warnings %}<div class="warnbox">{{ w }}</div>{% endfor %}
 
+{% if redo or not_yet %}
+<div class="overview" id="probes-again"><b>Active probes that can use this report</b>
+  <p class="small">These probes add the requests ZAP found (zap-requests.json) to their own candidates.
+  {% if redo %}{{ redo | length }} were collected from an older ZAP report or none: {{ redo | map(attribute='id') | join(', ') }}.
+  Collecting them again keeps the earlier versions; an interrupted run goes on with the ones still to do.{% endif %}
+  {% if not_yet %}<br>Not collected yet (the <a href="{{ url_for('auto_tab', name=target.name) }}">Active probes</a> run
+  collects them, with this report): {{ not_yet | map(attribute='id') | join(', ') }}.{% endif %}</p>
+  {% if can_write and redo %}
+  {% set heavy = redo | selectattr('heavy') | map(attribute='id') | list %}
+  <form method="post" class="inline" action="{{ url_for('auto_collect_stale', name=target.name) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="mode" value="full">
+    <input type="hidden" name="from" value="zap-report">
+    <label class="small"><input type="checkbox" name="agree" value="1" required>
+      I have agreed the test window with the owner (active probes send payloads)</label>
+    <button {{ 'disabled' if other_job }}
+      data-confirm="Collect again {{ redo | length }} active probe(s) with the ZAP results: {{ redo | map(attribute='id') | join(', ') }}?{% if heavy %} Heavy: {{ heavy | join(', ') }}.{% endif %}">Collect again with the ZAP results ({{ redo | length }})</button>
+  </form>
+  {% if other_job %}<span class="muted small">Job {{ other_job.id }} is active for this target (<a href="{{ url_for('auto_tab', name=target.name) }}">Automatic evidence</a>).</span>{% endif %}
+  {% endif %}
+</div>
+{% endif %}
+
 <p class="small"><a href="{{ url_for('scanner_zap', name=target.name, prompt='alerts') }}#report">Show the alerts prompt</a>
   (AI draft verdicts: they fill the AI column only; no verdict or filter is set from them)</p>
 {% if alerts_prompt %}
