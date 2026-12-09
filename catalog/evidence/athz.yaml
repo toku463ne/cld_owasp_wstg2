@@ -32,10 +32,14 @@ evidence:
       a remote file inclusion test: the tool runs a local callback HTTP server and sends the
       parameter a URL pointing at it, so a parameter that fetches the URL is flagged
       SSRF/RFI and one that also runs the fetched file REMOTE CODE EXECUTION. For each:
-      status, size, and - when a well-known file signature appears (/etc/passwd, win.ini, a
-      base64-encoded source), the callback was fetched, or the answer changed a lot from the
-      baseline - a short body excerpt. When the HAR holds a logged-in session its cookies are
-      used. GET only, no redirects, only the target host contacted directly; WSTG_PAUSE applies.
+      status, size, and - when a well-known file signature appears (/etc/passwd, win.ini,
+      web.config, a base64-encoded source), the response reveals a filesystem path the
+      baseline did not (PATH DISCLOSURE), a payload made the server 5xx or hang while the
+      baseline answered (SUSPECTED file-existence oracle / DoS), the callback was fetched,
+      or the answer changed a lot from the baseline - a short body excerpt. When the HAR
+      holds a logged-in session its cookies are used. GET only (the read-only run; the
+      active companion traversal-post-probe also probes non-GET bodies), no redirects, only
+      the target host contacted directly; WSTG_PAUSE applies.
     argv: [wstg-trav, --base, "{base_url}/", --list, "{ev:traversal-param-list}",
            --katana, "{ev:katana-crawl}", --har, "{ev:har-browse}", "{pause_args}"]
     pause_args: [--pause, "{pause}"]
@@ -45,6 +49,31 @@ evidence:
       About ten traversal payloads plus one remote-inclusion request per file-naming
       parameter; can trip a WAF and fill error logs, and makes the target fetch a local
       callback. Collect it with the owner's agreement; WSTG_PAUSE slows it down.
+
+  - id: traversal-post-probe
+    title: Directory traversal in non-GET request bodies (active)
+    target_type: fqdn
+    kind: auto
+    level: active
+    mutating: true
+    inputs: [traversal-param-list, katana-crawl, har-browse]
+    description: >-
+      The directory-traversal probe run with --agree, so file-naming parameters sent in a
+      non-GET request body or query from the HAR (for example a POST `xmlPreview` form
+      field) are probed too, not only GET query parameters. Each such request is re-sent
+      with its own method and its captured body, one parameter at a time set to a traversal
+      or inclusion payload - which repeats the state change the browsing made, so it is
+      mutating. Flags are the same as traversal-probe (TRAVERSAL, PATH DISCLOSURE, SUSPECTED
+      file-existence oracle / DoS, inclusion / RFI). Only the target host is contacted.
+    argv: [wstg-trav, --base, "{base_url}/", --list, "{ev:traversal-param-list}",
+           --katana, "{ev:katana-crawl}", --har, "{ev:har-browse}", --agree, "{pause_args}"]
+    pause_args: [--pause, "{pause}"]
+    est: 300
+    timeout: 3600
+    load_note: >-
+      Re-sends non-GET requests (POST/PUT/PATCH/DELETE) from the HAR with traversal payloads
+      in a file-naming body or query parameter; this repeats state-changing requests, so it
+      is mutating - agree the test window with the owner. WSTG_PAUSE slows it down.
 
   - id: authz-bypass-tests
     title: Authorization-schema bypass tests

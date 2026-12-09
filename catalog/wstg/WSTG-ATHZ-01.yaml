@@ -43,12 +43,32 @@ steps:
       it can trip a WAF, fill error logs, makes the target fetch the callback, and writes a
       marker into the target's logs.
     load_note: About ten payloads, one remote-inclusion request, and (for a parameter that reads a local file) a set of log/session-poisoning requests per file-naming parameter (heavy). WSTG_PAUSE slows it down.
+  - summary: Also probe file parameters in non-GET request bodies (active, re-sends requests)
+    evidence: [traversal-post-probe, traversal-param-list, katana-crawl, har-browse]
+    input_list: traversal-param-list
+    collects: traversal-post-probe
+    command: >-
+      cat {ev:traversal-post-probe}/stdout.txt 2>/dev/null
+      || echo "Optional active probe. Not collected yet."
+    operation: >-
+      Optional (step 2 covers GET query parameters only). The same probe run with --agree,
+      so a file-naming parameter sent in a non-GET request body from the HAR - for example a
+      POST `xmlPreview` form field resolved under a fixed server directory - is probed too.
+      Each such request is re-sent with its own method and captured body, which repeats the
+      state change the browsing made, so it is mutating: collect it only with the owner's
+      agreement. Read the same TRAVERSAL / PATH DISCLOSURE / existence-oracle / inclusion
+      flags here as in step 2.
+    load_note: Re-sends non-GET requests from the HAR with traversal payloads in a file-naming body or query parameter; mutating - agree the test window with the owner. WSTG_PAUSE slows it down.
   - summary: Judge directory traversal and file inclusion
-    evidence: [traversal-probe, katana-crawl]
+    evidence: [traversal-probe, traversal-post-probe, katana-crawl]
     ai_task: >-
-      From the traversal-probe output decide whether any file parameter reads or includes an
-      out-of-scope file. Verdict: fail when a traversal sequence, absolute path, or encoded
-      variant returned an out-of-directory file, or an inclusion ran code - a "CODE
-      EXECUTION", "REMOTE CODE EXECUTION", "SSRF/RFI", or "LOG/SESSION POISONING" line; pass
-      when every parameter normalised or refused the reference; "-" when traversal-probe is
-      missing. Report a traversal, a code-executing inclusion, and an SSRF separately.
+      From the traversal-probe (and, when collected, traversal-post-probe) output decide
+      whether any file parameter reads or includes an out-of-scope file, discloses a server
+      path, or acts as a file-existence oracle. Verdict: fail when a traversal sequence,
+      absolute path, or encoded variant returned an out-of-directory file, an inclusion ran
+      code - a "CODE EXECUTION", "REMOTE CODE EXECUTION", "SSRF/RFI", or "LOG/SESSION
+      POISONING" line - or a "PATH DISCLOSURE" or "SUSPECTED file-existence oracle / DoS"
+      line shows a file parameter leaking paths or distinguishing existing from missing
+      files; pass when every parameter normalised or refused the reference; "-" when
+      traversal-probe is missing. Report a traversal, a code-executing inclusion, an SSRF,
+      a path disclosure, and a file-existence oracle / DoS separately.

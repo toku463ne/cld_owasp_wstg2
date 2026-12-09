@@ -90,6 +90,26 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, b"bad request")
         return self._send(404, b"nope")
 
+    def do_POST(self):
+        Handler.seen.append("POST " + self.path)
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length).decode("utf-8", "replace")
+        q = parse_qs(body, keep_blank_values=True)
+        u = urlsplit(self.path)
+        if u.path == "/web/WIMS/Manager.aspx":
+            # Mirrors the WIMS xmlPreview flaw: a POST body parameter resolved under a fixed
+            # Windows directory. A missing file discloses the full resolved path; an existing
+            # one (win.ini) makes the XSLT processor hang -> a 504 from the front end.
+            name = unquote((q.get("xmlPreview") or [""])[0]).replace("\\", "/").split("\x00")[0]
+            if name in ("chart", "home", ""):
+                return self._send(200, b"<html>preview</html>")
+            if "win.ini" in name:
+                return self._send(504, b"Gateway Timeout")
+            tail = name.rsplit("/", 1)[-1]
+            return self._send(404, (r"File not found: D:\Applications\WIMS\XmlFiles\Ajax\PC\\"
+                                    + tail).encode())
+        return self._send(404, b"nope")
+
     def _send(self, code, body):
         self.send_response(code)
         self.send_header("Content-Type", "text/html")
@@ -218,3 +238,50 @@ def test_catalog_traversal_probe_is_scope_checked(cfg, db):
                                  rmod.input_paths(cfg, site, ev, cat))
     assert tm.contacted(argv, site) == [("www.example.com", 443)]
     tm.check_command(site, scope, argv, passive=False)
+
+
+def _har(tmp_path, base):
+    """A HAR with one POST to the WIMS endpoint carrying an xmlPreview body parameter."""
+    har = tmp_path / "har"
+    har.mkdir()
+    entry = {"request": {"method": "POST", "url": f"{base}/web/WIMS/Manager.aspx",
+                         "headers": [{"name": "Content-Type", "value": "application/x-www-form-urlencoded"}],
+                         "postData": {"mimeType": "application/x-www-form-urlencoded",
+                                      "params": [{"name": "xmlPreview", "value": "chart"},
+                                                 {"name": "mode", "value": "1"}]}}}
+    (har / "browse.har").write_text(json.dumps({"log": {"entries": [entry]}}))
+    return har
+
+
+@pytest.mark.slow
+def test_post_body_parameter_probed_with_agree(tmp_path, server, capsys):
+    har = _har(tmp_path, server)
+    rc = traversal.main(["--base", server + "/", "--har", str(har), "--no-callback",
+                         "--no-log-poison", "--agree"])
+    out = capsys.readouterr().out
+    assert rc == 0
+    block = next(b for b in out.split("\n== ")[1:] if "Manager.aspx" in b)
+    assert "POST /web/WIMS/Manager.aspx [body xmlPreview=]" in block
+    assert "baseline (xmlPreview=chart): 200" in block
+    # a missing file discloses the full resolved Windows path
+    assert "PATH DISCLOSURE" in block and r"D:\Applications\WIMS\XmlFiles\Ajax\PC" in block
+    # an existing file (win.ini via the backslash payload) hangs -> 504 existence oracle
+    assert "SUSPECTED file-existence oracle / DoS" in block
+    assert "POST /web/WIMS/Manager.aspx" in Handler.seen
+
+
+@pytest.mark.slow
+def test_post_body_not_probed_without_agree(tmp_path, server, capsys):
+    har = _har(tmp_path, server)
+    rc = traversal.main(["--base", server + "/", "--har", str(har), "--no-callback"])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "Manager.aspx" not in out
+    assert "GET only (pass --agree" in out
+    assert not any(s.startswith("POST ") for s in Handler.seen)
+
+
+def test_webconfig_signature_and_xmlpreview_name():
+    assert traversal.signature("<configuration><system.webServer/></configuration>") == "web.config"
+    assert traversal.FILE_PARAM_RE.search("xmlPreview")
+    assert not traversal.FILE_PARAM_RE.search("id")

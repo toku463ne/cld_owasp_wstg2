@@ -31,6 +31,20 @@ Last updated: 2026-12-07
 | S3 | Arjun: hidden-parameter discovery as automatic evidence | **Done** (to be checked on Kali with the real arjun) | `arjunrun.py` (`wstg-arjun`), evidence `hidden-params`, probes take `--arjun` |
 | S4 | Interactsh (plan A, HTTP only) on the Kali host | **Next** (waits for the owner's proxy/DNS/cert) | |
 
+### WSTG-ATHZ-01: POST-body traversal, path disclosure, file-existence oracle (owner request, 2026-12-09): delivered
+
+Closing gaps the tool had against a real finding (an `xmlPreview` POST parameter doing path traversal, path disclosure and a 504-based file-existence oracle / DoS on an ASP.NET/XSLT endpoint):
+
+- `traversal.py`: `FILE_PARAM_RE` now also matches names CONTAINING a strong file token (xml, preview, template, filename, filepath), so a vendor parameter like `xmlPreview` is caught, not only the fixed `file/path/...` set.
+- `traversal.py`: new `web.config` signature (`<connectionStrings>`/`<system.webServer>`/`<machineKey>`/`<appSettings>`) alongside /etc/passwd, win.ini and base64 source.
+- `traversal.py`: PATH DISCLOSURE flag - every payload response is scanned for an absolute filesystem path the baseline did not have (`WIN_PATH_RE` matches any drive + directory chain, e.g. `D:\Applications\WIMS\XmlFiles\...`; `UNIX_PATH_RE` for common roots).
+- `traversal.py`: SUSPECTED file-existence oracle / DoS flag - a payload that makes the server 5xx or hang (timeout / reset) while the baseline answered (`_is_error_or_hang`).
+- `traversal.py`: non-GET request bodies are probed. `collect_post_candidates` reads the HAR via `forge.gather_requests`; each non-GET request with a file-naming body or query parameter becomes a `Candidate` that carries the captured `forge.Req`; `_send_req` rebuilds and re-sends it with the one parameter set to each payload verbatim (payload encoding preserved, other fields kept real). Gated behind `--agree`, because re-sending a POST/PUT/PATCH/DELETE repeats a state change: the read-only recon run stays GET-only.
+- `errh.py`: the `windows-path` disclosure marker now matches any drive + directory chain (was only `inetpub|wwwroot|Windows|Users|xampp|laragon`), so `D:\Applications\...` is recognised.
+- Catalog: recon `traversal-probe` description updated (web.config, PATH DISCLOSURE, existence-oracle flags); new active, mutating evidence `traversal-post-probe` (wstg-trav `--agree`); WSTG-ATHZ-01 gains an active step collecting it and the judge step reads both and reports path disclosure and the oracle / DoS separately.
+- Tests: `tests/test_traversal.py` - POST `xmlPreview` body probed with `--agree` (path disclosure + 504 oracle flags, request actually sent), not probed without `--agree` (GET-only note), web.config signature and `xmlPreview` name. `catalog-check` clean (97 tests, 94 scenarios).
+- Not a DoS trigger: the tool detects the oracle / thread-exhaustion signature from a single payload differing from the baseline; it does not flood the target (that stays out of scope by the CLAUDE.md invariant).
+
 ### Scanners tab: Nuclei, Arjun, Interactsh (owner request, 2026-12-06): planned
 The owner wants Nuclei, Arjun and Interactsh run and collected by the tool. The Tools tab
 stays for the tools that move a WSTG test forward; outside scanners get their own tab.

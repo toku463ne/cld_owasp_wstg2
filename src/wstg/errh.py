@@ -53,7 +53,7 @@ _MARKERS = [
      r"Unclosed quotation mark|quoted string not properly terminated|"
      r"Microsoft OLE DB|ODBC .{0,30}Driver", "sql-error"),
     (r"(?:/var/www|/usr/local|/home/\w+|/srv/www|/opt/\w+)/[\w./-]+", "unix-path"),
-    (r"[A-Za-z]:\\(?:inetpub|wwwroot|Windows|Users|xampp|laragon)\\[\w\\.-]+", "windows-path"),
+    (r"[A-Za-z]:\\[\w.$()-]+(?:\\[\w.$()-]+)+", "windows-path"),
     (r"<b>Warning</b>:|<b>Fatal error</b>:|<b>Notice</b>:|Fatal error: |Warning: \w+\(\)", "php-error"),
     (r"Whoops\\|Symfony\\Component\\[\w\\]+Exception|Illuminate\\[\w\\]+Exception|laravel", "php-framework"),
     (r"Werkzeug Debugger|Django Version:|You're seeing this error because you have|"
