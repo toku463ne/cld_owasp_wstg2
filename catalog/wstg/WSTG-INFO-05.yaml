@@ -17,6 +17,7 @@ fail: >-
 notes:
   - gitleaks prints matches with the secret replaced by REDACTED. Open the file in the evidence folder to see the value; record real secrets by evidence path and line, do not copy them into the finding.
   - Keyword hits are often only variable names or labels (for example `password` in a form label). The AI review sorts them; check each hit it calls real.
+  - Step 9 (`wstg-har source`) flags a hardcoded value assigned to any name ending in key/token/secret (a vendor name such as `token_gen_key`, not only `api_key`/`access_token`) and to a merchant id, so a payment key in client JS surfaces even when gitleaks (steps 2/4/6) suppresses it as low-entropy or a test value. Judge whether it is a real secret, a test placeholder whose pattern also exists in production, or a public identifier.
   - Public keys meant for browsers (map or analytics keys restricted by referrer) are low risk; check the restriction before reporting.
   - Outputs that read HAR files stay out of the AI prompt (they hold cookies and tokens); judge those hits on this page. Step 9 (`wstg-har source`) masks every value, so its output does go to the AI review.
   - The crawl (katana-crawl) is collected in full mode only; until then steps 4 and 5 wait.

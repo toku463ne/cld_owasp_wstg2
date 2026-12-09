@@ -1391,9 +1391,15 @@ _SECRET_RES = [
     ("github-token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}\b")),
     ("stripe-key", re.compile(r"\b[sr]k_live_[0-9A-Za-z]{16,}\b")),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
+    # name = a quoted/plain assignment whose left side names a credential. Besides the
+    # well-known names, any identifier ending in key/token/secret (so a vendor name like
+    # token_gen_key is caught, not only access_token) and a merchant identifier. The value
+    # is 4+ non-space chars so a short numeric id (e.g. a merchant_ID) still registers; the
+    # INFO-05 AI review sorts real secrets from variable-name noise.
     ("assigned-secret", re.compile(
         r"""(?i)\b((?:api[_-]?key|apikey|secret|client[_-]?secret|password|passwd|pwd|access[_-]?token|"""
-        r"""auth[_-]?token|private[_-]?key)["']?\s*[:=]\s*["'])([^"'\s]{6,})["']""")),
+        r"""auth[_-]?token|private[_-]?key|merchant[_-]?id|[a-z0-9]+(?:[_-][a-z0-9]+)*[_-](?:key|token|secret))"""
+        r"""["']?\s*[:=]\s*["'])([^"'\s]{4,})["']""")),
 ]
 _INTERNAL_RE = re.compile(
     r"(?<![\w.])((?:10|127)\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|"

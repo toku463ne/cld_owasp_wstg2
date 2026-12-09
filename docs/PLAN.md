@@ -31,6 +31,14 @@ Last updated: 2026-12-07
 | S3 | Arjun: hidden-parameter discovery as automatic evidence | **Done** (to be checked on Kali with the real arjun) | `arjunrun.py` (`wstg-arjun`), evidence `hidden-params`, probes take `--arjun` |
 | S4 | Interactsh (plan A, HTTP only) on the Kali host | **Next** (waits for the owner's proxy/DNS/cert) | |
 
+### WSTG-INFO-05: catch hardcoded keys under vendor names and merchant ids (owner request, 2026-12-09): delivered
+
+A real finding (a Paygent `token_gen_key = 'test_test'` and `merchant_ID = '50630'` hardcoded in client-side JS on an authenticated page) would have been missed: the page IS in scope (INFO-05 step 9 `wstg-har source` scans the logged-in capture bodies and the DOM after JavaScript), but the secret detection was too narrow.
+
+- `har.py` `_SECRET_RES` `assigned-secret`: the name is no longer only the fixed `api_key/secret/access_token/...` set - it now also matches any identifier ending in `key`/`token`/`secret` with a separator (so `token_gen_key`, `x_api_token`, `data-secret` are caught, while bare words like `monkey`/`turnkey` are not) and a `merchant_id`. The minimum value length dropped from 6 to 4 so a short numeric merchant id still registers. Values are still masked, so the output keeps going to the INFO-05 AI review, which sorts a real secret from a public identifier or a test placeholder (gitleaks in steps 2/4/6 suppresses a low-entropy value like `test_test`; this regex-based scan does not, so it is the effective lever on authenticated JS).
+- `catalog/wstg/WSTG-INFO-05.yaml`: a note on what step 9 now flags and how to judge it.
+- Tests: `tests/test_har_source.py` - the vendor key name and merchant id surfaced (masked, values never printed in full), an ordinary variable not flagged, and a pattern-scope unit test (separator required, so `monkey`/`turnkey` are not hits).
+
 ### WSTG-ATHZ-01: POST-body traversal, path disclosure, file-existence oracle (owner request, 2026-12-09): delivered
 
 Closing gaps the tool had against a real finding (an `xmlPreview` POST parameter doing path traversal, path disclosure and a 504-based file-existence oracle / DoS on an ASP.NET/XSLT endpoint):

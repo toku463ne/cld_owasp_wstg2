@@ -112,3 +112,34 @@ def test_script_and_style_comments_listed_when_they_read_like_notes(tmp_path, ca
     assert "TODO template" not in sec
     assert "library files skipped: 1" in sec
     assert "3 script-comment" in out
+
+
+def test_source_flags_vendor_key_names_and_merchant_id(tmp_path, capsys):
+    """A hardcoded key in client JS whose name is not a standard one (token_gen_key) and a
+    merchant identifier are surfaced (masked), not only api_key / access_token."""
+    h = tmp_path / "001-user-20261122-101010.har"
+    h.write_text(json.dumps({"log": {"entries": [
+        entry("https://www.example.com/myaccount/m/payments/eng",
+              "<html><script>var token_gen_key = 'test_test'; var merchant_ID = '50630';"
+              "var publicTheme = 'dark';</script></html>"),
+    ]}}))
+    assert har.main(["source", str(h)]) == 0
+    out = capsys.readouterr().out
+    secrets = out.split("## Secret-like")[1].split("##")[0]
+    # one line per flagged assignment (publicTheme may appear only inside a context excerpt)
+    assert secrets.count("assigned-secret:") == 2
+    assert "token_gen_key" in secrets and "merchant_ID" in secrets
+    # the values themselves never appear in full
+    assert "test_test" not in out and "'50630'" not in out
+    # an ordinary variable is not flagged as a secret of its own
+    assert "assigned-secret: var publicTheme" not in secrets
+
+
+def test_assigned_secret_pattern_scope():
+    hits = lambda s: [m.group(2) for k, rx in har._SECRET_RES if k == "assigned-secret"
+                      for m in rx.finditer(s)]
+    assert hits("token_gen_key = 'test_test'") == ["test_test"]
+    assert hits("merchant_id: '50630'") == ["50630"]
+    assert hits("x_api_token='abcdef'") == ["abcdef"]
+    # bare words ending in the suffix letters are not matched (need a separator)
+    assert hits("var monkey = 'banana77'; var turnkey='xyz123'") == []
