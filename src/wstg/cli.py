@@ -869,6 +869,25 @@ def cmd_ai_anonymize(args) -> int:
     return 0
 
 
+def cmd_strix_brief(args) -> int:
+    from . import strixbrief
+    r = _runner(_cfg())
+    t = _target(r, args.target, args.tag)
+    res = strixbrief.write_brief(r.cfg, r.db, r.cat, r.store, t, mode=args.mode,
+                                 anonymize=args.anonymize, scrub=args.scrub,
+                                 extra=args.extra or [])
+    st = res["stats"]
+    print(f"  Strix briefing for {t.name} ({st['mode']}, tag {st['tag'] or 'none'}):"
+          f" {st['surface']} surface request(s), {st['findings']} finding(s), {st['fails']} fail test(s)")
+    for p in res["files"]:
+        print(f"  wrote {p}")
+    if res.get("map_path"):
+        print(f"  map   {res['map_path']}  (stays here; restores real values - never share it)")
+    print(f"  run: strix --target <base URL> --instruction-file {res['dir'] / strixbrief.INSTRUCTION_FILE}"
+          f" --workspace-file {res['dir'] / strixbrief.SURFACE_FILE}")
+    return 0
+
+
 def cmd_ai_bundle(args) -> int:
     from . import ai_files
     r = _runner(_cfg())
@@ -1312,6 +1331,24 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--out", help="write the zip here (default: <evidence>/<target>/_ai/<target>-ai-anon.zip)")
     s.add_argument("--tag", help="select this tag of the target first (its evidence, verdicts and _ai folder)")
     s.set_defaults(func=cmd_ai_anonymize)
+
+    s = sub.add_parser("strix-brief",
+                       help="build a Strix pentest briefing (instruction-file) and the mapped attack surface "
+                            "(workspace-file) from the collected reconnaissance, so an autonomous Strix run "
+                            "tests the surface already found and knows what was judged")
+    s.add_argument("target")
+    s.add_argument("--mode", choices=("blackbox", "greybox"), default="blackbox",
+                   help="blackbox (default) or greybox (adds a credentials section for the operator to fill in; "
+                        "no live cookies are embedded either way)")
+    s.add_argument("--scrub", action="store_true",
+                   help="redact secret-looking values from the briefing and surface before writing")
+    s.add_argument("--anonymize", action="store_true",
+                   help="replace the target domain, organization name, IP addresses and e-mail domains in both "
+                        "files; the map stays in _ai/anon-map.json (never share it)")
+    s.add_argument("--extra", action="append",
+                   help="with --anonymize: an extra term to redact (repeatable); added to _ai/anon-extra.txt terms")
+    s.add_argument("--tag", help="select this tag of the target first (its evidence, verdicts and _ai folder)")
+    s.set_defaults(func=cmd_strix_brief)
 
     s = sub.add_parser("ai-bundle",
                        help="make a zip of raw AI prompts plus the evidence folders they reference, for a "

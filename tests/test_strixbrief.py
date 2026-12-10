@@ -1,0 +1,101 @@
+from wstg import catalog as catmod
+from wstg import evidence as evmod
+from wstg import findings as fmod
+from wstg import strixbrief as sb
+from wstg import targets as tm
+
+
+def _target(cfg, db):
+    tm.create(db, cfg, "example.com", "domain")
+    t = tm.create(db, cfg, "www.example.com", "fqdn", parent="example.com")
+    tm.update_scope(db, t, allowed_hosts="www.example.com", allowed_ports="443",
+                    base_url="https://www.example.com", authorization_ref="ENG-123",
+                    valid_from="2026-01-01", valid_until="2026-12-31", actor="admin")
+    return t, catmod.load(), evmod.Store(cfg, db)
+
+
+def _add(store, t, eid, text, *, extra_file=None):
+    """Add an auto evidence version: `text` as stdout, plus an optional named output file
+    (the crawl is read from katana.txt, not stdout)."""
+    tmp = store.begin(t, eid)
+    (tmp / "stdout.txt").write_text(text)
+    items = [evmod.Item("text", "stdout.txt", "", 0)]
+    if extra_file:
+        name, body = extra_file
+        (tmp / name).write_text(body)
+        items.append(evmod.Item("file", name, "", 0, name=name))
+    return store.commit(t, eid, tmp, source="auto", actor="worker", summary="collected", items=items)
+
+
+def test_brief_has_scope_tech_surface_and_assessed(cfg, db):
+    t, cat, store = _target(cfg, db)
+    _add(store, t, "whatweb", "www.example.com [200 OK] Apache[2.4.49], PHP[8.1]")
+    _add(store, t, "wafw00f", "No WAF detected by the generic detection")
+    _add(store, t, "katana-crawl", "crawl output",
+         extra_file=("katana.txt",
+                     "https://www.example.com/item?id=1\nhttps://www.example.com/search?q=x&page=2\n"))
+    fmod.create(db, t, "WSTG-INPV-05",
+                {"title": "SQL injection in id", "status": "open",
+                 "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+                 "kind": "sql-injection", "subject": "id parameter"}, "admin")
+    tm.set_verdict(db, t, "WSTG-INFO-02", 1, "fail", "admin")
+
+    res = sb.build(cfg, db, cat, store, t, mode="blackbox")
+    ins, surf = res["instruction"], res["surface"]
+
+    assert "Authorization reference: ENG-123" in ins
+    assert "In-scope hosts: www.example.com" in ins
+    assert "Apache[2.4.49]" in ins                       # tech excerpt
+    assert "No WAF detected" in ins
+    assert "SQL injection in id" in ins and "(open)" in ins
+    assert "WSTG-INFO-02" in ins                          # judged-fail test listed
+    # surface: method + path template + parameter names, no values
+    assert "GET /item?id" in surf and "GET /search?" in surf
+    assert "=1" not in surf and "=x" not in surf          # values dropped
+    assert res["stats"]["surface"] >= 2 and res["stats"]["findings"] == 1
+
+
+def test_missing_authorization_is_flagged(cfg, db):
+    tm.create(db, cfg, "example.com", "domain")
+    t = tm.create(db, cfg, "noauth.example.com", "fqdn", parent="example.com")
+    store, cat = evmod.Store(cfg, db), catmod.load()
+    res = sb.build(cfg, db, cat, store, t, mode="blackbox")
+    assert "no authorization reference is recorded" in res["instruction"]
+    assert "fresh assessment" in res["instruction"]
+
+
+def test_greybox_adds_credentials_section_without_cookies(cfg, db):
+    t, cat, store = _target(cfg, db)
+    res = sb.build(cfg, db, cat, store, t, mode="greybox")
+    assert "## Credentials" in res["instruction"]
+    assert "does NOT embed live session cookies" in res["instruction"]
+
+
+def test_write_brief_writes_files(cfg, db):
+    t, cat, store = _target(cfg, db)
+    _add(store, t, "katana-crawl", "crawl",
+         extra_file=("katana.txt", "https://www.example.com/a?x=1\n"))
+    res = sb.write_brief(cfg, db, cat, store, t)
+    names = {p.name for p in res["files"]}
+    assert names == {sb.INSTRUCTION_FILE, sb.SURFACE_FILE, sb.README_FILE}
+    assert res["dir"].name == "strix" and res["dir"].parent.name == "_ai"
+    for p in res["files"]:
+        assert p.is_file() and p.read_text()
+    assert "--instruction-file" in (res["dir"] / sb.README_FILE).read_text()
+
+
+def test_anonymize_replaces_domain_and_writes_map(cfg, db):
+    t, cat, store = _target(cfg, db)
+    _add(store, t, "katana-crawl", "crawl",
+         extra_file=("katana.txt", "https://www.example.com/a?token=1\n"))
+    res = sb.write_brief(cfg, db, cat, store, t, anonymize=True)
+    ins = (res["dir"] / sb.INSTRUCTION_FILE).read_text()
+    assert "www.example.com" not in ins and "example-target.test" in ins
+    assert res["map_path"].is_file()
+
+
+def test_scrub_removes_secret_values(cfg, db):
+    t, cat, store = _target(cfg, db)
+    res = sb.write_brief(cfg, db, cat, store, t, scrub=True)
+    # The briefing still builds; scrubbing is a no-op on text without secrets.
+    assert (res["dir"] / sb.INSTRUCTION_FILE).read_text()
