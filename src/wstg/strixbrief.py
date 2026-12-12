@@ -556,6 +556,43 @@ def _login_guide(t: tmod.Target, stats: dict, anonymized: bool) -> str:
     )
 
 
+def _more_findings(t: tmod.Target, stats: dict) -> str:
+    """README section: how to get more findings from a run. A Strix run stops on a
+    budget/turn limit, not on coverage, and discards unfinished work as the limit nears,
+    so these settings trade run time for more confirmed findings (see
+    docs/strix-findings-limits.md)."""
+    base = stats.get("base_url") or "https://<in-scope base URL>"
+    area = base.rstrip("/") + "/account/"
+    return (
+        "## Getting more findings\n\n"
+        "A run stops when it hits a turn or budget limit, not when the surface is covered,\n"
+        "and work still in progress is discarded as that limit nears. So:\n\n"
+        "- **Do NOT set `--max-budget`.** A budget cap only triggers the wrap-up/discard\n"
+        "  warnings earlier and lowers the count; leave it unset (the default).\n"
+        "- **Raise `--max-turns`** (default 500/agent) so more leads reach a confirmed\n"
+        "  result before the wind-down fires. Turns, not budget, then bound the run.\n"
+        "- **Keep `-m deep`** (the default) for thorough testing.\n"
+        "- **Narrow the scope per run** so the root agent fans out deeply into one area\n"
+        "  instead of thinly across everything: point `--target` at a path, or split the\n"
+        "  work into runs (authentication, access control / IDOR, injection / XSS,\n"
+        "  business logic) and give each its focus with `--instruction`.\n\n"
+        "```bash\n"
+        f"strix -m deep --max-turns 1500 \\\n"
+        f"      --target {area} \\\n"
+        f"      --instruction-file ./{INSTRUCTION_FILE} \\\n"
+        f"      --workspace-file ./{SURFACE_FILE} \\\n"
+        '      --instruction "Focus on access control and IDOR in this area"\n'
+        "```\n\n"
+        "- **Resume instead of restarting** to spend more turns on the same run: "
+        "`strix -r <run name>`\n"
+        "  (the dir under `./strix_runs/`) keeps the root and sub-agents' history, so it\n"
+        "  continues leads the earlier wind-down dropped rather than re-discovering them.\n"
+        "- A low finding count is not necessarily low coverage: Strix merges findings by\n"
+        "  root cause and files only confirmed ones. Read the per-item reporting\n"
+        "  (tested-no-issue vs not-tested), not the count alone.\n\n"
+    )
+
+
 def _readme(t: tmod.Target, stats: dict, anonymized: bool) -> str:
     ident = ("Identifiers are ANONYMIZED (see _ai/anon-map.json on the host to restore them)."
              if anonymized else "Identifiers are REAL; share only where cleared for the target's data.")
@@ -570,7 +607,8 @@ def _readme(t: tmod.Target, stats: dict, anonymized: bool) -> str:
         f"      --workspace-file ./{SURFACE_FILE}\n"
         "```\n\n"
         f"{ident}\n\n"
-        + _login_guide(t, stats, anonymized) +
+        + _more_findings(t, stats) +
+        _login_guide(t, stats, anonymized) +
         "Strix runs its own active attacks and does NOT go through this project's scope\n"
         "check, mutating-consent or approved-plan gating. Only run it against a target you\n"
         "are authorized to test, within the scope stated in the briefing. A request a\n"

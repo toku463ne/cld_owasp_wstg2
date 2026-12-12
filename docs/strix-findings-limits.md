@@ -91,13 +91,30 @@ makes each turn more productive.
 
 ## How to get more findings from a run
 
-- Raise `--max-turns` (default 500/agent) and/or set a generous `--max-budget-usd`
-  (unset = no cap). The wind-down bands are relative, so a larger budget means more
-  investigation reaches a confirmed result before the discard directive fires.
+- **Do not set `--max-budget` (`--max-budget-usd`).** It is unset by default (no cap).
+  Setting it does not buy more work — it only makes the graduated wrap-up/discard
+  directives fire earlier, so in-progress leads are dropped sooner and the count goes
+  *down*. Leave it unset and let turns bound the run. If cost must be watched, watch it
+  out of band (e.g. a provider budget alert) rather than through this flag, which changes
+  Strix's behaviour. With a low per-token model (e.g. DeepSeek) an uncapped run is cheap
+  anyway — it is run time, not budget, that limits the finding count.
+- **Raise `--max-turns`** (default 500/agent). Turns then bound the run, and the
+  wind-down bands are relative, so more investigation reaches a confirmed result before
+  the discard directive fires. `--max-turns 1500` is a reasonable starting point.
+- **Keep `-m deep`** (the default). It is more thorough than `standard`/`quick` and, in
+  practice, gives a better finding-per-cost ratio.
 - **Narrow the scope** per run so the root agent fans out deeply into one area instead of
-  thinly across everything.
+  thinly across everything. There is no scope flag for a web target (`--scope-mode` is
+  for code/PR-diff targets only), so narrow it by pointing `--target` at a path
+  (`-t https://host/account/`) or by splitting the work into runs — authentication,
+  access control / IDOR, injection / XSS, business logic — each focused with
+  `--instruction`. Load matching `--skills` (e.g. `idor,mass_assignment`) on a focused run.
+- **Resume rather than restart** to add turns to a run that wound down:
+  `strix -r <run name>` (the dir under `./strix_runs/`) picks up the root and every
+  non-terminal sub-agent's full history and topology, so it continues the leads the
+  earlier wind-down dropped instead of re-discovering them from scratch.
 - Feed a rich `strix-brief` (surface + confirm-first leads + auth section) so discovery is
-  already done and the budget goes to exploitation.
+  already done and the turns go to exploitation. Its `README.md` prints these commands.
 - Expect dedup to keep one finding per root cause: a low count is not necessarily low
   coverage. Read the run's per-item reporting ("tested-no-issue" vs "not-tested") rather
   than the finding count alone.
