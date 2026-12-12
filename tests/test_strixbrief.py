@@ -64,6 +64,21 @@ def test_missing_authorization_is_flagged(cfg, db):
     assert "fresh assessment" in res["instruction"]
 
 
+def test_focus_has_fixed_checklist_and_normalized_reporting(cfg, db):
+    t, cat, store = _target(cfg, db)
+    ins = sb.build(cfg, db, cat, store, t, mode="blackbox")["instruction"]
+    # fixed, ordered checklist so repeated runs cover the same ground
+    assert "Focus and method — cover the whole checklist" in ins
+    assert "Broken access control" in ins and "SSRF on every" in ins
+    # don't let a quick scan mode drop items
+    assert "fewer rounds per item, not" in ins
+    # report misses too, and in a comparable shape
+    assert "tested-no-issue /" in ins and "not-tested (say why)" in ins
+    assert "class / CWE" in ins and "root cause (endpoint + CWE)" in ins
+    # budget steer: trust the mapped surface, don't re-crawl
+    assert "Do NOT spend budget" in ins
+
+
 def test_greybox_adds_credentials_section_without_cookies(cfg, db):
     t, cat, store = _target(cfg, db)
     res = sb.build(cfg, db, cat, store, t, mode="greybox")

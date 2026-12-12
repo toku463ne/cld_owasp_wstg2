@@ -233,13 +233,62 @@ def _assessed_section(db, t, cat) -> list[str]:
     return lines, sorted(fails)
 
 
-def _focus_section(mode: str, fails: list[str]) -> list[str]:
-    lines = ["## Focus", ""]
+def _focus_section(mode: str, fails: list[str], surface_count: int = 0) -> list[str]:
+    # A fixed, enumerated checklist instead of a vague "work the Top 10": repeated runs
+    # (and Strix's quick/standard/deep scan modes) then cover the same ground, so results
+    # overlap and differ far less run to run. A "quick" scan mode does fewer rounds per
+    # item, not fewer items — work the whole list regardless.
+    surf = (f"all {surface_count} requests in `{SURFACE_FILE}`" if surface_count
+            else f"every request in `{SURFACE_FILE}`")
+    lines = [
+        "## Focus and method — cover the whole checklist, in this order",
+        "",
+        "Follow this order on every run so coverage does not depend on what you happen to",
+        "find first. Do not stop early: a faster scan mode means fewer rounds per item, not",
+        "fewer items.",
+        "",
+    ]
+    n = 1
     if fails:
-        lines.append("- Confirm and exploit the FAIL tests above with a working proof of concept.")
-    lines.append("- Otherwise work the OWASP Top 10 against the mapped surface: access control"
-                 " (IDOR, privilege escalation), injection (SQLi, command, SSTI), SSRF, XXE,"
-                 " authentication and session flaws, and business-logic abuse.")
+        lines.append(f"{n}. First confirm and exploit the FAIL tests listed above with a working"
+                     " proof of concept.")
+        n += 1
+    lines += [
+        f"{n}. Then iterate the mapped attack surface: for {surf}, attempt each applicable",
+        "   class below before moving to the next request — do not chase the first finding",
+        "   and skip the rest:",
+        "   - Broken access control: IDOR, horizontal/vertical privilege escalation on every",
+        "     id/owner/role-style parameter.",
+        "   - Injection: SQL, NoSQL, OS command, SSTI, LDAP on every reflected or stored input.",
+        "   - SSRF on every URL/host/redirect-taking parameter.",
+        "   - XXE / XML injection on every XML entry point.",
+        "   - Authentication & session: login, logout invalidation, token strength, fixation,",
+        "     MFA/CAPTCHA bypass, alternate login paths.",
+        "   - Business-logic abuse: value tampering, step skipping, replay, race conditions,",
+        "     usage-limit bypass.",
+        "   - Client-side: reflected/stored/DOM XSS, open redirect, CORS, postMessage, clickjacking.",
+        f"{n + 1}. Endpoints the crawl missed are still in scope — look for more, but only after",
+        "   the mapped surface above is covered.",
+        "",
+        "## Budget",
+        "",
+        "- Reconnaissance is already done and the surface is mapped. Do NOT spend budget",
+        "  re-crawling or re-discovering endpoints; spend the bulk of it on testing and PoCs.",
+        "",
+        "## Reporting — report every item, not only the hits",
+        "",
+        "- For each endpoint × class you attempt, record the outcome: finding / tested-no-issue /",
+        "  not-tested (say why). A later comparison can tell \"tested and clean\" from \"never",
+        "  tested\" only if you report both — a blank is ambiguous.",
+        "- Report each finding in this normalized shape so results are comparable across runs:",
+        "  - endpoint: METHOD /path",
+        "  - parameter: the input, if any",
+        "  - class / CWE: e.g. CWE-89 SQL injection",
+        "  - severity: a CVSS 3.1 vector and score (use the same vector for the same root cause)",
+        "  - proof of concept: a working, reproducible PoC",
+        "- Group findings by root cause (endpoint + CWE). Do not split one root cause into",
+        "  several findings because the response text or wording differs.",
+    ]
     if mode == "greybox":
         lines += [
             "",
@@ -293,7 +342,7 @@ def build(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Sto
             + _edge_section(store, t, cat, have)
             + _surface_section(len(surface))
             + assessed
-            + _focus_section(mode, fails)
+            + _focus_section(mode, fails, len(surface))
             + _rules_section())
     instruction = "\n".join(body).rstrip() + "\n"
 
