@@ -61,6 +61,7 @@ def test_brief_lists_login_endpoints_and_captcha_without_secrets(cfg, db):
     _add(store, t, "katana-crawl", "crawl",
          extra_file=("katana.txt",
                      "https://www.example.com/login/J-Talk?userID=x&PIN=y\n"
+                     "https://www.example.com/AuthorizedPointsList.aspx?lang=en\n"
                      "https://www.example.com/item?id=1\n"))
     # auth-pages stdout naming an anti-automation control (a generic word, not a secret)
     _add(store, t, "auth-pages", "login form uses google reCAPTCHA v2 on submit")
@@ -71,6 +72,8 @@ def test_brief_lists_login_endpoints_and_captcha_without_secrets(cfg, db):
     assert "recaptcha" in ins                                  # step-up indicator surfaced
     assert "embeds none by design" in ins                      # no creds/cookies carried
     assert "=x" not in ins and "=y" not in ins                 # parameter values dropped
+    # "auth" in "Authorized" must NOT be taken for a login endpoint
+    assert "AuthorizedPointsList" not in ins.split("## Already assessed")[0]
 
 
 def test_brief_surfaces_confirm_first_leads_trimmed(cfg, db):
@@ -81,6 +84,8 @@ def test_brief_surfaces_confirm_first_leads_trimmed(cfg, db):
          "    => SUSPECTED-leak: xslFile:quote [200] -> dotnet-stacktrace "
          "(at Secret.Internal.Path in d:\\build\\x.cs:line 42) [20 requests]\n"
          "clean: id:oversized [200]\n")
+    _add(store, t, "xss-reflected-tests",
+         "# confirm 3 REFLECTED-UNENCODED parameter(s)\nq: CONFIRMED-EXECUTED\n")
     _add(store, t, "reflection-check",
          "/login ?userID: REFLECTED-UNENCODED  script (in a '-string): raw ' <\n")
 
@@ -89,8 +94,11 @@ def test_brief_surfaces_confirm_first_leads_trimmed(cfg, db):
     assert "### error-handling-tests" in ins
     assert "SUSPECTED-leak: xslFile:quote [200] -> dotnet-stacktrace" in ins
     assert "/login ?userID: REFLECTED-UNENCODED" in ins
+    assert "q: CONFIRMED-EXECUTED" in ins
     # the response-body excerpt after '(' never leaves with the briefing
     assert "Secret.Internal.Path" not in ins and "x.cs:line 42" not in ins
+    # a probe's own '#' comment/header line is not surfaced as a lead
+    assert "# confirm 3 REFLECTED-UNENCODED" not in ins
 
 
 def test_duplicate_findings_collapse_in_the_briefing(cfg, db):

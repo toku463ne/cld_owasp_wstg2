@@ -51,7 +51,13 @@ tokens or captured response bodies):
   so a probe's response-body excerpt never leaves with the briefing; capped at MAX_LEADS.
 
 Tests in `tests/test_strixbrief.py` (login endpoints + reCAPTCHA surfaced without values;
-leads surfaced with the body excerpt dropped).
+leads surfaced with the body excerpt dropped). Refinement: the auth section uses a
+dedicated `_LOGIN_PATH_RE` so "auth" does not match "Authorized" in an unrelated path,
+leads are trimmed at a word boundary, and a probe's own `#` comment lines are not surfaced.
+
+Also documented why an autonomous Strix run reports only a handful of findings (budget/turn
+wind-down with discard, confirmed-only reporting, root-cause dedup, lead-driven fan-out) and
+how the briefing mitigates it: [`docs/strix-findings-limits.md`](strix-findings-limits.md).
 
 ### WSTG-INPV-05: inject recognises .NET System.Data filter-expression errors (owner request, 2026-12-12): delivered
 

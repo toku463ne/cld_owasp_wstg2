@@ -30,7 +30,6 @@ from . import ai_files
 from . import anonymize as anon
 from . import catalog as catmod
 from . import db as dbmod
-from . import entrypoints as ep
 from . import evidence as evmod
 from . import findings as fmod
 from . import inject
@@ -65,6 +64,11 @@ _LEAD_RE = re.compile(
     r"\b(SUSPECTED-[\w-]+|CONFIRMED-[\w-]+|REFLECTED-UNENCODED|HEADER-REFLECTED|NEW SIGNATURE|"
     r"TRUSTS a client source-IP|reflects-origin\+creds|null\+creds|reflects-origin|no-origin-check|"
     r"insecure-transport|handshake-no-auth|FRAMED|ACCEPTED)\b")
+
+# Login/auth paths for the authentication section. A dedicated regex (not the broad
+# entrypoints one) so "auth" does not match "Authorized" in an unrelated path: it needs a
+# login/logon/signin token, "sso"/"auth" as a whole word, or "authenticat".
+_LOGIN_PATH_RE = re.compile(r"(log[-_]?in|log[-_]?on|sign[-_]?in|authenticat|\bsso\b|\bauth\b)", re.I)
 
 # Parameter names and response markers that signal an anti-automation / step-up control on
 # the login flow. Generic words only (never a captured value), safe to name in the briefing.
@@ -282,7 +286,7 @@ def _auth_section(surface: list[str], store, t, cat) -> list[str]:
         path = parts[1].split("?", 1)[0] if len(parts) == 2 else ""
         if "?" in s:
             names.update(s.split("?", 1)[1].split("&"))
-        if ep.LOGIN_URL_RE.search(path) and not se.LOGOUT_PATH_RE.search(path):
+        if _LOGIN_PATH_RE.search(path) and not se.LOGOUT_PATH_RE.search(path):
             login.append(s)
     hints = {h for h in _AUTH_HINTS if any(h in n.lower() for n in names)}
     ap = _stdout(_version(store, t, cat, "auth-pages")).lower()
@@ -322,13 +326,16 @@ def _lead_lines(store, t, cat, have: dict) -> list[tuple[str, str]]:
         if not text:
             continue
         for raw in text.splitlines():
-            if not _LEAD_RE.search(raw):
-                continue
+            if raw.lstrip().startswith("#") or not _LEAD_RE.search(raw):
+                continue                                   # skip a probe's own comment/header line
             line = raw.strip().lstrip("-=> ").strip()
             cut = line.find("(")
             if cut > 0:
-                line = line[:cut].strip()
-            line = line if len(line) <= 160 else line[:157] + "..."
+                line = line[:cut].strip()                  # drop any response-body excerpt
+            if len(line) > 160:
+                clipped = line[:160]
+                sp = clipped.rfind(" ")
+                line = (clipped[:sp] if sp > 40 else clipped).rstrip() + "..."
             key = (eid, line)
             if line and key not in seen:
                 seen.add(key)
