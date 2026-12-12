@@ -54,6 +54,7 @@ wstg-clickjack = "wstg.clickjack:main"
 wstg-flash = "wstg.flash:main"
 wstg-expose = "wstg.expose:main"
 wstg-cookies = "wstg.cookiescan:main"
+wstg-xff = "wstg.xff:main"
 
 [build-system]
 requires = ["uv_build>=0.11.8,<0.12.0"]

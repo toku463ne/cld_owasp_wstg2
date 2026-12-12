@@ -26,6 +26,29 @@ evidence:
     files: [body.html]
     timeout: 60
 
+  - id: client-ip-trust
+    title: Client-supplied source-IP trust
+    target_type: fqdn
+    kind: auto
+    level: light
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-xff, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --har, "{ev:har-browse}",
+           "{pause_args}"]
+    pause_args: [--pause, "{pause}"]
+    est: 20
+    timeout: 300
+    load_note: One baseline GET plus one GET per client-IP header for each candidate path; documentation-range markers only.
+    description: >-
+      Whether the application trusts a client-supplied source-IP header. For each distinct
+      same-host URL from the crawl and capture (the root and IP-hinting endpoints such as
+      an xml_to_json/WebInfo view first) it sends a unique documentation-range marker
+      (203.0.113.0/24) in X-Forwarded-For, X-Real-IP and the RFC 7239 Forwarded header, one
+      at a time, and reports every endpoint that echoes the marker in the response body or a
+      header while the unforged baseline did not - proof the caller's source address is
+      attacker-controlled (so any IP-based login/allow-list/geo decision can be influenced).
+      GET only, no cookies needed, only this host contacted; whether a spoofed IP unlocks an
+      IP-gated resource stays a manual follow-up.
+
   - id: reflection-check
     title: Output-encoding check of reflected parameters
     target_type: fqdn

@@ -31,6 +31,29 @@ Last updated: 2026-12-07
 | S3 | Arjun: hidden-parameter discovery as automatic evidence | **Done** (to be checked on Kali with the real arjun) | `arjunrun.py` (`wstg-arjun`), evidence `hidden-params`, probes take `--arjun` |
 | S4 | Interactsh (plan A, HTTP only) on the Kali host | **Next** (waits for the owner's proxy/DNS/cert) | |
 
+### WSTG-INPV-01 / INPV-17: reflect probes POST-discovered parameters, and a client-IP trust probe (owner request, 2026-12-12): delivered
+
+Two more gaps found by cross-checking a Strix run.
+
+1. **Reflected parameter seen only in a POST body (WSTG-INPV-01).** `loginHashCode`, reflected
+   unescaped into an inline script on `Manager.aspx`, was missed: `wstg-reflect` built its
+   candidates only from crawl GET URLs, and that parameter appears only in POST bodies in the
+   capture. The same value reflects identically whether it arrives by GET or POST, so
+   `reflect.candidates()` now also harvests parameter names from POST form/JSON bodies in the
+   HAR (`_post_pairs`) and probes them with a **read-only GET** (never replaying the
+   state-changing POST). `src/wstg/reflect.py`; tests in `tests/test_reflect.py` (a POST-body
+   `loginHashCode` is probed via GET and flagged REFLECTED-UNENCODED in a script string).
+
+2. **Client-supplied source-IP header trusted (WSTG-INPV-17).** The app echoed
+   `X-Forwarded-For` into its WebInfo `IP` field and the login `ip` argument; no probe tested
+   it (`wstg-host` covers Host-family headers only). New tool `src/wstg/xff.py` (`wstg-xff`)
+   sends a unique documentation-range marker (203.0.113.0/24) in `X-Forwarded-For`,
+   `X-Real-IP` and the RFC 7239 `Forwarded` header, one at a time, across the crawl/capture
+   URLs (IP-hinting endpoints first) and reports any endpoint that echoes the marker while the
+   unforged baseline did not. GET only, no cookies, marker IPs never real, marker value never
+   printed. Evidence `client-ip-trust` (auto, light) wired into WSTG-INPV-17 as an auto-run
+   step and the AI judge, reported as a `forgeable-request` finding; tests in `tests/test_xff.py`.
+
 ### WSTG-SESS-06: logout check replays each authenticated view, not one per path (owner request, 2026-12-12): delivered
 
 False negative found by cross-checking a Strix run: the tool judged "logout invalidates the

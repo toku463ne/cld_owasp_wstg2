@@ -120,6 +120,9 @@ tools:
   - name: wstg-cookies
     install: none
     note: this project's console script (uv sync installs it); session-cookie attribute scan - GETs the distinct discovered paths without cookies and judges Secure/HttpOnly/SameSite per session cookie (WSTG-SESS-02)
+  - name: wstg-xff
+    install: none
+    note: this project's console script (uv sync installs it); client-IP trust probe - sends a documentation-range marker in X-Forwarded-For/X-Real-IP/Forwarded and reports endpoints that echo it, i.e. trust a client-supplied source IP (WSTG-INPV-17)
   - name: wstg-cryp
     install: none
     note: this project's console script (uv sync installs it); CBC padding-oracle probe (WSTG-CRYP-02)

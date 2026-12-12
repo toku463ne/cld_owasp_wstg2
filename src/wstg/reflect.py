@@ -38,6 +38,7 @@ answer.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import secrets
@@ -223,12 +224,35 @@ def url_scheme_sink(body: str, word: str) -> str:
     return ""
 
 
+def _post_pairs(req: dict) -> list[tuple[str, str]]:
+    """[(name, value)] of a POST request's body: form parameters, else the top-level keys
+    of a JSON body. Values are kept so a probe can leave the other fields at their recorded
+    value; nested JSON values are flattened to a string."""
+    post = req.get("postData") or {}
+    params = post.get("params") or []
+    if params:
+        return [(p.get("name", ""), str(p.get("value", ""))) for p in params if p.get("name")]
+    if "json" in (post.get("mimeType") or "").lower() or (post.get("text") or "").lstrip()[:1] in "{[":
+        try:
+            body = json.loads(post.get("text") or "")
+        except ValueError:
+            return []
+        if isinstance(body, dict):
+            return [(k, v if isinstance(v, str) else json.dumps(v)) for k, v in body.items() if k]
+    return []
+
+
 def candidates(base: str, katana: Path | None, har: Path | None) -> tuple[list[tuple[str, list]], list]:
     """([(path, [(name, value)...])] with a query, deduplicated by path template and
-    parameter names), and the HAR storage states."""
+    parameter names), and the HAR storage states. Parameters seen only in a POST body (or a
+    JSON body) in the capture are added as candidates too and probed with GET: a value
+    reflected into the page (for example loginHashCode into an inline script) is reflected
+    the same way whether it arrives by GET or POST, so testing it with a read-only GET finds
+    the defect without replaying - and possibly repeating - a state-changing POST."""
     sp = urlsplit(base)
     host = (sp.hostname or "").lower()
     urls = []
+    post_cands: list[tuple[str, list]] = []
     kat = (katana / "katana.txt") if katana else None
     if kat and kat.is_file():
         urls += [ln.split()[0] for ln in kat.read_text(errors="replace").splitlines() if "://" in ln]
@@ -240,8 +264,15 @@ def candidates(base: str, katana: Path | None, har: Path | None) -> tuple[list[t
                 continue
             for e in harmod._load(f) or []:
                 req = e.get("request") or {}
-                if str(req.get("method", "")).upper() == "GET":
-                    urls.append(str(req.get("url", "")))
+                method = str(req.get("method", "")).upper()
+                url = str(req.get("url", ""))
+                if method == "GET":
+                    urls.append(url)
+                elif method == "POST":
+                    pairs = _post_pairs(req)
+                    p = urlsplit(url)
+                    if pairs and (p.hostname or "").lower() == host:
+                        post_cands.append((p.path or "/", pairs))
     if har:
         states = ep.read_har(ep.Inventory(base.rstrip("/") + "/"), har)
     seen, out = set(), []
@@ -259,6 +290,14 @@ def candidates(base: str, katana: Path | None, har: Path | None) -> tuple[list[t
         if ep.STATE_PATH_RE.search(p.path) or se.LOGOUT_PATH_RE.search(p.path):
             continue
         out.append((p.path or "/", pairs))
+    for path, pairs in post_cands:
+        if harmod._STATIC_RE.search(path) or ep.STATE_PATH_RE.search(path) or se.LOGOUT_PATH_RE.search(path):
+            continue
+        key = (harmod._template(path), tuple(sorted(n for n, _ in pairs)))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append((path, pairs))
     return out, states
 
 
@@ -293,8 +332,9 @@ def run(args) -> int:
     cands, states = candidates(base, Path(args.katana) if args.katana else None,
                                Path(args.har) if args.har else None)
     cookie, role = _cookie_for(states, sp.scheme, host)
-    print(f"# output-encoding check of reflected GET parameters on {host}; a harmless marker "
-          "(a random word followed by < \" ' >), no attack payload; GET only, only this host contacted")
+    print(f"# output-encoding check of reflected parameters on {host}; a harmless marker "
+          "(a random word followed by < \" ' >), no attack payload; GET only (parameters seen "
+          "only in a POST body are probed with GET too), only this host contacted")
     print(f"# cookies: {'logged-in session ' + role + ' (from har-browse)' if cookie else 'none (anonymous)'}")
     probes = probes_of(cands)
     over = max(0, len(probes) - args.max)
@@ -302,7 +342,7 @@ def run(args) -> int:
     print(f"# {len(cands)} URL(s) with a query, {len(probes)} parameter(s) checked"
           + (f", {over} over the limit of {args.max} (not sent)" if over else ""))
     if not probes:
-        print("\n(no GET parameter found: collect katana-crawl, or capture har-browse while using search and filters)")
+        print("\n(no parameter found: collect katana-crawl, or capture har-browse while using search and filters)")
         return 0
     sent = answered = 0
     unencoded, encoded, absent, in_header, url_sinks = [], [], [], [], []

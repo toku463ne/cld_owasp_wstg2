@@ -34,6 +34,10 @@ class App(BaseHTTPRequestHandler):
             body = f"<script>var s = '{v}';</script>"
         elif u.path == "/api":
             body, ctype = json.dumps({"q": v}, ensure_ascii=False).replace("\\\"", '"'), "application/json"
+        elif u.path == "/manager":
+            # Reflects a parameter usually sent in a POST body into an inline script, the
+            # same whether it arrives by GET or POST (like loginHashCode on Manager.aspx).
+            body = f"<script>var loginHashCode = '{q.get('loginHashCode', '')}';</script>"
         else:
             body = "<p>static</p>"
         b = body.encode()
@@ -77,7 +81,30 @@ def test_marker_check_tells_unencoded_from_encoded(tmp_path, app, capsys):
 
 def test_no_parameter_found(tmp_path, app, capsys):
     assert reflect.main(["--base", app + "/"]) == 0
-    assert "no GET parameter found" in capsys.readouterr().out
+    assert "no parameter found" in capsys.readouterr().out
+
+
+def test_post_body_parameter_is_probed_with_get(tmp_path, app, capsys):
+    # A parameter seen only in a POST body (loginHashCode) is not in any crawl GET URL, but
+    # the endpoint reflects it on GET too. It must be probed (read-only GET), not skipped.
+    har = tmp_path / "har"
+    (har / "items").mkdir(parents=True)
+    entries = [
+        {"request": {"method": "POST", "url": f"{app}/manager",
+                     "headers": [], "cookies": [],
+                     "postData": {"mimeType": "application/x-www-form-urlencoded",
+                                  "params": [{"name": "loginHashCode", "value": "D.77u-abc"},
+                                             {"name": "spcNumber", "value": "754445"}]}},
+         "response": {"status": 200, "headers": [], "content": {"text": ""}}},
+    ]
+    (har / "items" / "001-user-20260101-0000.har").write_text(
+        json.dumps({"log": {"entries": entries}}))
+    assert reflect.main(["--base", app + "/", "--har", str(har)]) == 0
+    out = capsys.readouterr().out
+    assert "/manager ?loginHashCode: REFLECTED-UNENCODED" in out
+    assert "script (in a '-string): raw ' <" in out
+    # it was sent as a GET (read-only), never as a POST that could change state
+    assert any(p.startswith("/manager?") and "loginHashCode=wstg" in p for p in App.seen)
 
 
 @pytest.mark.parametrize("body,ctx,raw", [
