@@ -101,6 +101,20 @@ def test_brief_surfaces_confirm_first_leads_trimmed(cfg, db):
     assert "# confirm 3 REFLECTED-UNENCODED" not in ins
 
 
+def test_prefix_duplicate_leads_are_collapsed(cfg, db):
+    # a probe that printed one entry whole and another cut short at the same resource:
+    # the short line is a prefix of the full one and must not appear as its own lead.
+    t, cat, store = _target(cfg, db)
+    _add(store, t, "resource-manipulation-tests",
+         "SUSPECTED-resource-manipulation: loaded attacker resource: https://www.example.com/a/Manager.aspx\n"
+         "SUSPECTED-resource-manipulation: loaded attacker resource: https://www.example.com/a/Ma\n")
+    leads = sb._lead_lines(store, t, cat, {"resource-manipulation-tests": {}})
+    kept = [line for _, line in leads]
+    assert any(line.endswith("Manager.aspx") for line in kept)
+    assert not any(line.endswith("/a/Ma") for line in kept)   # prefix-only line dropped
+    assert len(kept) == 1
+
+
 def test_duplicate_findings_collapse_in_the_briefing(cfg, db):
     t, cat, store = _target(cfg, db)
     # a kinded finding and a kind-less duplicate (same title) left in the store from before

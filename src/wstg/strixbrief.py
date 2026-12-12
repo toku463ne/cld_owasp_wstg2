@@ -319,7 +319,7 @@ def _lead_lines(store, t, cat, have: dict) -> list[tuple[str, str]]:
     """[(evidence_id, trimmed lead line)] from the stdout of every collected probe, for the
     selected tag. The body excerpt after the first '(' is dropped so captured response text
     never leaves with the briefing."""
-    out: list[tuple[str, str]] = []
+    raw_leads: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
     for eid in sorted(have):
         text = _stdout(_version(store, t, cat, eid))
@@ -339,10 +339,15 @@ def _lead_lines(store, t, cat, have: dict) -> list[tuple[str, str]]:
             key = (eid, line)
             if line and key not in seen:
                 seen.add(key)
-                out.append(key)
-            if len(out) >= MAX_LEADS:
-                return out
-    return out
+                raw_leads.append(key)
+    # Drop a lead that is only a prefix of a longer lead from the same probe (a probe
+    # printing one entry whole and another cut short at the same resource, say).
+    by_eid: dict[str, list[str]] = {}
+    for eid, line in raw_leads:
+        by_eid.setdefault(eid, []).append(line)
+    redundant = {(eid, a) for eid, lines in by_eid.items()
+                 for a in lines if any(b != a and b.startswith(a) for b in lines)}
+    return [key for key in raw_leads if key not in redundant][:MAX_LEADS]
 
 
 def _leads_section(store, t, cat, have: dict) -> list[str]:

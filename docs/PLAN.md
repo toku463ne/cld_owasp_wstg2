@@ -53,7 +53,8 @@ tokens or captured response bodies):
 Tests in `tests/test_strixbrief.py` (login endpoints + reCAPTCHA surfaced without values;
 leads surfaced with the body excerpt dropped). Refinement: the auth section uses a
 dedicated `_LOGIN_PATH_RE` so "auth" does not match "Authorized" in an unrelated path,
-leads are trimmed at a word boundary, and a probe's own `#` comment lines are not surfaced.
+leads are trimmed at a word boundary, a probe's own `#` comment lines are not surfaced, and
+a lead that is only a prefix of a longer lead from the same probe is dropped.
 
 Also documented why an autonomous Strix run reports only a handful of findings (budget/turn
 wind-down with discard, confirmed-only reporting, root-cause dedup, lead-driven fan-out) and
