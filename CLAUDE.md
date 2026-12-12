@@ -109,6 +109,7 @@ Implementation plan and milestones: [`docs/PLAN.md`](docs/PLAN.md).
 - Keep steps small; write a short plan before larger changes.
 - When adding a dependency, prefer the standard library or small, common packages; record the choice.
 - Keep the **Commands** section below up to date as the project takes shape.
+- **Testing: run only the tests the change affects, including before a commit** — use `uv run scripts/test-changed.py` (own tests, importers, route tests of a changed page; a core file still pulls in the whole suite). Do not run the full `uv run pytest -q` every time. Run the full suite only when the change is broad or touches a core file, when `test-changed.py` cannot scope it, or when explicitly asked.
 - **Update `docs/PLAN.md` whenever progress is made**: the Progress table (status, commit), what was delivered, and open items carried forward. Commit it together with the work it describes.
 
 ## Commands
@@ -201,7 +202,7 @@ uv run wstg nuclei-run TARGET --agree [--run]  # run the approved plan in docker
 uv run wstg nuclei-import TARGET FILE     # JSONL export of a Nuclei run made by hand -> nuclei-report
 uv run wstg backup [--dest DIR] [--keep 14]
 
-uv run pytest -q                          # tests (temporary directories only); the whole suite, before a commit
+uv run pytest -q                          # tests (temporary directories only); the whole suite - only for a broad/core change or when asked (see How to work)
 uv run scripts/test-changed.py [--since REF] [--slow] [--list] [-- PYTEST ARGS]
                                           # while developing: only the tests the change can affect (own tests, importers - not through web.py/cli.py -, route tests of a changed page; core files = whole suite); `slow` tests left out unless --slow
 ```
