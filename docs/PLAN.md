@@ -1452,6 +1452,21 @@ held a `https://[` fragment that `urlsplit` refuses. `cloudstore.parse` now trea
 no valid URL as not a storage URL (and the skipped-host message no longer parses it). Test:
 `tests/test_cloud_find.py::test_find_skips_malformed_urls`.
 
+### Duplicate findings: kind-less guard + finding-dups cleanup (owner request, 2026-12-12): delivered
+A finding with a kind is unique by (kind, subject); a kind-less finding was not checked, so the
+same issue proposed again without a kind — or the same title proposed under a different WSTG test,
+which `ai_review.match_finding` only dedupes within one test — was created twice (seen as duplicate
+rows in a Strix briefing's finding list). `findings._check_key` now also refuses a kind-less finding
+whose normalized title (`normalize_title`) matches another finding of the target (`find_by_title`),
+raising `FindingError(existing=id)` that the AI import and the web form already handle. To clean up
+the duplicates that already exist, added `findings.delete` (audited, finding_tags cascade),
+`duplicate_groups` (findings sharing a title, kinded first then oldest) and `remove_duplicates`
+(keeps one per title — the kinded one if there is exactly one, else the oldest — deletes the
+kind-less copies, merging their tags onto the keeper first; a group with two or more kinded findings
+is left for a human). CLI `wstg finding-dups TARGET [--remove] [--dry-run]` lists the groups and does
+the removal. No web delete button (CLI only, by owner choice). Tests: `tests/test_finding_dups.py`
+(delete, groups, remove, tag merge, CLI) and the updated kind-less case in `tests/test_finding_keys.py`.
+
 ### Open items carried forward
 - Tags (T1): a Tools-tab probe that is still running when the tag is switched stores its result under the new tag (only collection jobs block the switch); stop running probes before switching. A tag cannot be renamed or deleted yet. The Tools-tab pages show the last run of a probe whatever tag it ran under.
 - Compare (T3/cross-target): across two targets the findings are matched by kind+subject (or title); a finding with no kind on one side and a kind on the other will not match. The step-verdict and status computation uses the catalogue's step count; both targets must be the same type. The amount measure is generic (lines, files, result words); a per-tool count (URLs of a crawl, open ports, ffuf hits) can be added where the generic one is not telling enough. The comparison is per target: an FQDN target does not include its domain target's evidence (compare the domain target, which has its own tags). The AI model is known only for `wstg ai-run`; for uploaded answers the warning asks the tester to check. Answers written by ai-run before this change have no model recorded.

@@ -35,7 +35,7 @@ def register(app: Flask, db: dbmod.Database, cat: catmod.Catalog) -> None:
 
     def fail(e: fmod.FindingError, t) -> None:
         if e.existing is not None:
-            flash(f"Not saved: finding {e.existing} already covers this kind and subject. Open it with the link below "
+            flash(f"Not saved: finding {e.existing} already covers this issue. Open it with the link below "
                   "and add to it instead.")
             g.duplicate = url_for("finding_page", name=t.name, fid=e.existing)
         else:

@@ -593,6 +593,49 @@ def cmd_ai_import(args) -> int:
     return 1 if any(x["status"] == "error" for x in results) else 0
 
 
+def _fmt_finding(f: dict) -> str:
+    sev = f["cvss"]["severity"] if f.get("cvss") else "unrated"
+    key = f" [{f['kind']}: {f['subject']}]" if f.get("kind") else " [no kind]"
+    return f"#{f['id']} ({sev}, {f['status']}){key} {f['title']}"
+
+
+def cmd_finding_dups(args) -> int:
+    """List findings that share a title, and optionally delete the kind-less copies."""
+    from . import findings as fmod
+    from . import targets as tmod
+    r = _runner(_cfg())
+    t = _target(r, args.target)
+    groups = fmod.duplicate_groups(r.db, t)
+    if not groups:
+        print(f"{t.name}: no duplicate findings (none share a title)")
+        return 0
+    print(f"{t.name}: {len(groups)} group(s) of findings sharing a title")
+    for g in groups:
+        print("")
+        for f in g:
+            print(f"  {_fmt_finding(f)}")
+    if not args.remove:
+        print("\nre-run with --remove to delete the kind-less copies (keeps one per title; "
+              "never deletes a finding that has a kind)")
+        return 0
+    try:
+        res = fmod.remove_duplicates(r.db, t, args.actor, dry_run=args.dry_run)
+    except (fmod.FindingError, tmod.TargetError) as e:
+        raise config.ConfigError(str(e)) from None
+    print("")
+    for f in res["kept"]:
+        print(f"  kept     {_fmt_finding(f)}")
+    for f in res["deleted"]:
+        print(f"  {'would delete' if args.dry_run else 'deleted'} {_fmt_finding(f)}")
+    for g in res["manual"]:
+        print(f"  manual   {len(g)} findings share a title but each has a kind (distinct issues) "
+              f"- resolve by hand: {', '.join('#' + str(f['id']) for f in g)}")
+    verb = "would be deleted" if args.dry_run else "deleted"
+    print(f"\n{len(res['deleted'])} finding(s) {verb}, {len(res['kept'])} kept, "
+          f"{len(res['manual'])} group(s) left for a human")
+    return 0
+
+
 
 # ---- ZAP plan ------------------------------------------------------------------
 
@@ -1204,6 +1247,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--actor", default="cli", help="recorded as ai:<actor> (default: cli)")
     s.add_argument("--tag", help="select this tag of the target first (its evidence, verdicts and _ai folder)")
     s.set_defaults(func=cmd_ai_import)
+
+    s = sub.add_parser("finding-dups", help="list findings that share a title, and optionally delete "
+                       "the kind-less copies (one issue created twice, e.g. proposed under two WSTG tests)")
+    s.add_argument("target")
+    s.add_argument("--remove", action="store_true", help="delete the kind-less copies, keeping one per "
+                   "title; never deletes a finding that has a kind")
+    s.add_argument("--dry-run", action="store_true", help="with --remove, show what would be deleted "
+                   "without changing anything")
+    s.add_argument("--actor", default="cli")
+    s.set_defaults(func=cmd_finding_dups)
 
     s = sub.add_parser("zap-gen", help="build a ZAP Automation Framework plan from the evidence (a proposal: "
                        "printed whole, or as the change from the approved plan; approved before it can be used)")

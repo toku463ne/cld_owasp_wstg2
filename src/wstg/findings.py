@@ -31,6 +31,11 @@ def normalize_subject(subject: str) -> str:
     return s.rstrip("/.").strip() if len(s) > 1 else s
 
 
+def normalize_title(title: str) -> str:
+    """Lower case, single spaces: the key the kind-less duplicate guard compares on."""
+    return " ".join((title or "").split()).lower()
+
+
 def find_by_key(db: dbmod.Database, target: tmod.Target, kind: str, subject: str,
                 exclude: int | None = None) -> int | None:
     if not kind:
@@ -38,6 +43,22 @@ def find_by_key(db: dbmod.Database, target: tmod.Target, kind: str, subject: str
     row = db.one("SELECT id FROM findings WHERE target_id = ? AND kind = ? AND subject = ? AND id != ?",
                  (target.id, kind, normalize_subject(subject), exclude or 0))
     return row["id"] if row else None
+
+
+def find_by_title(db: dbmod.Database, target: tmod.Target, title: str,
+                  exclude: int | None = None) -> int | None:
+    """Another finding of the target with the same normalized title. Used only for a
+    kind-less finding: a kinded finding is already unique by (kind, subject), so the same
+    issue proposed again without a kind (or under a different WSTG test) would otherwise
+    escape the duplicate check and be created twice."""
+    nt = normalize_title(title)
+    if not nt:
+        return None
+    for r in db.query("SELECT id, title FROM findings WHERE target_id = ? AND id != ? ORDER BY id",
+                      (target.id, exclude or 0)):
+        if normalize_title(r["title"]) == nt:
+            return r["id"]
+    return None
 
 
 def _decorate(row: dict | None) -> dict | None:
@@ -126,6 +147,8 @@ def _clean(data: dict, kinds=None) -> dict:
 def _check_key(db, target, f: dict, exclude: int | None = None) -> None:
     if (other := find_by_key(db, target, f["kind"], f["subject"], exclude)) is not None:
         raise FindingError(f"finding {other} already covers {f['kind']}: {f['subject']}", existing=other)
+    if not f["kind"] and (other := find_by_title(db, target, f["title"], exclude)) is not None:
+        raise FindingError(f"finding {other} already has the title {f['title']!r}", existing=other)
 
 
 def create(db: dbmod.Database, target: tmod.Target, test_id: str, data: dict, actor: str,
@@ -178,6 +201,65 @@ def update(db: dbmod.Database, target: tmod.Target, finding_id: int, data: dict,
              f["cvss_rationale"], now, actor, closed_at, f["kind"], f["subject"], finding_id, target.id))
         db.audit(conn, actor, "finding.update", target=target.name, finding=finding_id, fields=changed,
                  before={k: old[k] for k in changed})
+
+
+def delete(db: dbmod.Database, target: tmod.Target, finding_id: int, actor: str) -> dict:
+    """Delete a finding (and, by ON DELETE CASCADE, its tag records). Returns the row that
+    was deleted. Raises FindingError when there is no such finding."""
+    old = get(db, target, finding_id)
+    if not old:
+        raise FindingError("no such finding")
+    with db.tx() as conn:
+        conn.execute("DELETE FROM findings WHERE id = ? AND target_id = ?", (finding_id, target.id))
+        db.audit(conn, actor, "finding.delete", target=target.name, finding=finding_id,
+                 before={"title": old["title"], "kind": old["kind"], "subject": old["subject"],
+                         "status": old["status"]})
+    return old
+
+
+def duplicate_groups(db: dbmod.Database, target: tmod.Target) -> list[list[dict]]:
+    """Findings of the target that share a normalized title, grouped (only groups of two or
+    more). Order inside a group: a finding with a kind first, then oldest id first - the
+    first is the natural one to keep. (A finding with a kind is already unique by
+    (kind, subject); duplicates arise from kind-less findings, including the same issue
+    proposed again under a different WSTG test.)"""
+    by_title: dict[str, list[dict]] = {}
+    for r in list_for(db, target):
+        by_title.setdefault(normalize_title(r["title"]), []).append(r)
+    groups = []
+    for g in by_title.values():
+        if len(g) > 1:
+            groups.append(sorted(g, key=lambda r: (r["kind"] == "", r["id"])))
+    groups.sort(key=lambda g: g[0]["id"])
+    return groups
+
+
+def remove_duplicates(db: dbmod.Database, target: tmod.Target, actor: str,
+                      dry_run: bool = False) -> dict:
+    """Resolve the duplicate groups by deleting the kind-less copies, keeping one finding
+    per title. The keeper is the finding with a kind if there is exactly one, otherwise the
+    oldest. A kinded finding is never deleted; a group with two or more kinded findings
+    (distinct issues that happen to share a title) is left for a human and reported under
+    "manual". Each deleted finding's tag records are merged onto the keeper first, so which
+    conditions the issue was reproduced under is not lost. dry_run reports without writing."""
+    out: dict[str, list] = {"deleted": [], "kept": [], "manual": []}
+    tagnames = tags_of(db, target)
+    for g in duplicate_groups(db, target):
+        kinded = [r for r in g if r["kind"]]
+        if len(kinded) > 1:
+            out["manual"].append(g)
+            continue
+        keeper = kinded[0] if kinded else g[0]
+        out["kept"].append(keeper)
+        for r in g:
+            if r["id"] == keeper["id"] or r["kind"]:
+                continue
+            if not dry_run:
+                for name in tagnames.get(r["id"], []):
+                    set_tag(db, target, keeper["id"], name, True, actor)
+                delete(db, target, r["id"], actor)
+            out["deleted"].append(r)
+    return out
 
 
 def get(db: dbmod.Database, target: tmod.Target, finding_id: int) -> dict | None:

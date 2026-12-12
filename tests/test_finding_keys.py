@@ -39,9 +39,13 @@ def test_one_finding_per_kind_and_subject_across_tests(db, env):
         fmod.create(db, t, "WSTG-INFO-02", {"title": "x", "kind": "nope", "subject": "y"}, "admin", kinds=cat.finding_kinds)
     with pytest.raises(fmod.FindingError, match="needs a subject"):
         fmod.create(db, t, "WSTG-INFO-02", {"title": "x", "kind": "version-disclosure"}, "admin")
-    # no kind: any number of findings (checked by title in AI imports only)
-    fmod.create(db, t, "WSTG-INFO-02", {"title": "x", "kind": "other", "subject": "ignored"}, "admin")
-    fmod.create(db, t, "WSTG-INFO-02", {"title": "x"}, "admin")
+    # no kind: still one per title, so the same issue proposed again without a kind (even
+    # under a different test) is refused, pointing at the finding that already has the title
+    x = fmod.create(db, t, "WSTG-INFO-02", {"title": "x", "kind": "other", "subject": "ignored"}, "admin")
+    with pytest.raises(fmod.FindingError, match="already has the title") as ei:
+        fmod.create(db, t, "WSTG-INFO-08", {"title": " X ", "kind": "other"}, "admin")
+    assert ei.value.existing == x
+    fmod.create(db, t, "WSTG-INFO-02", {"title": "y"}, "admin")   # a different title is fine
 
 
 def answer(findings, test="WSTG-INFO-02"):
