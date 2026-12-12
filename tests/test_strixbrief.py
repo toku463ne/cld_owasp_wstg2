@@ -180,6 +180,23 @@ def test_write_brief_writes_files(cfg, db):
     assert "--instruction-file" in (res["dir"] / sb.README_FILE).read_text()
 
 
+def test_readme_guides_adding_a_login_by_hand(cfg, db):
+    t, cat, store = _target(cfg, db)
+    res = sb.write_brief(cfg, db, cat, store, t)
+    readme = (res["dir"] / sb.README_FILE).read_text()
+    assert "## Adding a login by hand" in readme
+    assert "- Login page:" in readme and "- Username: <test user>" in readme
+    assert "- Password: <test password>" in readme
+    assert f"~/strix-private/{t.name}-instruction.md" in readme   # private copy, not the regenerated file
+    assert "full URL" not in readme                                 # anonymize-only note
+    ins = (res["dir"] / sb.INSTRUCTION_FILE).read_text()
+    assert "<test password>" not in ins                            # the briefing itself stays credential-free
+
+    res = sb.write_brief(cfg, db, cat, store, t, anonymize=True)
+    readme = (res["dir"] / sb.README_FILE).read_text()
+    assert "- Login page: /login" in readme and "full URL" in readme
+
+
 def test_anonymize_replaces_domain_and_writes_map(cfg, db):
     t, cat, store = _target(cfg, db)
     _add(store, t, "katana-crawl", "crawl",

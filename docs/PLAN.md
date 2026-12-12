@@ -1601,6 +1601,17 @@ it stays read-only (the permanent removal is `finding-dups`). Tests: `tests/test
 (delete, groups, remove, tag merge, CLI), `tests/test_strixbrief.py` (duplicates collapse) and the
 updated kind-less case in `tests/test_finding_keys.py`.
 
+Strix briefing, login added by hand: the `README.md` written by `wstg strix-brief` now has an
+"Adding a login by hand" section (`strixbrief._login_guide`): make a private 0600 copy of
+`instruction.md` outside `_ai/strix/` (strix-brief rewrites that folder), append a
+`## Test account` block (login page, username, password, rules: keep the session, do not change or
+lock out the account), and run Strix with `--instruction-file` on that copy (Strix takes
+`--instruction` or `--instruction-file`, not both). It warns that the values go to Strix's LLM, are
+not touched by `--scrub`/`--anonymize` (an anonymized brief gets the login page as a path only), and
+that CAPTCHA/MFA usually defeats an automated login. The Authentication and greybox Credentials
+sections of the briefing point to it instead of the old `--instruction "creds: user:pass"` hint.
+The tool itself never takes or writes credentials. Test: `tests/test_strixbrief.py`.
+
 ### Open items carried forward
 - Tags (T1): a Tools-tab probe that is still running when the tag is switched stores its result under the new tag (only collection jobs block the switch); stop running probes before switching. A tag cannot be renamed or deleted yet. The Tools-tab pages show the last run of a probe whatever tag it ran under.
 - Compare (T3/cross-target): across two targets the findings are matched by kind+subject (or title); a finding with no kind on one side and a kind on the other will not match. The step-verdict and status computation uses the catalogue's step count; both targets must be the same type. The amount measure is generic (lines, files, result words); a per-tool count (URLs of a crawl, open ports, ffuf hits) can be added where the generic one is not telling enough. The comparison is per target: an FQDN target does not include its domain target's evidence (compare the domain target, which has its own tags). The AI model is known only for `wstg ai-run`; for uploaded answers the warning asks the tester to check. Answers written by ai-run before this change have no model recorded.

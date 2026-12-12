@@ -309,8 +309,8 @@ def _auth_section(surface: list[str], store, t, cat) -> list[str]:
                      f"{', '.join(sorted(hints))}. Expect CAPTCHA/MFA on the login flow; a warm, "
                      "human-assisted session may be needed before automated login succeeds.")
         lines.append("")
-    lines.append("- Supply test credentials to Strix yourself (append them below, or pass "
-                 "`--instruction \"creds: user:pass\"`); this briefing embeds none by design.")
+    lines.append("- Supply the login page and test credentials to Strix yourself (see README.md, "
+                 "\"Adding a login by hand\"); this briefing embeds none by design.")
     lines.append("")
     return lines
 
@@ -438,8 +438,8 @@ def _focus_section(mode: str, fails: list[str], surface_count: int = 0) -> list[
             "",
             "## Credentials",
             "",
-            "- Authenticated (grey-box) testing was requested. Provide the test credentials to",
-            "  Strix yourself (append them here, or pass `--instruction \"creds: user:pass\"`).",
+            "- Authenticated (grey-box) testing was requested. Provide the login page and test",
+            "  credentials to Strix yourself (see README.md, \"Adding a login by hand\").",
             "- This briefing does NOT embed live session cookies or tokens by design.",
         ]
     lines.append("")
@@ -507,6 +507,55 @@ def folder(cfg: Config, t: tmod.Target) -> Path:
     return ai_files.folder(cfg, t) / FOLDER
 
 
+def _login_guide(t: tmod.Target, stats: dict, anonymized: bool) -> str:
+    """README section: how the tester adds a login page, user and password by hand,
+    without them ever being written by this tool."""
+    base = stats.get("base_url") or "https://<in-scope base URL>"
+    login = "/login" if anonymized else f"{base.rstrip('/')}/login"
+    where = (
+        "- The briefing is anonymized but the lines you add are not: write the login page\n"
+        "  as a path (`/login`), not a full URL, so no real host name is added.\n"
+        if anonymized else "")
+    return (
+        "## Adding a login by hand (authenticated testing)\n\n"
+        "The briefing never contains credentials. To let Strix log in, give it the login\n"
+        "page, user and password yourself. Strix takes either `--instruction` or\n"
+        "`--instruction-file`, not both, so put them in a private copy of the briefing:\n\n"
+        "```bash\n"
+        f"mkdir -p ~/strix-private && chmod 700 ~/strix-private\n"
+        f"install -m 600 ./{INSTRUCTION_FILE} ~/strix-private/{t.name}-instruction.md\n"
+        f"${{EDITOR:-vi}} ~/strix-private/{t.name}-instruction.md   # append the section below\n"
+        "```\n\n"
+        "Section to append (replace the values):\n\n"
+        "```markdown\n"
+        "## Test account (supplied by the tester)\n\n"
+        f"- Login page: {login}\n"
+        "- Username: <test user>\n"
+        "- Password: <test password>\n"
+        "- Log in through the login page above and keep that session for the\n"
+        "  authenticated tests. If the login fails, report it and continue unauthenticated.\n"
+        "- Use only this account. Do not change its password, e-mail or MFA settings,\n"
+        "  do not delete it, and stop retrying before it can be locked out.\n"
+        "```\n\n"
+        "Add a second `## Test account` block (e.g. a low-privilege and an admin user) for\n"
+        "access-control tests between roles. Then run with the private copy:\n\n"
+        "```bash\n"
+        f"strix --target {base} \\\n"
+        f"      --instruction-file ~/strix-private/{t.name}-instruction.md \\\n"
+        f"      --workspace-file ./{SURFACE_FILE}\n"
+        "```\n\n"
+        "- Do not edit `instruction.md` in this folder: `wstg strix-brief` rewrites it.\n"
+        "- The credentials go to Strix's LLM provider (STRIX_LLM). Use a dedicated test\n"
+        "  account, never a real person's, and change its password after the run.\n"
+        + where +
+        "- `--scrub` / `--anonymize` do not touch the lines you add by hand.\n"
+        "- A login with CAPTCHA or MFA usually defeats an automated login (see the\n"
+        "  briefing's Authentication section); ask for a test account without them.\n"
+        "- Delete the private copy when the test is over: "
+        f"`shred -u ~/strix-private/{t.name}-instruction.md`.\n\n"
+    )
+
+
 def _readme(t: tmod.Target, stats: dict, anonymized: bool) -> str:
     ident = ("Identifiers are ANONYMIZED (see _ai/anon-map.json on the host to restore them)."
              if anonymized else "Identifiers are REAL; share only where cleared for the target's data.")
@@ -521,6 +570,7 @@ def _readme(t: tmod.Target, stats: dict, anonymized: bool) -> str:
         f"      --workspace-file ./{SURFACE_FILE}\n"
         "```\n\n"
         f"{ident}\n\n"
+        + _login_guide(t, stats, anonymized) +
         "Strix runs its own active attacks and does NOT go through this project's scope\n"
         "check, mutating-consent or approved-plan gating. Only run it against a target you\n"
         "are authorized to test, within the scope stated in the briefing. A request a\n"
