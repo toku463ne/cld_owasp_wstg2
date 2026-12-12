@@ -35,6 +35,24 @@ class App(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+        elif self.path.startswith("/manager"):
+            # A single-endpoint app: the bare page is a client-rendered shell that is the
+            # same with or without the cookie, while ?action=... views return account data
+            # only to a live session. The logout check must replay the action view.
+            if "action=" in self.path:
+                if authed:
+                    body = b"<span>varSPCNumber='754445'</span>" + b"d" * 500
+                    self.send_response(200)
+                else:
+                    self.send_response(302)
+                    self.send_header("Location", "/login")
+                    body = b""
+            else:
+                body = b"<html>menu shell</html>" + b"s" * 500   # same regardless of cookie
+                self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         else:
             self.send_response(404)
             self.end_headers()
@@ -95,6 +113,33 @@ def test_logout_still_accepted_is_fail(tmp_path, app, capsys):
     assert "clears the cookie in the browser: NO" in out
     assert "still accepted [FAIL]" in out
     assert "FAIL (the server still accepts the session after logout)" in out
+
+
+def _single_endpoint_har(base):
+    """A single-endpoint app: the authenticated data view (?action=...) is loaded before
+    the bare shell page, so a path-only dedup would keep only the shell and miss the data
+    view that still answers with the old cookie."""
+    return [
+        _e("GET", f"{base}/login"),
+        _e("POST", f"{base}/login", status=302, set_cookie=f"PHPSESSID={OLD}; Path=/; HttpOnly"),
+        _e("GET", f"{base}/manager?action=ReturnCustomerInfo&xslFile=info.xsl", cookie=OLD),
+        _e("GET", f"{base}/manager", cookie=OLD),                 # the shell, navigated to last
+        _e("GET", f"{base}/logout", cookie=OLD, status=302, set_cookie=None),
+        _e("GET", f"{base}/login"),
+    ]
+
+
+def test_single_endpoint_action_view_is_replayed_and_fails(tmp_path, app, capsys):
+    # Regression: before routing-aware dedup the shell (same with/without cookie) collapsed
+    # the action view, so a persisting session was judged "invalidates" (false negative).
+    App.invalidate = False
+    d = _dir(tmp_path, _single_endpoint_har(app))
+    assert sessionscan.main(["--logout", "--base", app + "/", "--har", str(d)]) == 0
+    out = capsys.readouterr().out
+    assert "/manager ?action&xslfile" in out                     # the data view is a candidate
+    assert "still accepted [FAIL]" in out
+    assert "FAIL (the server still accepts the session after logout)" in out
+    assert OLD not in out
 
 
 def test_no_logout_capture_is_exit_3_with_a_diagnosis(tmp_path, app, capsys):

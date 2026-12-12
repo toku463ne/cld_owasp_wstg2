@@ -31,6 +31,29 @@ Last updated: 2026-12-07
 | S3 | Arjun: hidden-parameter discovery as automatic evidence | **Done** (to be checked on Kali with the real arjun) | `arjunrun.py` (`wstg-arjun`), evidence `hidden-params`, probes take `--arjun` |
 | S4 | Interactsh (plan A, HTTP only) on the Kali host | **Next** (waits for the owner's proxy/DNS/cert) | |
 
+### WSTG-SESS-06: logout check replays each authenticated view, not one per path (owner request, 2026-12-12): delivered
+
+False negative found by cross-checking a Strix run: the tool judged "logout invalidates the
+session" while the session in fact persisted (Strix replayed the old cookie against
+`/WEB/WIMS/Manager.aspx?action=ReturnCustomerInfo&xslFile=...` and got the account's SPC
+number). Root cause: `sesslogout.candidates()` deduplicated the pages-to-replay by path
+template (`harmod._template`), so on a single-endpoint app where one `Manager.aspx` serves
+every authenticated screen via `action=`/`xslFile=`, all views collapsed to one candidate -
+and the representative kept (latest-first) was the client-rendered menu shell, identical with
+and without the cookie, judged "public page". The one authenticated data view that still
+answered with the old cookie was never replayed.
+
+- `src/wstg/sesslogout.py`: new `_route_key()` keys a candidate by the path template plus the
+  routing parameters' values (`action`, `xslFile`, `op`, `cmd`, `do`, `view`, `page`, ...),
+  falling back to the set of query parameter names, so each authenticated view of one endpoint
+  is a distinct candidate. `candidates()` now puts routing-parameter views (the data screens)
+  ahead of bare pages and raises `MAX_CANDIDATES` 3 -> 8, so the cap keeps the views most
+  likely to reveal a persisting session; the replay label shows the routing parameter names
+  (values never printed). GET-only, cookie values still masked.
+- Tests: `tests/test_sesslogout.py` - a single-endpoint HAR whose `?action=...` data view is
+  loaded before the bare shell; the fix replays the data view and reports "still accepted
+  [FAIL]" where a path-only dedup had reported "invalidates" (15 pass).
+
 ### WSTG-CONF-02 / SESS-02: internal-address exposure and session-cookie attribute coverage (owner request, 2026-12-12): delivered
 
 Two gaps found by cross-checking a Strix pentest run against the tool's own evidence. Both

@@ -11,8 +11,9 @@ against authenticated pages seen before the logout, each compared with the same 
 fetched without a cookie, to tell whether the server still accepts the old session.
 
 Only the host of `--base` is contacted; GET only (at most two requests per candidate
-page, three candidates); cookie values are masked. Exit 3 when no HAR with a logout and
-a session was found.
+page, eight candidates, deduplicated by routing view so each authenticated screen of a
+single-endpoint app is replayed); cookie values are masked. Exit 3 when no HAR with a
+logout and a session was found.
 """
 from __future__ import annotations
 
@@ -21,13 +22,33 @@ import re
 import sys
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from . import entrypoints as ep
 from . import har as harmod
 from . import session as se
 
-MAX_CANDIDATES = 3
+MAX_CANDIDATES = 8
+
+# Query parameters that route one endpoint to different server actions / views. On a
+# single-endpoint app (for example one Manager.aspx that serves every authenticated
+# screen via action=/xslFile=), two requests to the same path are different pages, so
+# candidates must not be collapsed by path alone - or the one authenticated data view
+# that still answers with the old cookie is never replayed.
+_ROUTING = {"action", "xslfile", "op", "operation", "cmd", "command", "do", "view",
+            "page", "mode", "func", "method", "fn", "task", "service", "redact", "redxsl"}
+
+
+def _route_key(sp) -> tuple:
+    """A key that tells authenticated views of one endpoint apart: the path template plus
+    the routing parameters' values (action/xslFile/...), or, when there are none, the set
+    of query parameter names."""
+    pairs = parse_qsl(sp.query, keep_blank_values=True)
+    routing = tuple(sorted((n.lower(), v) for n, v in pairs if n.lower() in _ROUTING))
+    if routing:
+        return (harmod._template(sp.path), routing)
+    names = tuple(sorted({n.lower() for n, _ in pairs}))
+    return (harmod._template(sp.path), names)
 
 
 def _hars(folder: Path | None) -> list[tuple[str, list]]:
@@ -110,8 +131,11 @@ def pre_logout_cookies(entries: list, i: int, host: str) -> dict[str, str]:
 
 def candidates(entries: list, i: int, host: str, names: set) -> list[dict]:
     """Authenticated pages before the logout: GET 200 on the host that carried the session
-    cookie and are not static, login, or logout pages (latest first)."""
-    out, seen = [], set()
+    cookie and are not static, login, or logout pages. Deduplicated by routing view (not by
+    path alone, so each authenticated screen of a single-endpoint app survives), latest
+    first, and views with a routing parameter (the data screens) come before bare pages so
+    the cap keeps the ones most likely to reveal a persisting session."""
+    routed, plain, seen = [], [], set()
     for e in reversed(entries[:i]):
         req, resp = e.get("request") or {}, e.get("response") or {}
         url = str(req.get("url", ""))
@@ -124,15 +148,16 @@ def candidates(entries: list, i: int, host: str, names: set) -> list[dict]:
             continue
         if not names & set(se._req_cookies(e)):
             continue
-        key = harmod._template(sp.path)
+        key = _route_key(sp)
         if key in seen:
             continue
         seen.add(key)
         size = (resp.get("content") or {}).get("size") or resp.get("bodySize") or 0
-        out.append({"url": url, "path": key, "size": int(size) if isinstance(size, (int, float)) else 0})
-        if len(out) >= MAX_CANDIDATES:
-            break
-    return out
+        label = harmod._template(sp.path) + (f" ?{'&'.join(k for k, _ in key[1])}"
+                                             if key[1] and isinstance(key[1][0], tuple) else "")
+        item = {"url": url, "path": label, "size": int(size) if isinstance(size, (int, float)) else 0}
+        (routed if key[1] and isinstance(key[1][0], tuple) else plain).append(item)
+    return (routed + plain)[:MAX_CANDIDATES]
 
 
 def judge(old, anon) -> tuple[str, str]:
