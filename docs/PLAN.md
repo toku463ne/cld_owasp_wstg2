@@ -1464,8 +1464,12 @@ the duplicates that already exist, added `findings.delete` (audited, finding_tag
 (keeps one per title — the kinded one if there is exactly one, else the oldest — deletes the
 kind-less copies, merging their tags onto the keeper first; a group with two or more kinded findings
 is left for a human). CLI `wstg finding-dups TARGET [--remove] [--dry-run]` lists the groups and does
-the removal. No web delete button (CLI only, by owner choice). Tests: `tests/test_finding_dups.py`
-(delete, groups, remove, tag merge, CLI) and the updated kind-less case in `tests/test_finding_keys.py`.
+the removal. No web delete button (CLI only, by owner choice). The Strix briefing also collapses
+exact duplicates in its own display (`strixbrief._unique_findings`: one line per normalized title,
+preferring the copy that has a kind), so a legacy duplicate still in the store does not show twice;
+it stays read-only (the permanent removal is `finding-dups`). Tests: `tests/test_finding_dups.py`
+(delete, groups, remove, tag merge, CLI), `tests/test_strixbrief.py` (duplicates collapse) and the
+updated kind-less case in `tests/test_finding_keys.py`.
 
 ### Open items carried forward
 - Tags (T1): a Tools-tab probe that is still running when the tag is switched stores its result under the new tag (only collection jobs block the switch); stop running probes before switching. A tag cannot be renamed or deleted yet. The Tools-tab pages show the last run of a probe whatever tag it ran under.

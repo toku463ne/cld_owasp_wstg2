@@ -196,9 +196,29 @@ def _surface_section(count: int) -> list[str]:
     ]
 
 
-def _assessed_section(db, t, cat) -> list[str]:
-    lines = ["## Already assessed (build on these; a blocked request is never a pass)", ""]
+def _unique_findings(db, t) -> list[dict]:
+    """Findings for the briefing with exact duplicates collapsed: one line per normalized
+    title, preferring the copy that has a kind. The store should hold one finding per issue,
+    but a kind-less duplicate made before the duplicate guard (findings._check_key) can still
+    be there; this keeps the briefing from listing the same issue twice. Order follows
+    fmod.list_for (severity). `wstg finding-dups` removes the duplicates for good."""
     findings = fmod.list_for(db, t)
+    reps: dict[str, dict] = {}
+    for f in findings:
+        key = fmod.normalize_title(f["title"])
+        if key not in reps or (not reps[key]["kind"] and f["kind"]):
+            reps[key] = f
+    out, seen = [], set()
+    for f in findings:
+        key = fmod.normalize_title(f["title"])
+        if key not in seen:
+            seen.add(key)
+            out.append(reps[key])
+    return out
+
+
+def _assessed_section(db, t, cat, findings: list[dict]) -> list[str]:
+    lines = ["## Already assessed (build on these; a blocked request is never a pass)", ""]
     if findings:
         lines.append("### Recorded findings")
         lines.append("")
@@ -325,7 +345,8 @@ def build(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Sto
     tag = tagmod.selected(db, t)
     have = ai_files.collected(db, cat, store, t)
     surface = surface_lines(cfg, db, cat, store, t, scope.base_url)
-    assessed, fails = _assessed_section(db, t, cat)
+    findings = _unique_findings(db, t)
+    assessed, fails = _assessed_section(db, t, cat, findings)
 
     header = [
         f"# Strix pentest briefing — {t.name}",
@@ -349,7 +370,7 @@ def build(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Sto
     surface_text = ("# Attack surface mapped by the WSTG runner (method path?param-names)\n"
                     + "\n".join(surface) + ("\n" if surface else ""))
     return {"instruction": instruction, "surface": surface_text,
-            "stats": {"surface": len(surface), "findings": len(fmod.list_for(db, t)),
+            "stats": {"surface": len(surface), "findings": len(findings),
                       "fails": len(fails), "tag": tag["name"] if tag else "", "mode": mode}}
 
 

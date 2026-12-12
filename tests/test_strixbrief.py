@@ -1,4 +1,5 @@
 from wstg import catalog as catmod
+from wstg import db as dbmod
 from wstg import evidence as evmod
 from wstg import findings as fmod
 from wstg import strixbrief as sb
@@ -53,6 +54,27 @@ def test_brief_has_scope_tech_surface_and_assessed(cfg, db):
     assert "GET /item?id" in surf and "GET /search?" in surf
     assert "=1" not in surf and "=x" not in surf          # values dropped
     assert res["stats"]["surface"] >= 2 and res["stats"]["findings"] == 1
+
+
+def test_duplicate_findings_collapse_in_the_briefing(cfg, db):
+    t, cat, store = _target(cfg, db)
+    # a kinded finding and a kind-less duplicate (same title) left in the store from before
+    # the duplicate guard; the briefing should list the issue once, with the kinded line.
+    fmod.create(db, t, "WSTG-SESS-03",
+                {"title": "Session not reissued on login", "status": "open",
+                 "kind": "session-fixation", "subject": "asp.net_sessionid"}, "admin")
+    now = dbmod.utcnow()
+    with db.tx() as conn:
+        conn.execute(
+            "INSERT INTO findings (target_id, test_id, title, status, created_at, created_by,"
+            " updated_at, updated_by, kind, subject) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (t.id, "WSTG-SESS-01", "Session NOT reissued on login", "open", now, "x", now, "x", "", ""))
+
+    res = sb.build(cfg, db, cat, store, t, mode="blackbox")
+    ins = res["instruction"]
+    assert res["stats"]["findings"] == 1
+    assert ins.count("Session not reissued on login") == 1    # listed once, the kinded copy
+    assert "session-fixation: asp.net_sessionid" in ins
 
 
 def test_missing_authorization_is_flagged(cfg, db):
