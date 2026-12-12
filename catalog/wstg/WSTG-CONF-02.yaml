@@ -45,11 +45,17 @@ steps:
     command: >-
       grep -oiE "stack ?trace|traceback|exception[^<]{0,60}|debug[^<]{0,40}|at [A-Za-z0-9_.$]+\([A-Za-z0-9_]+\.java:[0-9]+\)|Whoops|Laravel|Django|Werkzeug|ASP\.NET is configured" {ev:http-404}/body.html | sort | uniq -c;
       jq -r '.. | objects | select(has("msg")) | [(.url // ""), .msg] | @tsv' {ev:nikto}/nikto.json | grep -iE "default|sample|example|install|readme|debug|status|listing|phpinfo|manager" | sort -u
+  - summary: List internal addresses leaked to the client (private IPs in URLs, redirects, headers, bodies)
+    auto_run: true
+    evidence: [internal-address-exposure]
+    command: cat {ev:internal-address-exposure}/stdout.txt
   - summary: Judge the default content found
-    evidence: [default-content, http-404, nikto]
+    evidence: [default-content, http-404, nikto, internal-address-exposure]
     ai_task: >-
-      From steps 1 to 5, list each path that serves default, sample, status, console, or
+      From steps 1 to 6, list each path that serves default, sample, status, console, or
       debug content, or a directory listing (path, code, what it is). Treat a 200 whose
       size matches the default 404 response, or that is the site's own not-found page, as
-      not found. Verdict: fail when any such content is served; pass when none is; "-" when
-      the evidence is missing.
+      not found. Separately, report each internal address exposed to the client from step 6
+      (the address, where it appeared) as an infrastructure-information-leak. Verdict: fail
+      when any such content is served or any internal address is leaked; pass when none is;
+      "-" when the evidence is missing.

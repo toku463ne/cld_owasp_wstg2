@@ -27,6 +27,10 @@ steps:
     auto_run: true
     evidence: [har-browse]
     command: wstg-har cookies {ev:har-browse}/items/*.har
+  - summary: Check cookies set on other paths (not just the top page or the logged-in flow)
+    auto_run: true
+    evidence: [cookie-flag-scan]
+    command: cat {ev:cookie-flag-scan}/stdout.txt
   - summary: Add any cookie the HAR did not capture (manual, only if needed)
     evidence: [cookie-attr-tests]
     operation: >-
@@ -39,9 +43,9 @@ steps:
       HttpOnly, SameSite, Domain, Path, and any __Host-/__Secure- prefix in cookie-attr-tests;
       otherwise mark it collected with a comment that step 2 covered every cookie.
   - summary: Judge the cookie attributes
-    evidence: [cookie-attr-tests, session-token-samples]
+    evidence: [cookie-attr-tests, session-token-samples, cookie-flag-scan]
     ai_task: >-
-      From steps 1 to 3 decide, per session or authentication cookie, whether an attribute
+      From steps 1 to 5 decide, per session or authentication cookie, whether an attribute
       is weak. Verdict: fail when such a cookie lacks Secure or HttpOnly, uses SameSite=None
       without need, or is scoped too broadly; pass when all session/auth cookies set Secure,
       HttpOnly, a Lax/Strict SameSite, and a tight scope; "-" when no cookie evidence

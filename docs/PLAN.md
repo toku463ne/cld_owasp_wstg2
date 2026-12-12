@@ -31,6 +31,39 @@ Last updated: 2026-12-07
 | S3 | Arjun: hidden-parameter discovery as automatic evidence | **Done** (to be checked on Kali with the real arjun) | `arjunrun.py` (`wstg-arjun`), evidence `hidden-params`, probes take `--arjun` |
 | S4 | Interactsh (plan A, HTTP only) on the Kali host | **Next** (waits for the owner's proxy/DNS/cert) | |
 
+### WSTG-CONF-02 / SESS-02: internal-address exposure and session-cookie attribute coverage (owner request, 2026-12-12): delivered
+
+Two gaps found by cross-checking a Strix pentest run against the tool's own evidence. Both
+were cases where the raw data was collected but no check surfaced it as a finding.
+
+1. **Internal-address exposure (WSTG-CONF-02).** A real finding (a 302 whose `Location` was
+   `http://192.168.2.16/cyber/spc/asp/deny.asp`, an internal RFC1918 host forwarded to the
+   client by a reverse proxy that did not rewrite it) sat in `katana-crawl` but was never
+   reported: `wstg compare`'s origin-exposure lists only globally-routable IPs. New local,
+   files-only tool `src/wstg/expose.py` (`wstg-expose`, in `analysis.LOCAL_TOOLS`) reads the
+   crawl and the browsing HAR and lists private/loopback/link-local/CGNAT/IPv6-ULA addresses
+   in discovered URLs, redirect `Location` headers, response headers and bodies, calling out
+   a plain-HTTP internal redirect (leaks the host and shows the hop runs without TLS).
+   Documentation ranges are excluded so the project's own example data never trips it.
+   Evidence `internal-address-exposure` (auto, light, reads katana-crawl + har-browse), wired
+   into WSTG-CONF-02 as an auto-run step plus the AI judge (`infrastructure-information-leak`).
+
+2. **Session-cookie attributes across paths (WSTG-SESS-02).** A Classic ASP `ASPSESSIONID...`
+   set by `/cyber/` without Secure/HttpOnly was caught only by nikto (full mode, prose), not
+   judged: `session-token-samples` hits the top page only and the HAR holds just the walked
+   pages. New GET-only recon tool `src/wstg/cookiescan.py` (`wstg-cookies`) requests the
+   distinct same-host paths the crawl/capture found (root + .asp/.aspx/login/account first,
+   capped at 25) WITHOUT cookies and judges each session cookie's Set-Cookie with the same
+   rules as `wstg-har cookies` (reuses `har._is_session_cookie`/`_cookie_weaknesses`). Values
+   are never printed. Evidence `cookie-flag-scan` (auto, light), wired into WSTG-SESS-02 as an
+   auto-run step and the AI judge.
+
+- Tests: `tests/test_expose_cookies.py` (19) - the internal_kind classifier, expose finding
+  internal IPs in katana / plain-HTTP redirect / headers / body and passing clean, nothing-to-read
+  exit 4; cookie Set-Cookie parse, path prioritisation, the Classic ASP cookie flagged WEAK while
+  a tight ASP.NET cookie is OK, and no-cookie handling. `wstg catalog-check` and
+  `wstg evidence-classify` (both read-only recon) clean.
+
 ### WSTG-INFO-05: catch hardcoded keys under vendor names and merchant ids (owner request, 2026-12-09): delivered
 
 A real finding (a Paygent `token_gen_key = 'test_test'` and `merchant_ID = '50630'` hardcoded in client-side JS on an authenticated page) would have been missed: the page IS in scope (INFO-05 step 9 `wstg-har source` scans the logged-in capture bodies and the DOM after JavaScript), but the secret detection was too narrow.

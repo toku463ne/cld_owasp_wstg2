@@ -165,3 +165,24 @@ evidence:
       login is detected or ends the first. The automatic steps already cover transport,
       cookie protection, and lifetime; leave this empty when the engagement does not need
       it. Keep token values inside evidence only.
+
+  - id: cookie-flag-scan
+    title: Session cookie attributes across discovered paths
+    target_type: fqdn
+    kind: auto
+    level: light
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-cookies, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --har, "{ev:har-browse}",
+           "{pause_args}"]
+    pause_args: [--pause, "{pause}"]
+    est: 30
+    timeout: 300
+    load_note: One GET per distinct discovered path (capped at 25), no cookies sent; WSTG_PAUSE applies.
+    description: >-
+      The Set-Cookie attributes of every session / authentication cookie set on the distinct
+      same-host paths the crawl and the capture found - requested once each WITHOUT cookies,
+      so each response can set a fresh anonymous cookie. Judges Secure, HttpOnly, SameSite and
+      scope per cookie name with the same rules as `wstg-har cookies`, covering a cookie that
+      the top-page sample (session-token-samples) and the logged-in HAR did not set - for
+      example a Classic ASP ASPSESSIONID issued by /cyber/ on a mixed ASP.NET + Classic ASP
+      site. GET only, redirects not followed, no cookie value is printed.

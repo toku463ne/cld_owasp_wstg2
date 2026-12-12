@@ -378,3 +378,21 @@ evidence:
       name is dangling, and which of the referenced objects are readable without a
       signature; the lifetime and permissions of signed URLs. The Tools > Cloud storage
       probe output goes here; add the anonymous-write result of step 5 when it was agreed.
+
+  - id: internal-address-exposure
+    title: Internal addresses exposed in responses
+    target_type: fqdn
+    kind: auto
+    level: light
+    inputs: [katana-crawl, har-browse]
+    argv: [wstg-expose, --base, "{base_url}/", --katana, "{ev:katana-crawl}", --har, "{ev:har-browse}"]
+    timeout: 120
+    description: >-
+      Internal, non-routable addresses the application reveals to the client, read from the
+      crawl (katana-crawl) and the browsing capture (har-browse) without sending any new
+      traffic: RFC 1918 private, loopback, link-local, CGNAT (100.64/10), and IPv6
+      unique-local / link-local addresses found in discovered URLs, redirect Location
+      headers, response headers, and response bodies. A plain-HTTP redirect to such an
+      address is called out on its own (it leaks the internal host and shows the hop runs
+      without TLS). This complements the public-IP origin-exposure of `wstg compare`, which
+      reports only globally-routable addresses. Documentation ranges are left out.

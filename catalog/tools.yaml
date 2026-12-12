@@ -114,6 +114,12 @@ tools:
   - name: wstg-flash
     install: none
     note: this project's console script (uv sync installs it); Flash/SWF finder - finds SWF assets in markup/scripts and the HAR and flags unsafe allowScriptAccess/allowDomain/allowNetworking settings, reads local files only (WSTG-CLNT-08)
+  - name: wstg-expose
+    install: none
+    note: this project's console script (uv sync installs it); internal-address finder - lists private/internal IPs leaked in the crawl and capture (URLs, redirect Location, headers, bodies), reads local files only (WSTG-CONF-02)
+  - name: wstg-cookies
+    install: none
+    note: this project's console script (uv sync installs it); session-cookie attribute scan - GETs the distinct discovered paths without cookies and judges Secure/HttpOnly/SameSite per session cookie (WSTG-SESS-02)
   - name: wstg-cryp
     install: none
     note: this project's console script (uv sync installs it); CBC padding-oracle probe (WSTG-CRYP-02)

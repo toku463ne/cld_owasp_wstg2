@@ -52,6 +52,8 @@ wstg-cloud = "wstg.cloudstore:main"
 wstg-ws = "wstg.ws:main"
 wstg-clickjack = "wstg.clickjack:main"
 wstg-flash = "wstg.flash:main"
+wstg-expose = "wstg.expose:main"
+wstg-cookies = "wstg.cookiescan:main"
 
 [build-system]
 requires = ["uv_build>=0.11.8,<0.12.0"]
