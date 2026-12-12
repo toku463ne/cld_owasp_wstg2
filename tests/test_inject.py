@@ -235,6 +235,25 @@ def test_xpath_error_detected(tmp_path, capsys):
         srv.shutdown()
 
 
+def test_dotnet_datatable_expression_error_detected(tmp_path, capsys):
+    # A value concatenated into a .NET DataTable.Select filter: a single quote raises the
+    # System.Data expression-parser error, which the sqli pack's error channel must flag.
+    class App(_ErrApp):
+        trigger = ("'",)
+        error = ('"Exception":{"Message":"The expression contains an invalid string constant: '
+                 "'81''.\",\"Source\":\"System.Data\",\"TargetSite\":\"ScanString\"}")
+    srv = _serve(App)
+    base = f"http://127.0.0.1:{srv.server_port}"
+    try:
+        kat = _katana(tmp_path, base, "/q?id=5")
+        assert inject.main(["--pack", "sqli", "--base", base + "/", "--katana", kat, "--all", "--agree"]) == 0
+        out = capsys.readouterr().out
+        assert "SUSPECTED-error" in out
+        assert "SUSPECTED by sqli" in out
+    finally:
+        srv.shutdown()
+
+
 def test_ldap_error_detected(tmp_path, capsys):
     class App(_ErrApp):
         trigger = (")", "(", "*)(")

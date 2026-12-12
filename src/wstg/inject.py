@@ -43,13 +43,29 @@ BODY_SHRINK = 0.30                 # a FALSE boolean response this much shorter 
 
 # ---- payload packs (data) ----------------------------------------------------------
 
+# .NET in-memory filter-expression errors (DataTable.Select / DataView.RowFilter via
+# System.Data.ExpressionParser). A value concatenated into such a filter is an injection
+# even though no database is reached: a single quote raises "invalid string constant", and
+# an injected column/function name raises the "Cannot find column" / "does not belong to
+# table" / "Syntax error in the expression" family. These are returned verbatim by apps that
+# serialise the exception, so they are a strong, distinct error-channel signal (WSTG-INPV-05).
+_DOTNET_EXPR_ERRORS = [
+    r"System\.Data\.(?:ExpressionParser|DataExpression|Select|EvaluateException|SyntaxErrorException)",
+    r"The expression contains an invalid string constant",
+    r"Cannot find column \[",
+    r"does not belong to table",
+    r"Syntax error in the expression",
+    r"The expression contains undefined function call",
+    r"Cannot interpret token",
+]
+
 _SQL_ERRORS = [
     r"SQL syntax", r"mysql_fetch", r"valid MySQL result", r"MySqlException", r"ORA-\d{5}",
     r"PLS-\d{5}", r"PostgreSQL.{0,40}ERROR", r"pg_query", r"Microsoft OLE DB",
     r"ODBC .{0,30}Driver", r"SQLServer JDBC", r"Unclosed quotation mark",
     r"quoted string not properly terminated", r"SQLSTATE", r"SQLite3?::", r"sqlite3.OperationalError",
     r"Warning:\s+(?:mysqli?|pg|sqlite|odbc|mssql)",
-]
+] + _DOTNET_EXPR_ERRORS
 _LDAP_ERRORS = [r"javax\.naming", r"LDAPException", r"com\.sun\.jndi", r"Invalid DN syntax",
                 r"LDAP: error code \d+", r"supplied argument is not a valid ldap"]
 _XPATH_ERRORS = [r"XPathException", r"XPath (?:syntax )?error", r"SimpleXMLElement::xpath",

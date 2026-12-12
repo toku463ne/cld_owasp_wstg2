@@ -31,6 +31,28 @@ Last updated: 2026-12-07
 | S3 | Arjun: hidden-parameter discovery as automatic evidence | **Done** (to be checked on Kali with the real arjun) | `arjunrun.py` (`wstg-arjun`), evidence `hidden-params`, probes take `--arjun` |
 | S4 | Interactsh (plan A, HTTP only) on the Kali host | **Next** (waits for the owner's proxy/DNS/cert) | |
 
+### WSTG-INPV-05: inject recognises .NET System.Data filter-expression errors (owner request, 2026-12-12): delivered
+
+Cross-checking a Strix run surfaced a HIGH filter-expression injection (a caller value
+concatenated into a `DataTable.Select()` / `DataView.RowFilter` expression, so a single
+quote raises a `System.Data.ExpressionParser` error and an injected column name dumps the
+table). `wstg-inject`'s error channel missed it: `_SQL_ERRORS` had no .NET in-memory
+expression-parser signatures, so the distinctive `The expression contains an invalid string
+constant` / `Cannot find column [...]` / `does not belong to table` / `Syntax error in the
+expression` family read as plain content. Added `_DOTNET_EXPR_ERRORS` and appended it to
+`_SQL_ERRORS` (used by the `sqli` pack, whose quote payloads already trigger the error);
+`src/wstg/inject.py`, test in `tests/test_inject.py`. The `errh` stack-trace disclosure
+markers already caught the exception body separately; this makes `inject` classify the
+parameter as an injection point (INPV-05). Detection still depends on the endpoint being
+in the probe's candidate set (the rate-lookup POST was captured in katana-crawl/har-browse
+on the target, so a re-collected inject run should now flag it).
+
+Also confirmed, no code needed: the J-Talk reflected-XSS finding (userID reflected unescaped
+into an inline script on a POST login endpoint) is now covered by the INPV-01 POST-parameter
+change above - the endpoint also reflects on GET, and reflect's candidate filters
+(STATE_PATH_RE, LOGOUT_PATH_RE) do not skip `login` paths, so a re-collected reflection-check
+probes `userID` via GET and flags it.
+
 ### WSTG-INPV-01 / INPV-17: reflect probes POST-discovered parameters, and a client-IP trust probe (owner request, 2026-12-12): delivered
 
 Two more gaps found by cross-checking a Strix run.
