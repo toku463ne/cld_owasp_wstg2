@@ -31,6 +31,28 @@ Last updated: 2026-12-07
 | S3 | Arjun: hidden-parameter discovery as automatic evidence | **Done** (to be checked on Kali with the real arjun) | `arjunrun.py` (`wstg-arjun`), evidence `hidden-params`, probes take `--arjun` |
 | S4 | Interactsh (plan A, HTTP only) on the Kali host | **Next** (waits for the owner's proxy/DNS/cert) | |
 
+### Strix briefing: authentication section and confirm-first probe leads (owner request, 2026-12-12): delivered
+
+To make the Strix brief sufficient for a cheaper model (DeepSeek V4), two sections were
+added to `strix-brief` (`src/wstg/strixbrief.py`), both staying within the briefing's
+privacy model (parameter names and generic verdict words only - no credentials, cookies,
+tokens or captured response bodies):
+
+- **`_auth_section`**: lists the login/auth endpoints the recon mapped (method, path,
+  parameter names only, filtered by `ep.LOGIN_URL_RE`, logout excluded) and any CAPTCHA/MFA
+  step-up indicators seen (generic words matched in parameter names and the `auth-pages`
+  evidence). A weaker model can then authenticate without the brief ever carrying a secret.
+
+- **`_leads_section` / `_lead_lines`**: scans every collected probe's stdout (selected tag)
+  for this project's distinctive verdict tokens (`SUSPECTED-*`, `CONFIRMED-*`,
+  `REFLECTED-UNENCODED`, `NEW SIGNATURE`, `TRUSTS a client source-IP`, CORS classes, `FRAMED`,
+  `ACCEPTED`, ...) and lists them as "confirm-first" leads, so the model verifies what our
+  probes already flagged before exploring new surface. Each line is trimmed at the first `(`
+  so a probe's response-body excerpt never leaves with the briefing; capped at MAX_LEADS.
+
+Tests in `tests/test_strixbrief.py` (login endpoints + reCAPTCHA surfaced without values;
+leads surfaced with the body excerpt dropped).
+
 ### WSTG-INPV-05: inject recognises .NET System.Data filter-expression errors (owner request, 2026-12-12): delivered
 
 Cross-checking a Strix run surfaced a HIGH filter-expression injection (a caller value

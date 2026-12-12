@@ -22,6 +22,7 @@ domain, org name, IPs, e-mail domains) to every file, keeping the real-value map
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -29,9 +30,11 @@ from . import ai_files
 from . import anonymize as anon
 from . import catalog as catmod
 from . import db as dbmod
+from . import entrypoints as ep
 from . import evidence as evmod
 from . import findings as fmod
 from . import inject
+from . import session as se
 from . import tags as tagmod
 from . import targets as tmod
 from .config import Config
@@ -52,6 +55,21 @@ SURFACE_EV = {"katana": "katana-crawl", "har": "har-browse",
 
 EXCERPT_CHARS = 1500                   # per evidence stdout, kept short
 MAX_SURFACE = 2000                     # lines in surface.txt
+MAX_LEADS = 80                         # confirm-first lead lines across all probes
+
+# The distinctive verdict tokens this project's active probes and reflection checks print
+# when they flag something to confirm. A match makes the line a "confirm-first" lead; the
+# body excerpt after the first "(" is dropped so no captured response text leaves with the
+# briefing (the endpoint, parameter and verdict word are not secret).
+_LEAD_RE = re.compile(
+    r"\b(SUSPECTED-[\w-]+|CONFIRMED-[\w-]+|REFLECTED-UNENCODED|HEADER-REFLECTED|NEW SIGNATURE|"
+    r"TRUSTS a client source-IP|reflects-origin\+creds|null\+creds|reflects-origin|no-origin-check|"
+    r"insecure-transport|handshake-no-auth|FRAMED|ACCEPTED)\b")
+
+# Parameter names and response markers that signal an anti-automation / step-up control on
+# the login flow. Generic words only (never a captured value), safe to name in the briefing.
+_AUTH_HINTS = ("recaptcha", "captcha", "g-recaptcha", "hcaptcha", "turnstile",
+               "otp", "mfa", "2fa", "totp", "two-factor", "one-time")
 
 
 # ---- reading evidence ----------------------------------------------------------
@@ -253,6 +271,100 @@ def _assessed_section(db, t, cat, findings: list[dict]) -> list[str]:
     return lines, sorted(fails)
 
 
+def _auth_section(surface: list[str], store, t, cat) -> list[str]:
+    """Login/auth endpoints (method, path, parameter names only) and any CAPTCHA/MFA
+    indicators seen in recon, so authenticated testing can start without this briefing ever
+    carrying a credential, cookie or token."""
+    login = []
+    names: set[str] = set()
+    for s in surface:
+        parts = s.split(" ", 1)
+        path = parts[1].split("?", 1)[0] if len(parts) == 2 else ""
+        if "?" in s:
+            names.update(s.split("?", 1)[1].split("&"))
+        if ep.LOGIN_URL_RE.search(path) and not se.LOGOUT_PATH_RE.search(path):
+            login.append(s)
+    hints = {h for h in _AUTH_HINTS if any(h in n.lower() for n in names)}
+    ap = _stdout(_version(store, t, cat, "auth-pages")).lower()
+    hints |= {h for h in _AUTH_HINTS if h in ap}
+    if not login and not hints:
+        return []
+    lines = ["## Authentication (for authenticated / grey-box testing)", ""]
+    if login:
+        lines.append("Login / auth endpoints the recon mapped (method, path and parameter "
+                     "names only — no credentials, cookies or tokens are included):")
+        lines.append("")
+        lines += [f"- {s}" for s in sorted(set(login))[:20]]
+        lines.append("")
+    else:
+        lines.append("- No login endpoint was isolated in recon; find it in the surface file "
+                     "if authenticated testing is needed.")
+        lines.append("")
+    if hints:
+        lines.append(f"- Anti-automation / step-up indicators seen in recon: "
+                     f"{', '.join(sorted(hints))}. Expect CAPTCHA/MFA on the login flow; a warm, "
+                     "human-assisted session may be needed before automated login succeeds.")
+        lines.append("")
+    lines.append("- Supply test credentials to Strix yourself (append them below, or pass "
+                 "`--instruction \"creds: user:pass\"`); this briefing embeds none by design.")
+    lines.append("")
+    return lines
+
+
+def _lead_lines(store, t, cat, have: dict) -> list[tuple[str, str]]:
+    """[(evidence_id, trimmed lead line)] from the stdout of every collected probe, for the
+    selected tag. The body excerpt after the first '(' is dropped so captured response text
+    never leaves with the briefing."""
+    out: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for eid in sorted(have):
+        text = _stdout(_version(store, t, cat, eid))
+        if not text:
+            continue
+        for raw in text.splitlines():
+            if not _LEAD_RE.search(raw):
+                continue
+            line = raw.strip().lstrip("-=> ").strip()
+            cut = line.find("(")
+            if cut > 0:
+                line = line[:cut].strip()
+            line = line if len(line) <= 160 else line[:157] + "..."
+            key = (eid, line)
+            if line and key not in seen:
+                seen.add(key)
+                out.append(key)
+            if len(out) >= MAX_LEADS:
+                return out
+    return out
+
+
+def _leads_section(store, t, cat, have: dict) -> list[str]:
+    leads = _lead_lines(store, t, cat, have)
+    lines = ["## Confirm-first leads — our probes already flagged these", ""]
+    if not leads:
+        lines += [
+            "- No probe leads recorded for this condition. If you have budget, these come from "
+            "this project's Active-probes collection; otherwise find and confirm issues yourself.",
+            "",
+        ]
+        return lines
+    lines += [
+        "Suspected or confirmed signals from this project's own probes (values omitted). Treat "
+        "each as a lead to verify with a working PoC, not a proven finding; a request a WAF/CDN "
+        "blocked is never a pass. Confirm these before exploring new surface.",
+        "",
+    ]
+    last = None
+    for eid, line in leads:
+        if eid != last:
+            lines.append(f"### {eid}")
+            lines.append("")
+            last = eid
+        lines.append(f"- {line}")
+    lines.append("")
+    return lines
+
+
 def _focus_section(mode: str, fails: list[str], surface_count: int = 0) -> list[str]:
     # A fixed, enumerated checklist instead of a vague "work the Top 10": repeated runs
     # (and Strix's quick/standard/deep scan modes) then cover the same ground, so results
@@ -362,7 +474,9 @@ def build(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Sto
             + _tech_section(store, t, cat)
             + _edge_section(store, t, cat, have)
             + _surface_section(len(surface))
+            + _auth_section(surface, store, t, cat)
             + assessed
+            + _leads_section(store, t, cat, have)
             + _focus_section(mode, fails, len(surface))
             + _rules_section())
     instruction = "\n".join(body).rstrip() + "\n"
