@@ -119,6 +119,40 @@ makes each turn more productive.
   coverage. Read the run's per-item reporting ("tested-no-issue" vs "not-tested") rather
   than the finding count alone.
 
+## Why a local / small model fits Strix poorly
+
+Which model runs the agents also bounds the finding count, and Strix's own docs are
+explicit that a local or small open-weight model fits poorly
+(`/home/ubuntu/pentest/strix/docs/llm-providers/local.mdx`, same `v1.8.0` tree). This
+matches the runs so far: Claude Sonnet 4.6 in `deep` produced the most findings, while the
+cheaper models produced fewer — and one Gemini run filed none because the model refused the
+agents outright ("blocked by the model's security locks").
+
+- **Agentic ability is the binding constraint.** Strix leans on tool use, multi-step
+  planning and self-correction over a long trajectory. The vendor warns that models under
+  ~70B "struggle with these complex tasks" and recommends a frontier cloud model for any
+  critical assessment, reserving local models for when privacy is the absolute priority.
+- **Strix is entirely tool-driven and needs native `tool_calls`.** Every working turn must
+  be a structured function call. If the inference server returns the call as plain text
+  (`<tool_call>…`, `exec_command(...)`, a JSON blob in `content`) instead of a structured
+  `tool_calls` field, Strix never sees an executable call, makes no progress, and gives up
+  after its recovery attempts — so the run yields nothing. The vendor notes this is almost
+  always an **inference-server configuration** problem, not the model or Strix: the server
+  must parse the model's tool tokens into `tool_calls` (e.g. llama.cpp `--jinja` + a correct
+  chat template; vLLM `--enable-auto-tool-choice` + a matching `--tool-call-parser`).
+- **Context and thinking-mode pitfalls.** Strix sends a large system prompt plus many tool
+  schemas, so a small context (e.g. Ollama's default `num_ctx`) truncates the tool
+  definitions and the model stops emitting valid calls — set `num_ctx` to 16k–32k+. Leaving
+  a reasoning model's "thinking" mode on frequently pushes the call into the text `content`;
+  disable it, and use a low temperature (~0.2–0.6) for tool-call reliability.
+- **Even configured correctly, small models (< ~30B) emit malformed/text-form tool calls
+  far more often** than frontier models, so prefer a capable model for reliable agentic
+  behaviour.
+
+So a cheap/local model lowers cost per token but tends to lower the finding count too:
+fewer leads reach a confirmed, evidenced result within the turn budget, and a mis-wired
+tool-call path can zero the run. Weigh that against the `DeepSeek`-class cost figures above.
+
 ## Caveats
 
 - Numbers and defaults are from `v1.8.0`; later releases may differ. Re-check
