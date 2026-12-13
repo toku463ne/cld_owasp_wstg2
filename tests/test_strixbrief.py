@@ -158,6 +158,9 @@ def test_focus_has_fixed_checklist_and_normalized_reporting(cfg, db):
     assert "class / CWE" in ins and "root cause (endpoint + CWE)" in ins
     # budget steer: trust the mapped surface, don't re-crawl
     assert "Do NOT spend budget" in ins
+    # pace requests so fail2ban / lockout does not ban the IP or test account
+    assert "Request pacing" in ins and "fail2ban" in ins
+    assert "back off on 403 / 429 / reset / timeouts" in ins
 
 
 def test_greybox_adds_credentials_section_without_cookies(cfg, db):

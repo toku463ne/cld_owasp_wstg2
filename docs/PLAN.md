@@ -31,6 +31,29 @@ Last updated: 2026-12-07
 | S3 | Arjun: hidden-parameter discovery as automatic evidence | **Done** (to be checked on Kali with the real arjun) | `arjunrun.py` (`wstg-arjun`), evidence `hidden-params`, probes take `--arjun` |
 | S4 | Interactsh (plan A, HTTP only) on the Kali host | **Next** (waits for the owner's proxy/DNS/cert) | |
 
+### Strix briefing: request-pacing section to avoid fail2ban / lockout (owner request, 2026-12-14): delivered
+
+The owner needs the Strix briefing to make requests slow enough not to be banned by
+fail2ban. Strix (v1.8.0, `/home/ubuntu/pentest/strix`) has no request-rate flag and sends
+requests through its own tools, so the only lever is the instruction text. Added
+`_pacing_section(tag)` to `strix-brief` (`src/wstg/strixbrief.py`), wired into the briefing
+body and reinforced with one line in `_rules_section`, as a new `## Request pacing` section
+in `instruction.md` (the `--instruction-file`; not in `surface.txt`). It states:
+
+- fail2ban is **not only a login control**: a burst of 4xx/404s, server errors, or
+  WAF-matched requests to **any** endpoint trips it. Fuzzing / forced-browsing / injection
+  sweeps (which generate many 4xx fast) are called out to throttle hardest.
+- a ban is **IP-wide and long (on the order of a day)**, so a single ban ends testing from
+  that source for the rest of the engagement window — avoiding a ban matters more than speed.
+- pace every request (sequential over parallel bursts, low sustained rate, spread repeats);
+  on 403/429/reset/timeout/Retry-After appearing mid-run, assume a ban, **stop and do not
+  retry** (retries extend the ban), and report that testing was halted.
+- a blocked / rate-limited request is never a pass and never a finding (existing invariant).
+- if the tester recorded a rate/threshold in the tag's run conditions, stay within it.
+
+Advisory to Strix, not a safety control (Strix runs its own attacks outside this project's
+gates). Test in `tests/test_strixbrief.py` asserts the section and its fail2ban/back-off text.
+
 ### Strix briefing: authentication section and confirm-first probe leads (owner request, 2026-12-12): delivered
 
 To make the Strix brief sufficient for a cheaper model (DeepSeek V4), two sections were

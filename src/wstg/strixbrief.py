@@ -446,11 +446,55 @@ def _focus_section(mode: str, fails: list[str], surface_count: int = 0) -> list[
     return lines
 
 
+def _pacing_section(tag: dict | None) -> list[str]:
+    """Tell Strix to pace its requests so it does not get the testing IP banned by
+    fail2ban, a WAF/CDN rate limit or account lockout. Strix has no request-rate flag and
+    sends requests through its own tools, so this guidance in the briefing is the only
+    lever. fail2ban is not only a login control: repeated 4xx/404s, error bursts, and
+    WAF-matched or high-rate requests to ANY endpoint trip it, and a ban is typically
+    IP-wide and long (on the order of a day) — a single ban ends testing from that source
+    for the rest of the engagement window, not just the current request."""
+    lines = [
+        "## Request pacing — one fail2ban ban stops testing for the day",
+        "",
+        "This target enforces (or may enforce) IP-based blocking such as fail2ban, WAF/CDN",
+        "rate limits, and per-account lockout. fail2ban is NOT only a login control: a burst",
+        "of 4xx/404s, server errors, or WAF-matched requests to ANY endpoint can trip it. A",
+        "ban is typically applied to the whole source IP and lasts a long time (on the order",
+        "of a day), so a single ban ends testing from this source for the rest of the",
+        "engagement window — not just the one request. Avoiding a ban is more important than",
+        "testing fast. A request that was blocked or rate-limited was NOT tested.",
+        "",
+        "- Pace every kind of request, not just logins. Prefer sequential requests over large",
+        "  parallel bursts to the same host, keep the sustained rate low, and spread repeated",
+        "  requests to one endpoint out over time rather than firing them back to back.",
+        "- Fuzzing, forced-browsing / path discovery, and injection sweeps generate many 4xx",
+        "  and error responses fast — exactly what fail2ban counts. Throttle these hardest,",
+        "  keep candidate lists small, and do not hammer an endpoint that keeps erroring.",
+        "- Authentication is one common trigger among several: send failed-login attempts",
+        "  slowly and in small numbers, pause between them, and stop well before the account or",
+        "  source IP can be locked out. Do not brute-force or credential-stuff the login.",
+        "- Watch for a block starting mid-run: if endpoints that were working begin returning",
+        "  403 / 429 / connection reset / timeouts, or a Retry-After, assume the source IP has",
+        "  been banned or rate-limited — this is not a result. Stop sending to that host, do",
+        "  not retry (retries extend the ban), and surface that testing was halted by a ban.",
+        "- A blocked, challenged or rate-limited request is never a pass and never a finding on",
+        "  its own.",
+    ]
+    if tag and tag.get("conditions"):
+        lines.append("- Stay within any request-rate or threshold the tester recorded in the run")
+        lines.append("  conditions above.")
+    lines.append("")
+    return lines
+
+
 def _rules_section() -> list[str]:
     return [
         "## Rules",
         "",
         "- Stay strictly within the authorized scope above.",
+        "- Pace requests to stay under fail2ban / rate limits / account lockout (see \"Request"
+        " pacing\" above); back off on 403 / 429 / reset / timeouts.",
         "- A request blocked or challenged by a WAF/CDN was not tested: record it as blocked,"
         " never as a pass and never as a finding on its own.",
         "- Validate every reported vulnerability with a working, reproducible proof of concept.",
@@ -490,6 +534,7 @@ def build(cfg: Config, db: dbmod.Database, cat: catmod.Catalog, store: evmod.Sto
             + assessed
             + _leads_section(store, t, cat, have)
             + _focus_section(mode, fails, len(surface))
+            + _pacing_section(tag)
             + _rules_section())
     instruction = "\n".join(body).rstrip() + "\n"
 
