@@ -153,6 +153,30 @@ So a cheap/local model lowers cost per token but tends to lower the finding coun
 fewer leads reach a confirmed, evidenced result within the turn budget, and a mis-wired
 tool-call path can zero the run. Weigh that against the `DeepSeek`-class cost figures above.
 
+### DeepSeek specifically
+
+The "local/small model" caution does **not** condemn DeepSeek: the cloud DeepSeek models
+are explicitly **recommended** by Strix, and only an older local variant is in the
+struggling-local list.
+
+- **Recommended cloud models.** Strix lists `deepseek/deepseek-flash` (V4.1 Flash) and
+  `deepseek/deepseek-v4-pro` among its recommended models for best results
+  (`README.md`, `docs/llm-providers/overview.mdx`), alongside GLM-5.3, GPT-6.1, Claude and
+  Gemini. These are capable cloud models, not the sub-70B local case above — which is why
+  the DeepSeek runs so far produced real findings, just fewer than Claude Sonnet `deep`.
+- **No cyber-access program required.** Frontier OpenAI / Anthropic / Gemini models need a
+  security-testing access program (Daybreak / CVP / Fairwind) before they will run pentest
+  workloads; DeepSeek (and GLM) carry no such gate. For this project, that is the practical
+  reason DeepSeek via Vertex MaaS is usable off the shelf.
+- **Only `DeepSeek V3.1` is in the local list** (`docs/llm-providers/local.mdx`, via
+  Ollama). Running it locally re-introduces every tool-call / `num_ctx` / thinking-mode
+  pitfall above; the hosted V4.x models do not have those server-config problems.
+- **Caching note for cost.** DeepSeek (and GLM) cache prompts in **64-token** blocks, not
+  the OpenAI 256 (`strix/config/settings.py`, `docs/advanced/configuration.mdx`). The run
+  report counts a turn as a cache miss only when the cached tokens fall at least a block
+  short, so the small block size makes DeepSeek caching report finer-grained — relevant when
+  reading a run's token/cost breakdown rather than to the finding count.
+
 ## Caveats
 
 - Numbers and defaults are from `v1.8.0`; later releases may differ. Re-check
